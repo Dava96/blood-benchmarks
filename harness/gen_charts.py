@@ -445,7 +445,7 @@ def chart_tree_sitter(rc: Receipts) -> dict[str, Any] | None:
                 "Includes C ts_set_allocator controls (mimalloc v2.5.5 + 16B bump arena)."
             ),
             source=(
-                f"Source: {rc.dir.relative_to(rc.root)}/tree-sitter.json · {parity_txt} "
+                f"Source: {rc.dir.relative_to(rc.root).as_posix()}/tree-sitter.json · {parity_txt} "
                 f"Plotted {plotted_range} vs fastest C (incl. mimalloc & bump via ts_set_allocator); "
                 f"receipt non-LTO C baseline: {hl_range} ({hl.get('fresh_faster_rows', '?')}/{hl.get('fresh_blood_rows', 10)} fresh rows); "
                 f"omits error recovery, TSQuery, UTF-16, non-contiguous included_ranges; {locked_str} suites locked{prov_src}"
@@ -462,7 +462,7 @@ def chart_tree_sitter(rc: Receipts) -> dict[str, Any] | None:
                 "Blood flat arena vs C malloc/free (no ts_set_allocator control)."
             ),
             source=(
-                f"Source: {rc.dir.relative_to(rc.root)}/tree-sitter.json · {parity_txt} "
+                f"Source: {rc.dir.relative_to(rc.root).as_posix()}/tree-sitter.json · {parity_txt} "
                 f"Plotted {plotted_range} vs fastest C (C-LTO); receipt non-LTO C baseline: {hl_range} "
                 f"({hl.get('fresh_faster_rows', '?')}/{hl.get('fresh_blood_rows', 10)} fresh rows); "
                 f"omits error recovery, TSQuery, UTF-16, non-contiguous included_ranges; {locked_str} suites locked{prov_src}"
@@ -662,7 +662,7 @@ def chart_stdlib(rc: Receipts, post: dict[str, Any] | None, workloads: list[dict
             title=f"Benchmark findings became std/ fixes, up to {best:.2f}× faster",
             kicker="How the benchmarks made Blood faster",
             subtitle=f"Same blood {rc.version} compiler binary; only std/ changes, from the bundled store to main.",
-            source=f"Source: {rc.post_path.relative_to(rc.root)} · --release medians · PRs: {pr_line}",
+            source=f"Source: {rc.post_path.relative_to(rc.root).as_posix()} · --release medians · PRs: {pr_line}",
         )
         spec["meta"] = [
             {"text": f"**{len(std_prs)}** std/ PRs verified", "tone": "accent"},
@@ -853,7 +853,7 @@ def chart_stdlib(rc: Receipts, post: dict[str, Any] | None, workloads: list[dict
         title=title,
         kicker=f"{'std.json' if only_json else 'stdlib & pkg/'} · blood {rc.version} {'config-ok (shared VM, expl.) ' if all_pub else ''}receipts",
         subtitle=f"--lto=thin (LLVM -O3); > **1.0×** faster.{loss_clause}{splice_clause}{star_clause}",
-        source=f"Source: {rc.dir.relative_to(rc.root)}/{src_files}{toml_src}{json_src}{splice_src}{loss_src}",
+        source=f"Source: {rc.dir.relative_to(rc.root).as_posix()}/{src_files}{toml_src}{json_src}{splice_src}{loss_src}",
     )
     legend = [
         {"label": "Qualified faster", "tone": "good"},
@@ -981,7 +981,7 @@ def chart_footprint(rc: Receipts, post: dict[str, Any] | None) -> dict[str, Any]
     if post is not None:
         wg = post["benchmarks"]["wireguard"]["workload_1420"]["key_comparisons"]["main_rel_vs_c_openssl"]["peak_rss_mib"]
         rss_rows.append(("WireGuard", [mib(wg["before"]), mib(wg["after"])]))
-        wg_src = f", {rc.post_path.relative_to(rc.root)} (WireGuard, main std/ vs OpenSSL)"
+        wg_src = f", {rc.post_path.relative_to(rc.root).as_posix()} (WireGuard, main std/ vs OpenSSL)"
     elif rc.exists("wireguard.json"):
         wgd = rc.load("wireguard.json")
         wb_name = gen_site.bbench_row_name(wgd, [f"blood-{rc.version}-thin-lto", f"blood-{rc.version}-release"])
@@ -997,7 +997,7 @@ def chart_footprint(rc: Receipts, post: dict[str, Any] | None) -> dict[str, Any]
         kicker="Binary size & peak memory",
         subtitle=bstb_sub or f"Stripped binary size and peak RSS across Blood {rc.version} and primary rivals.",
         source=(
-            f"Source: {rc.dir.relative_to(rc.root)}/{{{','.join(src_files)}}}.json{wg_src} "
+            f"Source: {rc.dir.relative_to(rc.root).as_posix()}/{{{','.join(src_files)}}}.json{wg_src} "
             "· stripped bytes, peak RSS (bsvg-thinlto L6 for SVG)"
         ),
     )
@@ -1097,7 +1097,7 @@ def chart_gaps(
         title="Where Blood still trails (strictly < 1.0×)",
         kicker="Honest gaps",
         subtitle=f"Rival median ÷ Blood median, sorted worst-first. {coverage}.",
-        source=f"Source: {rc.dir.relative_to(rc.root)}/*.json (ingested rows) · {coverage}",
+        source=f"Source: {rc.dir.relative_to(rc.root).as_posix()}/*.json (ingested rows) · {coverage}",
     )
     spec.update(
         {
@@ -1217,7 +1217,7 @@ def chart_velocity(rc: Receipts) -> dict[str, Any] | None:
         ),
         source=(
             f"Source: results/v{base_ver}/ ({base_pub}/{n_matched} cfg, {base_expl} expl) vs "
-            f"{rc.dir.relative_to(rc.root)}/ ({cur_pub}/{n_matched} cfg, {cur_expl} expl) · "
+            f"{rc.dir.relative_to(rc.root).as_posix()}/ ({cur_pub}/{n_matched} cfg, {cur_expl} expl) · "
             f"max ratio gain: {rel_top_lbl} {rel_12:.2f}× → {rel_c:.2f}×; right panel uses thin-LTO Blood builds · [cfg]/[expl] = 4-field config gates"
         ),
     )
