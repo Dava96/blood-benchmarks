@@ -5,7 +5,7 @@ Reproducible benchmark suite comparing **Blood** against Rust, C, C++, Go, and R
 - **Compiler pin:** [`.blood-version`](.blood-version) (`0.0.17`). *(Note: pre-launch `v0.0.17` receipts pin the pre-publication source commit and compiler ID recorded inside each receipt; `v0.1.0` will be the first public `anomalyco/blood` release tarball with sibling `std-store/`, `bbench`, and pinned tarball SHA-256.)*
 - **Compiler optimization:** As of Blood `v0.0.15` (`#7875`), plain `blood --release` defaults to LLVM `-O3` (matching `rustc --release` / `clang -O3`; `v0.0.13`–`v0.0.14` defaulted to `-O1` via `#4735`), while `blood --release --lto=thin` adds ThinLTO at `-O3`.
 - **Fairness contract:** [METHODOLOGY.md](METHODOLOGY.md).
-- **Interactive showcase:** [`site/index.html`](site/index.html) ([preview locally or publish on GitHub Pages](#preview-and-publish-the-showcase)).
+- **Interactive showcase:** [`site/index.html`](site/index.html) (dark mode, zero external dependencies).
 - **Measurement tier & driver status:** `v0.0.17` receipts were captured on a shared 8-vCPU cloud VM and are tagged **`exploratory`** (not bare-metal publishable). `harness/run.sh` defaults to `bbench --hw --max-load 0.5 --lock --json`: **235/235** deduplicated `bbench.v1` docs (235 raw) met the 4-field config gate (`ABBA/random, >=10 runs, max_load <= 0.5, locked`; `0` relaxed; **38/235** had 0 `NOISY` rows). Parity: **233** parity-checked, **2** parity-skipped (`--no-verify`, externally verified over normalized unified hunks in `film-cli6.json`), **564/887** `NOISY` command rows, and **1/6** A/A-gated qualified headline suites. Numeric table values, verdicts, encode sizes, host/driver labels, and chart specs are computed from `results/`.
 
 ## Scoreboard
@@ -208,12 +208,6 @@ python3 harness/gen_charts.py
 # Regenerate README.md and site/index.html from results/
 python3 harness/gen_site.py
 ```
-
-### Preview and publish the showcase
-
-Run `python3 -m http.server 8000 --bind 127.0.0.1` from the repository root and open [localhost:8000](http://localhost:8000/). The checked-in showcase works without a Blood installation.
-
-To publish a fork, open **Settings → Pages**, choose **Deploy from a branch**, select the branch containing the site and **/(root)**, then save. Open **Visit site** after deployment. The root page forwards to `site/`, keeping relative links to benchmark receipts and reports intact. The entire published branch is served as static files with Jekyll disabled.
 
 ### Suites requiring `BLOOD_SRC` / external repos (24/41)
 
