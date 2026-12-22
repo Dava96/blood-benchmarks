@@ -1,0 +1,394 @@
+/// CLI entrypoint for `bpdf`: `info`, `show-npages`, `check`, `merge`, `split`, `text`.
+namespace bpdf
+
+const USAGE: str = """
+usage: bpdf <command> [options]
+
+commands:
+  info [--show-npages] <file.pdf>
+  show-npages <file.pdf>
+  check [-q] <file.pdf>
+  merge -o <out.pdf> <in1.pdf> [in2.pdf ...]
+  split --pages <spec> -o <out.pdf> <in.pdf>
+  text [-o <out.txt>] <file.pdf>
+"""
+
+const READ_EOF_SLACK: u64 = 4096
+
+enum CliError {
+    Msg { text: str },
+    Usage { text: str },
+}
+
+fn write_stdout(buf: [u8]) needs { std.sys.Stdio } fails { CliError } {
+    if buf.len() == 0 { return }
+    std.sys.Stdio.write_out(buf) catch {
+        err => fail .Msg { text: "stdout write failed: $err" },
+    }
+}
+
+fn write_file_direct(path: str, buf: [u8]) needs { std.sys.Fs } fails { CliError } {
+    let fd = std.sys.Fs.open(path, .Truncate) catch {
+        err => fail .Msg { text: "cannot open '$path' for writing: $err" },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, buf) catch {
+        err => fail .Msg { text: "write failed for '$path': $err" },
+    }
+}
+
+fn map_pdf_err(path: str, e: PdfError) -> CliError {
+    let msg = format_pdf_error(e)
+    .Msg { text: "$path: $msg" }
+}
+
+fn stat_file_size(path: str) -> u64 needs { std.sys.Fs } fails { CliError } {
+    let st = std.sys.Fs.stat(path) catch {
+        err => fail .Msg { text: "cannot stat '$path': $err" },
+    }
+    let eff = if st.kind is .Symlink {
+        let fd = std.sys.Fs.open(path, .Read) catch {
+            err => fail .Msg { text: "cannot open '$path': $err" },
+        }
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.stat_fd(fd) catch {
+            err => fail .Msg { text: "cannot stat '$path': $err" },
+        }
+    } else {
+        st
+    }
+    if eff.kind is .Dir {
+        fail .Msg { text: "cannot read '$path': is a directory" }
+    }
+    if eff.len > MAX_FILE_SIZE {
+        fail map_pdf_err(path, .LimitExceeded { what: "file size" })
+    }
+    eff.len
+}
+
+fn read_file_bounded_into(path: str, mut into: std.bytes.Bytes) needs { std.sys.Fs } fails { CliError } {
+    let fd = std.sys.Fs.open(path, .Read) catch {
+        err => fail .Msg { text: "cannot open '$path': $err" },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd) catch {
+        err => fail .Msg { text: "cannot stat '$path': $err" },
+    }
+    if st.kind is .Dir {
+        fail .Msg { text: "cannot read '$path': is a directory" }
+    }
+    if st.len > MAX_FILE_SIZE {
+        fail map_pdf_err(path, .LimitExceeded { what: "file size" })
+    }
+    into.clear()
+    if st.kind is .File && st.len > 0 {
+        into.reserve(st.len + READ_EOF_SLACK)
+    }
+    while true {
+        let n = std.sys.Fs.read_some(fd, mut into) catch {
+            err => fail .Msg { text: "cannot read '$path': $err" },
+        }
+        if n == 0 { break }
+        if into.len() > MAX_FILE_SIZE {
+            into.clear()
+            fail map_pdf_err(path, .LimitExceeded { what: "file size" })
+        }
+    }
+}
+
+fn read_file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { CliError } {
+    let buf = std.bytes.Bytes.new()
+    read_file_bounded_into(path, mut buf)?
+    buf.into_vec()
+}
+
+fn cmd_info(args: [str], npages_only_default: bool) needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let npages_only = npages_only_default
+    let path = ""
+    for i in 1..args.len() {
+        let a = args[i]
+        if a == "--show-npages" || a == "--npages" {
+            npages_only = true
+        } else if a.len() > 0 && a.byte(0) == '-' {
+            fail .Usage { text: "unknown option '$a'\n$USAGE" }
+        } else if path.len() == 0 {
+            path = a.clone()
+        } else {
+            fail .Usage { text: "unexpected argument '$a'\n$USAGE" }
+        }
+    }
+    if path.len() == 0 {
+        fail .Usage { text: "info requires a PDF path\n$USAGE" }
+    }
+    let raw = read_file_bytes(path)?
+    let data = raw.view_of()
+    let doc = parse_doc(data) catch { e => fail map_pdf_err(path, e) }
+    let npages = quick_page_count(data, mut doc) catch { e => fail map_pdf_err(path, e) }
+    if npages_only {
+        let line = "$npages\n"
+        write_stdout(line)?
+        return
+    }
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_str("version: ${doc.version.major}.${doc.version.minor}\n")
+    out.push_str("pages: $npages\n")
+    out.push_str("objects: ${doc.declared_size}\n")
+    out.push_str("bytes: ${data.len()}\n")
+    if doc.has_xref_stream {
+        out.push_str("xref: stream\n")
+    } else {
+        out.push_str("xref: table\n")
+    }
+    out.push_str("updates: ${doc.xref_count}\n")
+    if doc.info_ref is .Some((inum, _)) {
+        let info_id = get_obj(data, mut doc, inum) catch { e => fail map_pdf_err(path, e) }
+        if arena_get(doc.arena, info_id) is .Dict { .. } {
+            let os = doc.objstm_pool.view_of()
+            if dict_get(data, doc.arena, os, info_id, "Title") is .Some(tid) {
+                if arena_get(doc.arena, tid) is .Str(sp) {
+                    let s = span_to_str_lossy(data, doc.arena.pool.view_of(), os, sp)
+                    out.push_str("title: $s\n")
+                }
+            }
+            if dict_get(data, doc.arena, os, info_id, "Author") is .Some(aid) {
+                if arena_get(doc.arena, aid) is .Str(sp) {
+                    let s = span_to_str_lossy(data, doc.arena.pool.view_of(), os, sp)
+                    out.push_str("author: $s\n")
+                }
+            }
+        }
+    }
+    write_stdout(out.view_of())?
+}
+
+fn cmd_check(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let quiet = false
+    let path = ""
+    for i in 1..args.len() {
+        let a = args[i]
+        if a == "-q" || a == "--quiet" {
+            quiet = true
+        } else if a.len() > 0 && a.byte(0) == '-' {
+            fail .Usage { text: "unknown option '$a'\n$USAGE" }
+        } else if path.len() == 0 {
+            path = a.clone()
+        } else {
+            fail .Usage { text: "unexpected argument '$a'\n$USAGE" }
+        }
+    }
+    if path.len() == 0 {
+        fail .Usage { text: "check requires a PDF path\n$USAGE" }
+    }
+    let raw = read_file_bytes(path)?
+    let data = raw.view_of()
+    let doc = parse_doc(data) catch { e => fail map_pdf_err(path, e) }
+    let sum = check_doc(data, mut doc) catch { e => fail map_pdf_err(path, e) }
+    if !quiet {
+        let line = "OK: $path (PDF ${sum.version.major}.${sum.version.minor}, ${sum.pages} pages, ${sum.objects} objects, ${sum.streams} streams)\n"
+        write_stdout(line)?
+    }
+}
+
+fn cmd_merge(args: [str]) needs { std.sys.Fs } fails { CliError } {
+    let out_path = ""
+    let inputs: Vec<str> = []
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "-o" || a == "--output" {
+            i += 1
+            if i >= args.len() { fail .Usage { text: "missing value for $a" } }
+            out_path = args[i].clone()
+        } else if a.len() > 0 && a.byte(0) == '-' {
+            fail .Usage { text: "unknown option '$a'\n$USAGE" }
+        } else {
+            inputs.push(a.clone())
+        }
+        i += 1
+    }
+    if out_path.len() == 0 || inputs.is_empty() {
+        fail .Usage { text: "merge requires -o <out.pdf> and at least one input PDF\n$USAGE" }
+    }
+    let est: u64 = 4096
+    for k in 0..inputs.len() {
+        let sz = stat_file_size(inputs[k])?
+        if sz >= MAX_PREALLOC || est >= MAX_PREALLOC - sz {
+            est = MAX_PREALLOC
+        } else {
+            est += sz
+        }
+    }
+    let writer = PdfWriter.new(est)
+    let buf = std.bytes.Bytes.new()
+    let sel: Vec<u64> = []
+    for k in 0..inputs.len() {
+        let p = inputs[k]
+        read_file_bounded_into(p, mut buf)?
+        let data = buf.view_of()
+        let doc = parse_doc(data) catch { e => fail map_pdf_err(p, e) }
+        let pages = collect_pages(data, mut doc) catch { e => fail map_pdf_err(p, e) }
+        sel.clear()
+        sel.reserve(pages.len())
+        for pi in 0..pages.len() {
+            sel.push(pi)
+        }
+        append_doc_pages(mut writer, data, mut doc, pages.view_of(), sel.view_of()) catch {
+            e => fail map_pdf_err(p, e),
+        }
+    }
+    finish_pdf(mut writer) catch { e => fail map_pdf_err(out_path, e) }
+    write_file_direct(out_path, writer.out.view_of())?
+}
+
+fn cmd_split(args: [str]) needs { std.sys.Fs } fails { CliError } {
+    let in_path = ""
+    let out_path = ""
+    let spec = ""
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "-o" || a == "--output" {
+            i += 1
+            if i >= args.len() { fail .Usage { text: "missing value for $a" } }
+            out_path = args[i].clone()
+        } else if a == "--pages" || a == "-p" {
+            i += 1
+            if i >= args.len() { fail .Usage { text: "missing value for $a" } }
+            spec = args[i].clone()
+        } else if a.starts_with("--pages=") {
+            let sb = std.bytes.Bytes.with_capacity(a.len() - 8)
+            sb.push_str_range(a, 8, a.len() - 8)
+            spec = sb.to_str() catch { err => fail .Usage { text: "invalid UTF-8 in --pages: $err" } }
+        } else if a.len() > 0 && a.byte(0) == '-' {
+            fail .Usage { text: "unknown option '$a'\n$USAGE" }
+        } else if in_path.len() == 0 {
+            in_path = a.clone()
+        } else {
+            fail .Usage { text: "unexpected argument '$a'\n$USAGE" }
+        }
+        i += 1
+    }
+    if in_path.len() == 0 || out_path.len() == 0 || spec.len() == 0 {
+        fail .Usage { text: "split requires <in.pdf>, --pages <spec>, and -o <out.pdf>\n$USAGE" }
+    }
+    let raw = read_file_bytes(in_path)?
+    let data = raw.view_of()
+    let doc = parse_doc(data) catch { e => fail map_pdf_err(in_path, e) }
+    let pages = collect_pages(data, mut doc) catch { e => fail map_pdf_err(in_path, e) }
+    let selected = parse_page_spec(spec, pages.len()) catch { e => fail map_pdf_err(in_path, e) }
+    let est = if pages.len() > 0 {
+        let per_page = data.len() / pages.len() + 256
+        if selected.len() > MAX_PREALLOC / per_page {
+            MAX_PREALLOC
+        } else {
+            std.num.min<u64>(per_page * selected.len() + 4096, MAX_PREALLOC)
+        }
+    } else {
+        4096
+    }
+    let writer = PdfWriter.new(est)
+    append_doc_pages(mut writer, data, mut doc, pages.view_of(), selected.view_of()) catch {
+        e => fail map_pdf_err(in_path, e),
+    }
+    finish_pdf(mut writer) catch { e => fail map_pdf_err(out_path, e) }
+    write_file_direct(out_path, writer.out.view_of())?
+}
+
+fn cmd_text(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let in_path = ""
+    let out_path = ""
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "-o" || a == "--output" {
+            i += 1
+            if i >= args.len() { fail .Usage { text: "missing value for $a" } }
+            out_path = args[i].clone()
+        } else if a.len() > 0 && a.byte(0) == '-' {
+            fail .Usage { text: "unknown option '$a'\n$USAGE" }
+        } else if in_path.len() == 0 {
+            in_path = a.clone()
+        } else {
+            fail .Usage { text: "unexpected argument '$a'\n$USAGE" }
+        }
+        i += 1
+    }
+    if in_path.len() == 0 {
+        fail .Usage { text: "text requires a PDF path\n$USAGE" }
+    }
+    let raw = read_file_bytes(in_path)?
+    let data = raw.view_of()
+    let doc = parse_doc(data) catch { e => fail map_pdf_err(in_path, e) }
+    let pages = collect_pages(data, mut doc) catch { e => fail map_pdf_err(in_path, e) }
+    let cap = if data.len() >= MAX_PREALLOC / 2 {
+        MAX_PREALLOC
+    } else {
+        std.num.min<u64>(data.len() * 2 + 4096, MAX_PREALLOC)
+    }
+    let out = std.bytes.Bytes.with_capacity(cap)
+    extract_all_text(data, mut doc, pages.view_of(), mut out) catch { e => fail map_pdf_err(in_path, e) }
+    if out_path.len() == 0 || out_path == "-" {
+        write_stdout(out.view_of())?
+    } else {
+        write_file_direct(out_path, out.view_of())?
+    }
+}
+
+fn run_main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { CliError } {
+    let args = std.os.args()
+    if args.is_empty() {
+        write_stdout(USAGE)?
+        return 0
+    }
+    let cmd = args[0]
+    if cmd == "-h" || cmd == "--help" || cmd == "help" {
+        write_stdout(USAGE)?
+        return 0
+    }
+    if cmd == "-V" || cmd == "--version" {
+        write_stdout("bpdf 0.1.0\n")?
+        return 0
+    }
+    if cmd == "info" {
+        cmd_info(args.view_of(), false)?
+        return 0
+    }
+    if cmd == "show-npages" {
+        cmd_info(args.view_of(), true)?
+        return 0
+    }
+    if cmd == "check" {
+        cmd_check(args.view_of())?
+        return 0
+    }
+    if cmd == "merge" {
+        cmd_merge(args.view_of())?
+        return 0
+    }
+    if cmd == "split" {
+        cmd_split(args.view_of())?
+        return 0
+    }
+    if cmd == "text" {
+        cmd_text(args.view_of())?
+        return 0
+    }
+    fail .Usage { text: "unknown command '$cmd'\n$USAGE" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run_main()?
+        } catch {
+            CliError.Msg { text } => {
+                std.sys.Stdio.eprintln("bpdf: error: $text")
+                1
+            },
+            CliError.Usage { text } => {
+                std.sys.Stdio.eprintln(text)
+                2
+            },
+        }
+    }
+}

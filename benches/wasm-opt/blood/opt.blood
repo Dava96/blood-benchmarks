@@ -1,0 +1,251 @@
+/// Core WebAssembly optimization passes (Wave 0):
+/// - custom section stripping
+/// - unreachable defined-function DCE (BFS from exports, start, element segments, globals)
+/// - `nop` stripping
+/// - chained `i32.const` local constant folding (`add`, `sub`, `mul`, `and`, `or`, `xor`)
+/// - `i32.const; drop` elimination
+/// - fused function-index remapping (`call`, `ref.func`)
+namespace bwasmopt
+
+@derive(Copy, Eq)
+pub struct OptConfig {
+    pub strip_custom: bool
+    pub dce: bool
+    pub strip_nop: bool
+    pub fold_const: bool
+    pub fold_drop: bool
+}
+
+pub fn opt_config_o2() -> OptConfig {
+    OptConfig {
+        strip_custom: true
+        dce: true
+        strip_nop: true
+        fold_const: true
+        fold_drop: true
+    }
+}
+
+pub fn opt_config_strip() -> OptConfig {
+    OptConfig {
+        strip_custom: true
+        dce: false
+        strip_nop: false
+        fold_const: false
+        fold_drop: false
+    }
+}
+
+pub struct DcePlan {
+    pub keep_def: Vec<bool>
+    pub func_remap: Vec<u32>
+    pub live_def_count: u32
+    pub any_dropped: bool
+}
+
+@inline(always)
+fn mark_live(fidx: u32, imp: u32, mut keep_def: Vec<bool>, mut work: Vec<u32>) {
+    if fidx >= imp {
+        let di: u32 = fidx - imp
+        let i: u64 = di.to_u64()
+        if !keep_def[i] {
+            keep_def[i] = true
+            work.push(di)
+        }
+    }
+}
+
+priv fn compute_dce_inner(m: Module, enabled: bool) -> DcePlan {
+    let imp: u32 = m.import_func_count
+    let imp64: u64 = imp.to_u64()
+    let ndef: u64 = m.bodies.len()
+    let total: u64 = m.funcs.len()
+
+    let func_remap: Vec<u32> = Vec.with_capacity(total)
+
+    if !enabled || ndef == 0 {
+        let keep_def: Vec<bool> = Vec.filled(ndef, true)
+        for i in 0..total {
+            func_remap.push(i.to_u32())
+        }
+        return DcePlan {
+            keep_def
+            func_remap
+            live_def_count: ndef.to_u32()
+            any_dropped: false
+        }
+    }
+
+    let keep_def: Vec<bool> = Vec.filled(ndef, false)
+    let work: Vec<u32> = Vec.with_capacity(m.root_funcs.len())
+    for ri in 0..m.root_funcs.len() {
+        mark_live(m.root_funcs[ri], imp, mut keep_def, mut work)
+    }
+
+    let head: u64 = 0
+    while head < work.len() {
+        let di: u32 = work[head]
+        head += 1
+        let body: FuncBodySpan = m.bodies[di.to_u64()]
+        let eoff: u64 = body.edge_off.to_u64()
+        let elen: u64 = body.edge_len.to_u64()
+        for ei in 0..elen {
+            mark_live(m.call_edges[eoff + ei], imp, mut keep_def, mut work)
+        }
+    }
+
+    for i in 0..imp64 {
+        func_remap.push(i.to_u32())
+    }
+    let next_idx: u32 = imp
+    let live: u32 = 0
+    for i in 0..ndef {
+        if keep_def[i] {
+            func_remap.push(next_idx)
+            next_idx += 1
+            live += 1
+        } else {
+            func_remap.push(DEAD_FUNC)
+        }
+    }
+
+    DcePlan {
+        keep_def
+        func_remap
+        live_def_count: live
+        any_dropped: live.to_u64() != ndef
+    }
+}
+
+/// Computes reachability of defined functions starting from `vm.module.root_funcs`.
+/// Imported functions (`0..import_func_count`) are always preserved verbatim.
+pub fn compute_dce(vm: ValidatedModule, enabled: bool) -> DcePlan {
+    compute_dce_inner(vm.module, enabled)
+}
+
+@inline(always)
+pub fn flush_span(data: [u8], span_start: u64, flush_end: u64, mut out: std.bytes.Bytes) {
+    if flush_end > span_start {
+        out.push_bytes(data[span_start..flush_end])
+    }
+}
+
+@inline(always)
+fn flush_consts(mut k_vals: Vec<i32>, mut out: std.bytes.Bytes) {
+    let n: u64 = k_vals.len()
+    if n == 0 {
+        return ()
+    }
+    for i in 0..n {
+        out.push_byte(0x41)
+        write_i32_leb(mut out, k_vals[i])
+    }
+    k_vals.clear()
+}
+
+@inline(always)
+fn remap_index(
+    op: u8,
+    data: [u8],
+    inst_start: u64,
+    mut pos: u64,
+    end: u64,
+    remap: [u32],
+    mut span_start: u64,
+    mut k_vals: Vec<i32>,
+    mut out: std.bytes.Bytes,
+) fails { WasmError } {
+    flush_span(data, span_start, inst_start, mut out)
+    flush_consts(mut k_vals, mut out)
+    let fidx: u32 = read_u32(data, mut pos, end)?
+    out.push_byte(op)
+    write_u32_leb(mut out, remap[fidx.to_u64()])
+    span_start = pos
+}
+
+@inline(always)
+fn try_fold_binop(op: u8, mut k_vals: Vec<i32>) -> bool {
+    let kn: u64 = k_vals.len()
+    let a: i32 = k_vals[kn - 2]
+    let b: i32 = k_vals[kn - 1]
+    let res: i32 = match op {
+        0x6A => a.wrapping_add(b),
+        0x6B => a.wrapping_sub(b),
+        0x6C => a.wrapping_mul(b),
+        0x71 => a & b,
+        0x72 => a | b,
+        0x73 => a ^ b,
+        _ => return false,
+    }
+    k_vals[kn - 2] = res
+    k_vals.truncate(kn - 1)
+    true
+}
+
+/// Streams a previously-validated function's instruction bytes `[code_start..end)` into `out`,
+/// stripping `nop`, folding constant `i32` arithmetic chains, dropping dead `i32.const`s, and
+/// remapping `call`/`ref.func` indices.
+pub fn optimize_body(
+    data: [u8],
+    code_start: u64,
+    end: u64,
+    remap: [u32],
+    any_dropped: bool,
+    cfg: OptConfig,
+    mut k_vals: Vec<i32>,
+    mut out: std.bytes.Bytes,
+) fails { WasmError } {
+    k_vals.clear()
+    let pos: u64 = code_start
+    let strip_nop: bool = cfg.strip_nop
+    let fold_const: bool = cfg.fold_const
+    let fold_drop: bool = cfg.fold_drop
+    let span_start: u64 = pos
+
+    while pos < end {
+        let inst_start: u64 = pos
+        let op: u8 = data[pos]
+        pos += 1
+
+        if op == 0x01 && strip_nop {
+            flush_span(data, span_start, inst_start, mut out)
+            span_start = pos
+            continue
+        }
+
+        if op == 0x41 && fold_const {
+            flush_span(data, span_start, inst_start, mut out)
+            let v: i32 = read_i32(data, mut pos, end)?
+            k_vals.push(v)
+            span_start = pos
+            continue
+        }
+
+        if fold_const && k_vals.len() >= 2 && try_fold_binop(op, mut k_vals) {
+            span_start = pos
+            continue
+        }
+
+        if op == 0x1A && fold_drop && k_vals.len() >= 1 {
+            k_vals.truncate(k_vals.len() - 1)
+            span_start = pos
+            continue
+        }
+
+        if (op == 0x10 || op == 0xD2) && any_dropped {
+            remap_index(op, data, inst_start, mut pos, end, remap, mut span_start, mut k_vals, mut out)?
+            continue
+        }
+
+        if k_vals.len() > 0 {
+            flush_span(data, span_start, inst_start, mut out)
+            flush_consts(mut k_vals, mut out)
+            span_start = inst_start
+        }
+
+        skip_op_immediate(data, op, mut pos, end)?
+    }
+
+    flush_span(data, span_start, end, mut out)
+    flush_consts(mut k_vals, mut out)
+}

@@ -1,0 +1,76 @@
+[benchmark]
+name = "compile-scale"
+title = "Multi-Scale Compile-Time, Incremental, Test & Lint Suite — Blood vs Rust (Cargo), Go"
+category = "tooling"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+# Workspaces are generated on demand by gen_matrix.py (no committed package.blood),
+# and the optional self-build leg stages the bootstrap closure from anomalyco/blood.
+external_wrapper = true
+blood_repo_dep = true
+blood_version = "0.0.17"
+blood_commit = "2e8cd6bb41ad93468c0dec6d35b1355393e0ce77"
+cpu_target = "x86-64-v3"
+status = "on-disk"
+receipt = "results/v0.0.17/compile-scale.json"
+description = "Deterministic 3-scale linear-chain multi-package compile-time, incremental edit, test, and lint suite comparing zero-unsafe Blood 0.0.17 against Cargo (default rust-lld plus GNU ld comparison) and Go at ~206 LOC (3 pkgs), ~35.7k LOC (10 pkgs), and ~1.045M LOC (50 pkgs), plus the Blood v0.0.17 bootstrap-closure self-build (1.58M non-blank LOC)."
+
+[runner]
+command = "sh benches/compile-scale/run.sh"
+generator = "benches/compile-scale/gen_matrix.py"
+script = "benches/compile-scale/run_matrix.py"
+schema = "blood-benchmarks.compile-scale.v1"
+cache_isolation = ["--db", "BLOOD_CACHE_DIR", "BLOOD_OBJ_CACHE", "CARGO_TARGET_DIR", "GOCACHE", "GOPATH", "GOMODCACHE", "HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]
+
+[rivals.cargo]
+language = "rust"
+edition = "2024"
+primary_linker = "rust-lld"
+alt_linker_arm = "cargo_gnuld"
+dev_flags = ["build", "--quiet", "--offline"]
+release_flags = ["build", "--quiet", "--offline", "--release"]
+check_flags = ["check", "--quiet", "--offline"]
+release_rustflags = "-C target-cpu=x86-64-v3"
+env = { CARGO_BUILD_JOBS = "8", CARGO_NET_OFFLINE = "true" }
+
+[rivals.go]
+language = "go"
+release_flags = ["build"]
+env = { GOMAXPROCS = "8", GOAMD64 = "v3" }
+notes = "Empty GOCACHE on cold runs rebuilds Go std; no separate dev/release or check-only mode."
+
+[[scale]]
+name = "small"
+packages = 3
+files_per_pkg = 1
+functions = 24
+unit_tests = 51
+approx_loc = 206
+
+[[scale]]
+name = "medium"
+packages = 10
+files_per_pkg = 10
+functions = 3046
+unit_tests = 100
+approx_loc = 35661
+
+[[scale]]
+name = "large"
+packages = 50
+files_per_pkg = 90
+functions = 94706
+unit_tests = 200
+approx_loc = 1044881
+
+[caveats]
+items = [
+  "Strict 50-package linear dependency chain forces Cargo to run 26 crates serially on a mid-chain edit at large scale.",
+  "Generated workspaces contain strictly monomorphic u64 functions (no generics, traits/interfaces, macros, or async).",
+  "warm_noop_test ran 'cargo test --workspace' without '--lib', so Cargo also ran/checked 50 library-crate doctests on large (3 on small, 10 on medium); single-test rows passed '-p <pkg> --lib'.",
+  "cold_build_dev on large compared Blood without DWARF (24.6 MiB) against Cargo with debuginfo (101.6 MiB).",
+  "First un-warmed edit immediately after a cold load was not recorded in this pass; all warm edit rows ran 1-2 warmups before timed trials.",
+  "Shared cloud VM: steal_jiffies values sum over each row's timed runs. Blood warm_noop_* and body_edit_*_check stayed in 0-61 jiffies, while 7 Cargo/Go rows exceeded 61 jiffies (up to 1,203 on large/cargo/warm_noop_test).",
+  "Self-build (Blood v0.0.17 bootstrap closure) requires anomalyco/blood staged via tools/stage-bootstrap-ws.sh (in the main blood repository).",
+]

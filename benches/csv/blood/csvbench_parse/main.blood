@@ -1,0 +1,350 @@
+namespace csvbench_parse
+
+priv const FNV_OFFSET: u64 = 14695981039346656037u64
+priv const FNV_PRIME: u64 = 1099511628211u64
+priv const MIX_ROW: u64 = 0x9e3779b97f4a7c15u64
+priv const MIX_SUM_ROW: u64 = 0x517cc1b727220a95u64
+
+@derive(Copy)
+enum Mode {
+    Parse
+    Fnv
+    Sum
+    Count
+}
+
+@derive(Copy)
+struct PassOut {
+    rows: u64
+    fields: u64
+    unesc: u64
+    hash: u64
+    line: u64
+}
+
+@inline @overflow(wrap)
+priv fn fnv_boundary(h_in: u64, data: [u8], start: u64, end: u64) -> u64 {
+    let n = end - start
+    let h = (h_in ^ n) * FNV_PRIME
+    if n > 0u64 {
+        h = (h ^ data[start].to_u64()) * FNV_PRIME
+        h = (h ^ data[end - 1u64].to_u64()) * FNV_PRIME
+    }
+    h
+}
+
+@inline @overflow(wrap)
+priv fn fnv_bytes(h_in: u64, data: [u8], start: u64, end: u64) -> u64 {
+    let h = h_in
+    let i = start
+    while i < end {
+        h = (h ^ data[i].to_u64()) * FNV_PRIME
+        i += 1u64
+    }
+    (h ^ 0xffu64) * FNV_PRIME
+}
+
+@inline @overflow(wrap)
+priv fn sum_bytes(data: [u8], start: u64, end: u64) -> u64 {
+    let s: u64 = 0u64
+    let i = start
+    while i < end {
+        s += data[i].to_u64()
+        i += 1u64
+    }
+    s + (end - start) * MIX_ROW
+}
+
+@overflow(wrap)
+priv fn fold_row(
+    mode: Mode,
+    data: [u8],
+    opts: csv.Options,
+    spans: std.Vec<csv.FieldSpan>,
+    nf: u64,
+    mut scratch: std.bytes.Bytes,
+    h_in: u64,
+    u_in: u64,
+) -> (u64, u64) {
+    let h = h_in
+    let unesc = u_in
+    let i: u64 = 0u64
+    match mode {
+        Mode.Parse => {
+            while i < nf {
+                let sp = spans[i]
+                if sp.quoting is csv.Quoting.Escaped {
+                    csv.unescape_into(data, opts, sp.start, sp.end, mut scratch)
+                    let u = scratch.view_of()
+                    unesc += u.len
+                    h = fnv_boundary(h, u, 0u64, u.len)
+                } else {
+                    unesc += sp.end - sp.start
+                    h = fnv_boundary(h, data, sp.start, sp.end)
+                }
+                i += 1u64
+            }
+            h = (h ^ nf ^ MIX_ROW) * FNV_PRIME
+        },
+        Mode.Fnv => {
+            while i < nf {
+                let sp = spans[i]
+                if sp.quoting is csv.Quoting.Escaped {
+                    csv.unescape_into(data, opts, sp.start, sp.end, mut scratch)
+                    let u = scratch.view_of()
+                    unesc += u.len
+                    h = fnv_bytes(h, u, 0u64, u.len)
+                } else {
+                    unesc += sp.end - sp.start
+                    h = fnv_bytes(h, data, sp.start, sp.end)
+                }
+                i += 1u64
+            }
+            h = (h ^ 0xfeu64) * FNV_PRIME
+        },
+        Mode.Sum => {
+            while i < nf {
+                let sp = spans[i]
+                if sp.quoting is csv.Quoting.Escaped {
+                    csv.unescape_into(data, opts, sp.start, sp.end, mut scratch)
+                    let u = scratch.view_of()
+                    unesc += u.len
+                    h += sum_bytes(u, 0u64, u.len)
+                } else {
+                    unesc += sp.end - sp.start
+                    h += sum_bytes(data, sp.start, sp.end)
+                }
+                i += 1u64
+            }
+            h += nf * MIX_SUM_ROW
+        },
+        Mode.Count => (),
+    }
+    (h, unesc)
+}
+
+@overflow(wrap)
+priv fn run_pass_stateless(data: [u8], opts: csv.Options, mode: Mode, mut spans: std.Vec<csv.FieldSpan>, mut scratch: std.bytes.Bytes) -> PassOut fails { csv.Error } {
+    if mode is Mode.Count {
+        let rows = csv.count_rows(data, opts)?
+        return PassOut { rows, fields: 0u64, unesc: 0u64, hash: rows, line: 0u64 }
+    }
+    let at: u64 = 0u64
+    let line: u64 = 1u64
+    let rows: u64 = 0u64
+    let fields: u64 = 0u64
+    let unesc: u64 = 0u64
+    let h: u64 = if mode is Mode.Sum { 0u64 } else { FNV_OFFSET }
+    loop {
+        match csv.parse_row(data, at, opts, line, mut spans)? {
+            Option.None => break (),
+            Option.Some { value: row } => {
+                rows += 1u64
+                fields += row.fields
+                let (nh, nu) = fold_row(mode, data, opts, spans, row.fields, mut scratch, h, unesc)
+                h = nh
+                unesc = nu
+                at = row.next
+                line = row.line
+            },
+        }
+    }
+    PassOut { rows, fields, unesc, hash: h, line }
+}
+
+priv fn parse_dec_u64(s: str) -> Option<u64> {
+    if s.len == 0u64 { return Option<u64>.None }
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len {
+        let b = s.byte(i)
+        if b < 48u8 || b > 57u8 { return Option<u64>.None }
+        let d = (b - 48u8).to_u64()
+        if v > (0xffff_ffff_ffff_ffffu64 - d) / 10u64 { return Option<u64>.None }
+        v = v * 10u64 + d
+        i += 1u64
+    }
+    Option<u64>.Some { value: v }
+}
+
+priv fn parse_mode(s: str) -> Option<Mode> {
+    if s == "parse" { Option<Mode>.Some { value: Mode.Parse } }
+    else if s == "fnv" { Option<Mode>.Some { value: Mode.Fnv } }
+    else if s == "sum" { Option<Mode>.Some { value: Mode.Sum } }
+    else if s == "count" { Option<Mode>.Some { value: Mode.Count } }
+    else { Option<Mode>.None }
+}
+
+priv fn sort_u64(mut xs: std.Vec<u64>) {
+    let n = xs.len()
+    let i: u64 = 1u64
+    while i < n {
+        let key = xs[i]
+        let j = i
+        while j > 0u64 && xs[j - 1u64] > key {
+            let prev = xs[j - 1u64]
+            try { xs.set(j, prev)? } catch { std.NotFound => () }
+            j -= 1u64
+        }
+        try { xs.set(j, key)? } catch { std.NotFound => () }
+        i += 1u64
+    }
+}
+
+priv fn write_line(s: str) needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.with_capacity(s.len + 1u64)
+    b.push_str(s)
+    b.push_byte('\n')
+    try {
+        provide { Arena } { std.sys.Stdio.write_out(b.view_of())? }
+    } catch {
+        std.sys.IoError { kind, path } => { let _ = kind; let _ = path; () }
+    }
+}
+
+priv fn drive() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let args = cli.env_args()
+    if args.len() < 4u64 {
+        std.sys.Stdio.eprintln("usage: csvbench FILE MODE WARMUP PASSES [MAX_FIELD] [MAX_FIELDS]")
+        return 2u8
+    }
+    let path = args[0u64]
+    let mode = match parse_mode(args[1u64]) {
+        Option.Some { value: m } => m,
+        Option.None => { std.sys.Stdio.eprintln("bad mode"); return 2u8 },
+    }
+    let warmup = match parse_dec_u64(args[2u64]) {
+        Option.Some { value: w } => w,
+        Option.None => { std.sys.Stdio.eprintln("bad warmup"); return 2u8 },
+    }
+    let passes = match parse_dec_u64(args[3u64]) {
+        Option.Some { value: p } => p,
+        Option.None => { std.sys.Stdio.eprintln("bad passes"); return 2u8 },
+    }
+    let max_field: u64 = if args.len() >= 5u64 {
+        match parse_dec_u64(args[4u64]) {
+            Option.Some { value: v } => v,
+            Option.None => { std.sys.Stdio.eprintln("bad max_field"); return 2u8 },
+        }
+    } else { 16_777_216u64 }
+    let max_fields: u64 = if args.len() >= 6u64 {
+        match parse_dec_u64(args[5u64]) {
+            Option.Some { value: v } => v,
+            Option.None => { std.sys.Stdio.eprintln("bad max_fields"); return 2u8 },
+        }
+    } else { 65_536u64 }
+
+    let raw_res = try {
+        Option<std.Vec<u8>>.Some { value: std.sys.Fs.read(path)? }
+    } catch {
+        std.sys.IoError { kind, path: ep } => {
+            std.sys.Stdio.eprintln("io error: $ep: $kind")
+            Option<std.Vec<u8>>.None
+        }
+    }
+    let raw = match raw_res {
+        Option.Some { value: v } => v,
+        Option.None => return 2u8,
+    }
+    let bytes_box = std.bytes.Bytes.from_vec(move raw)
+    let data = bytes_box.view_of()
+    let opts = csv.Options {
+        delimiter: ',',
+        quote: '"',
+        strict_quotes: false,
+        max_field_bytes: max_field,
+        max_fields_per_row: max_fields,
+    }
+    let spans: std.Vec<csv.FieldSpan> = std.Vec.with_capacity<csv.FieldSpan>(64u64)
+    let scratch = std.bytes.Bytes.with_capacity(4096u64)
+    let ref_out = PassOut { rows: 0u64, fields: 0u64, unesc: 0u64, hash: 0u64, line: 0u64 }
+    let has_ref = false
+
+    let w: u64 = 0u64
+    while w < warmup {
+        let res = try {
+            let po = run_pass_stateless(data, opts, mode, mut spans, mut scratch)?
+            Option<PassOut>.Some { value: po }
+        } catch {
+            csv.Error.UnclosedQuote { line, offset } => { std.sys.Stdio.eprintln("err: UnclosedQuote $line:$offset"); Option<PassOut>.None },
+            csv.Error.BareQuote { line, offset } => { std.sys.Stdio.eprintln("err: BareQuote $line:$offset"); Option<PassOut>.None },
+            csv.Error.TrailingAfterQuote { line, offset } => { std.sys.Stdio.eprintln("err: TrailingAfterQuote $line:$offset"); Option<PassOut>.None },
+            csv.Error.FieldTooLarge { line, offset } => { std.sys.Stdio.eprintln("err: FieldTooLarge $line:$offset"); Option<PassOut>.None },
+            csv.Error.TooManyFields { line, offset } => { std.sys.Stdio.eprintln("err: TooManyFields $line:$offset"); Option<PassOut>.None },
+        }
+        match res {
+            Option.None => return 2u8,
+            Option.Some { value: po } => {
+                if !has_ref { ref_out = po; has_ref = true }
+                else if po.rows != ref_out.rows || po.fields != ref_out.fields || po.unesc != ref_out.unesc || po.hash != ref_out.hash || po.line != ref_out.line {
+                    std.sys.Stdio.eprintln("internal mismatch during warmup")
+                    return 3u8
+                }
+            },
+        }
+        w += 1u64
+    }
+
+    let times: std.Vec<u64> = std.Vec.with_capacity<u64>(passes)
+    let p: u64 = 0u64
+    while p < passes {
+        let t = std.time.Timer.start()
+        let res = try {
+            let po = run_pass_stateless(data, opts, mode, mut spans, mut scratch)?
+            Option<PassOut>.Some { value: po }
+        } catch {
+            csv.Error.UnclosedQuote { line, offset } => { std.sys.Stdio.eprintln("err: UnclosedQuote $line:$offset"); Option<PassOut>.None },
+            csv.Error.BareQuote { line, offset } => { std.sys.Stdio.eprintln("err: BareQuote $line:$offset"); Option<PassOut>.None },
+            csv.Error.TrailingAfterQuote { line, offset } => { std.sys.Stdio.eprintln("err: TrailingAfterQuote $line:$offset"); Option<PassOut>.None },
+            csv.Error.FieldTooLarge { line, offset } => { std.sys.Stdio.eprintln("err: FieldTooLarge $line:$offset"); Option<PassOut>.None },
+            csv.Error.TooManyFields { line, offset } => { std.sys.Stdio.eprintln("err: TooManyFields $line:$offset"); Option<PassOut>.None },
+        }
+        let ns = t.elapsed_ns()
+        match res {
+            Option.None => return 2u8,
+            Option.Some { value: po } => {
+                if !has_ref { ref_out = po; has_ref = true }
+                else if po.rows != ref_out.rows || po.fields != ref_out.fields || po.unesc != ref_out.unesc || po.hash != ref_out.hash || po.line != ref_out.line {
+                    std.sys.Stdio.eprintln("internal mismatch during pass")
+                    return 3u8
+                }
+                times.push(ns)
+            },
+        }
+        p += 1u64
+    }
+
+    let raw_str = ""
+    let ri: u64 = 0u64
+    while ri < times.len() {
+        if ri > 0u64 { raw_str.push(",") }
+        let tv = times[ri]
+        raw_str.push("$tv")
+        ri += 1u64
+    }
+    let med_ns: u64 = 0u64
+    let min_ns: u64 = 0u64
+    let max_ns: u64 = 0u64
+    if times.len() > 0u64 {
+        sort_u64(mut times)
+        med_ns = times[times.len() / 2u64]
+        min_ns = times[0u64]
+        max_ns = times[times.len() - 1u64]
+    }
+    let dlen = data.len
+    let r_rows = ref_out.rows
+    let r_fields = ref_out.fields
+    let r_unesc = ref_out.unesc
+    let r_hash = ref_out.hash
+    let r_line = ref_out.line
+    if passes == 0u64 && !(mode is Mode.Count) && r_rows > 0u64 && r_line == 0u64 { return 4u8 }
+    let out_line = if passes == 0u64 { 0u64 } else { r_line }
+    write_line("RESULT bytes=$dlen rows=$r_rows fields=$r_fields unesc=$r_unesc hash=$r_hash line=$out_line med_ns=$med_ns min_ns=$min_ns max_ns=$max_ns passes=$raw_str")
+    0u8
+}
+
+fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemClock } {
+        drive()
+    }
+}

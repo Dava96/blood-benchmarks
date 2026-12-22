@@ -1,0 +1,42 @@
+namespace bench.sched;
+
+struct ProbeResult { value: u64, lags: Vec<u64> }
+
+fn r3_probe(p: u64, epoch: u64, iters: u64) -> ProbeResult needs { std.sys.Clock } {
+    let lags: Vec<u64> = Vec.with_capacity(iters)
+    let x = p + 1
+    for k in 0..iters {
+        lags.push(sleep_until(epoch + (k + 1) * 1_000_000))
+        x = spin(x, 15_000)
+    }
+    ProbeResult { value: x, lags }
+}
+
+fn r3_hog_probes(hogs: u64, hog_steps: u64, probes: u64, iters: u64) -> Metrics
+    needs { std.tasks.Tasks, std.sys.Clock, CpuClock } {
+    let lags: Vec<u64> = Vec.with_capacity(probes * iters)
+    let mark = Mark.begin()
+    let epoch = mark.wall
+    let checksum = scope {
+        let hog_jobs: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.with_capacity(hogs)
+        for h in 0..hogs {
+            let job: std.tasks.Task<u64, std.tasks.NoError> = fork { spin(1000 + h, hog_steps) }
+            hog_jobs.push_linear(move job)
+        }
+        let probe_jobs: Vec<std.tasks.Task<ProbeResult, std.tasks.NoError>> = Vec.with_capacity(probes)
+        for p in 0..probes {
+            let job: std.tasks.Task<ProbeResult, std.tasks.NoError> = fork { r3_probe(p, epoch, iters) }
+            probe_jobs.push_linear(move job)
+        }
+        let acc = join_ordered(move hog_jobs, 0)
+        for job in move probe_jobs {
+            let result = job.join_ok()
+            acc = fold(acc, result.value)
+            for lag in result.lags { lags.push(lag) }
+        }
+        acc
+    }
+    let m = mark.finish(probes * iters, checksum)
+    m.latencies(mut lags)
+    m
+}

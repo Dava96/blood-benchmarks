@@ -1,0 +1,109 @@
+[benchmark]
+name = "zoekt"
+title = "Zoekt-compatible trigram code search engine (bzoekt)"
+category = "cli-code-search"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+description = "Self-contained, zero-unsafe, zero-FFI Blood 0.0.12 core rewrite of Sourcegraph Zoekt (bzoekt) with .bzoekt v1 binary shards, delta-LEB128 doc-id posting lists, O(1) 2-byte prefix trigram directory, AVX2 paired-byte case-insensitive search (0 %zmm), and a backtrack-free single-pass Thompson NFA regex engine with trigram extraction, benchmarked against upstream github.com/sourcegraph/zoekt."
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+go_version = "go1.27.4 linux/amd64"
+go_env = "GOAMD64=v3"
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux x86_64)"
+pmu_counters = "available (perf_event_paranoid=1, instructions:u/cycles:u/branch-misses/IPC)"
+allocators = "Blood default (libc.so.6) vs Go 1.27 runtime allocator"
+
+[rivals.zoekt]
+repo = "https://github.com/sourcegraph/zoekt"
+commit = "273b279f1963225e474de2225f1867f2d3d45393"
+build = "(cd data/generated/corpus/zoekt && GOAMD64=v3 go build -o ../../../../out/zoekt-index ./cmd/zoekt-index && GOAMD64=v3 go build -o ../../../../out/zoekt ./cmd/zoekt && GOAMD64=v3 go build -o ../../../../out/zoekt-batch ../../../../go/batch.go)"
+flags = "-disable_ctags -file_limit 1048576 -max_trigram_count 1000000"
+
+[build.blood_release]
+package_dir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db build --release bzoekt.main -o ../out/bzoekt-rel"
+binary = "out/bzoekt-rel"
+flags = "--release"
+
+[build.blood_thinlto]
+package_dir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db build --release --lto=thin bzoekt.main -o ../out/bzoekt-thin"
+binary = "out/bzoekt-thin"
+flags = "--release --lto=thin"
+
+[data]
+queries = "data/queries.txt"
+queries_sha256 = "0dffdf55ad5a604952c35f130990c95a2c191e518dc0fd6e5455ad830400d4e5"
+verifier = "python3 data/verify.py"
+corpus_note = "7 pinned shallow-cloned public GitHub repositories (2,760 regular files + 2 symlinks, 32,197,351 raw bytes; 2,730 indexed, 24,399,135 indexed bytes). See BUILD.md for exact fetch commands."
+
+[[workload]]
+name = "index"
+label = "Index 7 public repos (30.71 MiB raw, 2,762 files)"
+verify_mode = "none-different-shard-format"
+runs = 10
+warmup = 2
+order = "abba"
+bzoekt_shard_bytes = 32842532
+zoekt_shard_bytes = 73948683
+host_load_1m = 0.73
+bbench_verdict = "Inconclusive (Bimodal vs zoekt-index-1t/4t; OverlappingCi vs bzoekt-thin); bzoekt-rel 95% CI 259.3-404.5 ms, CV 23.5%"
+
+[[workload]]
+name = "search_rare"
+label = "Cold CLI search: NewDirectorySearcher (17 files, 93 lines)"
+query = "NewDirectorySearcher"
+verify_mode = "sorted"
+expected_stdout_sorted_blake3 = "35f02a20ed059224"
+runs = 10
+warmup = 3
+order = "abba"
+host_load_1m = 0.62
+bbench_verdict = "Inconclusive (Bimodal vs zoekt and bzoekt-thin); bzoekt-rel 95% CI 7.04-9.26 ms, CV 14.9%"
+
+[[workload]]
+name = "search_common"
+label = "Cold CLI search: return (1,082 files, 21,312 lines)"
+query = "return"
+verify_mode = "sorted"
+expected_stdout_sorted_blake3 = "8d3519cb77c168f6"
+runs = 10
+warmup = 3
+order = "abba"
+host_load_1m = 0.62
+bbench_verdict = "Inconclusive (Bimodal vs zoekt; OverlappingCi vs bzoekt-thin); bzoekt-rel 95% CI 19.60-24.00 ms, CV 13.7%"
+
+[[workload]]
+name = "search_regex"
+label = "Cold CLI search: regex:^func\\s+New[A-Z]\\w+ (34 files, 45 lines)"
+query = "regex:^func\\s+New[A-Z]\\w+"
+verify_mode = "sorted"
+expected_stdout_sorted_blake3 = "c7a720b48d2a348a"
+runs = 10
+warmup = 3
+order = "abba"
+host_load_1m = 1.07
+bbench_verdict = "Slower (zoekt vs bzoekt-rel); Inconclusive (Bimodal vs bzoekt-thin); elevated host load 1.07"
+
+[[workload]]
+name = "batch_1400"
+label = "Warm in-memory batch: 28 queries x 50 repeats (1,400 queries)"
+verify_mode = "exact"
+expected_stdout_blake3 = "e3c4a0d6930b9731"
+runs = 10
+warmup = 2
+order = "abba"
+host_load_1m = 1.80
+bbench_verdict = "Slower (zoekt-batch-1t/8t vs bzoekt-rel); Inconclusive (Noisy vs bzoekt-thin); elevated host load 1.80"
+asymmetry_note = "bzoekt MODE_BATCH hashes (repo/file:line_number) without copying LineMatch.Line bytes or fragments, whereas Go search.Search allocates and copies full LineMatch.Line bytes and fragments for all 21,312+ matching lines."
+
+[bbench]
+receipt = "../../results/v0.0.12/zoekt.json"
+flags = ["--hw", "--max-load", "2.0", "--lock", "--runs", "10", "--order", "abba"]

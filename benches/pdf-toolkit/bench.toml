@@ -1,0 +1,158 @@
+[benchmark]
+name = "pdf-toolkit"
+title = "PDF 1.4-1.7 toolkit (bpdf) vs qpdf and pdftotext"
+category = "cli-document-processing"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+description = "Self-contained, zero-unsafe, zero-FFI Blood 0.0.12 PDF 1.4-1.7 toolkit (bpdf) supporting zero-copy lexing, classic xref tables, cross-reference streams (/Type /XRef) with FlateDecode and PNG/TIFF predictors, /Prev incremental updates, /Type /ObjStm compressed object streams, /Pages tree traversal with cycle guards and attribute inheritance, budgeted content-stream text extraction (7-bit ASCII), and single-pass PDF 1.7 split/merge rewriting (pruning unselected page references to null), benchmarked against C++ qpdf 11.9.0 and poppler-utils pdftotext 24.02.0."
+
+[environment]
+cpu_target = "x86-64-v3"
+cpu_control_target = "x86-64"
+avx512_zmm_instructions = 0
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+qpdf_version = "11.9.0-1.1ubuntu0.1 (libqpdf29t64, baseline x86-64, 0 %zmm)"
+pdftotext_version = "24.02.0-1ubuntu9.11 (libpoppler134, baseline x86-64, 0 %zmm)"
+zlib_version = "1:1.3.dfsg-3.1ubuntu2.3 (zlib1g, 0 %zmm)"
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux x86_64)"
+kernel = "7.0.0-linux-vm"
+pinning = "taskset -c 2"
+pmu_counters = "available (perf_event_paranoid=1, instructions:u/cycles:u/branch-misses/IPC)"
+allocators = "Blood default (libc.so.6) vs glibc/libstdc++ (qpdf, pdftotext)"
+
+[rivals.qpdf]
+package = "qpdf 11.9.0-1.1ubuntu0.1 (Ubuntu 24.04 prebuilt)"
+isa = "baseline x86-64 (disclosed: primary bpdf targets x86-64-v3; baseline x86-64 control included on check/text_raw; all have 0 %zmm)"
+zmm_instructions = 0
+
+[rivals.pdftotext]
+package = "poppler-utils 24.02.0-1ubuntu9.11 (Ubuntu 24.04 prebuilt)"
+isa = "baseline x86-64 (disclosed: primary bpdf targets x86-64-v3; baseline x86-64 control included on check/text_raw; all have 0 %zmm)"
+zmm_instructions = 0
+
+[build.blood_release]
+package_dir = "blood"
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db ../.blood-db-pdf build --release bpdf.main -o ../out/bpdf-rel"
+binary = "out/bpdf-rel"
+flags = "--release"
+
+[build.blood_thinlto]
+package_dir = "blood"
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db ../.blood-db-pdf build --release --lto=thin bpdf.main -o ../out/bpdf-thin"
+binary = "out/bpdf-thin"
+flags = "--release --lto=thin"
+
+[build.blood_thinlto_x86_64]
+package_dir = "blood"
+command = "LC_ALL=C BLOOD_CPU=x86-64 BLOOD_JOBS=3 blood --db ../.blood-db-pdf-v1 build --release --lto=thin bpdf.main -o ../out/bpdf-thin-v1"
+binary = "out/bpdf-thin-v1"
+flags = "--release --lto=thin"
+cpu_target = "x86-64"
+
+[data]
+generator = "python3 data/gen_pdfs.py data/generated"
+generator_sha256 = "ce8b334d2154440227b6fc8d558ee16030d2109d38969e9e1dc00b9d61bd8377"
+verifier = "python3 data/verify.py out/bpdf-thin data/generated"
+verifier_sha256 = "6c75fbd938dda80778f0deb75ac4da6ac75829592dad4533ccae0322712f725e"
+book_200_sha256 = "32ce33b469b1adfdd64e2767f51b98ecfdd21f676346b24e115d322808495f66"
+book_200_bytes = 172600
+book_2000_sha256 = "f00f4ae2bb9e47ad96a66b7f30963748b1f8a1565407f4bd1a0af2bc2b926142"
+book_2000_bytes = 1815713
+book_2000_expected_txt_sha256 = "eb2f7d74c811946ec4cc0b9a39e1a63a3cecc11a421c5557df3e7df9c95fd792"
+book_200_inc_sha256 = "261416557e698ea22be02b816e956d1d3259fbc9bafb72b859257c966d4262c3"
+book_200_objstm_sha256 = "9d27f2cb558f9641068e57f382aead4324aa57b45b13ade1fdeced3ef532128d"
+merge_20_total_bytes = 840809
+merge_20_expected_txt_sha256 = "1ef41ac171d560a928f389fb648b62fbf7a3e5be5b14fb6fc881228174372288"
+corpus_note = "Deterministic stdlib-only synthetic PDF 1.4 corpus (plus qpdf-repacked PDF 1.5 xref-stream/ObjStm and incremental-update variants). Never commit data/generated/."
+
+[[workload]]
+name = "show_npages"
+label = "Page count on book_2000.pdf (2,000 pages, 1.73 MiB)"
+verify_mode = "exact"
+expected_stdout_blake3 = "5e8cc7911384a6854a646a46a54124b0aceecefaeb4937a8f02a5640e1978abb"
+runs = 10
+warmup = 2
+order = "abba"
+max_load = 2.0
+
+[[workload]]
+name = "info"
+label = "Full metadata info on book_2000.pdf vs qpdf --show-npages"
+verify_mode = "external-verify-py"
+runs = 10
+warmup = 2
+order = "abba"
+max_load = 2.0
+
+[[workload]]
+name = "check"
+label = "Structural + FlateDecode stream check on book_2000.pdf (4,138 objs, 2,000 streams; includes baseline x86-64 control)"
+verify_mode = "external-verify-py"
+scope_note = "qpdf --check also runs a full QPDFWriter decode-all pass to a null sink and tokenizes every page content stream."
+runs = 10
+warmup = 2
+order = "abba"
+max_load = 2.0
+
+[[workload]]
+name = "merge"
+label = "Merge 20 x 50-page PDFs (1,000 pages, 821.1 KiB total)"
+verify_mode = "external-qpdf-check-and-text-sha256"
+bpdf_output_bytes = 851480
+qpdf_output_bytes = 867754
+runs = 10
+warmup = 2
+order = "abba"
+max_load = 2.0
+
+[[workload]]
+name = "split"
+label = "Split pages 1-500 from book_2000.pdf"
+verify_mode = "external-qpdf-check-and-text-sha256"
+bpdf_output_bytes = 470343
+qpdf_output_bytes = 476404
+runs = 10
+warmup = 2
+order = "abba"
+max_load = 2.0
+
+[[workload]]
+name = "text_raw"
+label = "Extract 7-bit ASCII text from book_2000.pdf vs pdftotext -raw (2.60 MiB output; includes baseline x86-64 control)"
+verify_mode = "exact"
+expected_stdout_blake3 = "d75cb467b969b4f413c5b045135553c7092f2e9a94cabf62fa9665b9f17d5c23"
+runs = 10
+warmup = 2
+order = "abba"
+max_load = 2.0
+
+[[workload]]
+name = "text_default"
+label = "Extract text from book_2000.pdf vs pdftotext default (not output-equivalent; scope differs: pdftotext layout pass)"
+verify_mode = "none"
+parity = "NONE"
+parity_note = "not output-equivalent; scope differs (pdftotext layout pass inserts an extra blank line before each form-feed and sorts geometrically)"
+runs = 10
+warmup = 2
+order = "abba"
+max_load = 2.0
+
+[[workload]]
+name = "startup_version"
+label = "Startup/dynamic-link overhead control: bpdf --version vs qpdf --version"
+verify_mode = "none"
+parity = "NONE"
+parity_note = "Micro-control isolating dynamic-link and runtime initialization cost."
+runs = 10
+warmup = 2
+order = "abba"
+max_load = 2.0
+
+[bbench]
+receipt = "../../results/v0.0.12/pdf-toolkit.json"
+flags = ["--hw", "--lock", "--runs", "10", "--warmup", "2", "--order", "abba", "--max-load", "2.0"]
+pinning = "taskset -c 2"

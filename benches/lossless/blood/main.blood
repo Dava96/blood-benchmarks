@@ -1,0 +1,72 @@
+/// One fresh conversion per process. File I/O is outside the timed region.
+namespace lossless
+
+/// Release the configuration tables before stopping the clock.
+priv fn decode_frame(size: ffv1.Size, record: [u8], packet: [u8]) -> Vec<u8> fails { ffv1.Error } {
+    let decoder = ffv1.Decoder.new(size, record)?
+    decoder.decode(packet)?
+}
+
+priv fn save(path: str, bytes: Vec<u8>, elapsed: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, bytes)?
+    std.sys.Stdio.write_out("${elapsed}\n")?
+    0
+}
+
+priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, flac.Error, ffv1.Error } {
+    let args = std.os.args()
+    if args.len() == 0 { return 2 }
+    let op = args[0]
+    let count = if op == "flac-decode" { 3u64 } else { 6u64 }
+    if args.len() != count { return 2 }
+    let data = std.sys.Fs.read(args[1])?
+    if op == "flac-decode" {
+        let start = std.sys.Clock.now()
+        let audio = flac.decode(data, 100_000_000)?
+        return save(args[2], audio.pcm_le, std.sys.Clock.now() - start)?
+    }
+    if op == "flac-encode" {
+        let format = flac.Format {
+            sample_rate: std.num.parse_u32(args[5]) ?? 0,
+            channels: std.num.parse_u8(args[3]) ?? 0,
+            bits_per_sample: std.num.parse_u8(args[4]) ?? 0,
+        }
+        let start = std.sys.Clock.now()
+        let stream = flac.encode(format, data)?
+        return save(args[2], stream, std.sys.Clock.now() - start)?
+    }
+    let size = ffv1.Size {
+        width: std.num.parse_u64(args[4]) ?? 0,
+        height: std.num.parse_u64(args[5]) ?? 0,
+    }
+    if op == "ffv1-decode" {
+        let record = std.sys.Fs.read(args[3])?
+        let start = std.sys.Clock.now()
+        let yuv = decode_frame(size, record, data)?
+        return save(args[2], yuv, std.sys.Clock.now() - start)?
+    }
+    if op == "ffv1-encode" {
+        let start = std.sys.Clock.now()
+        let record = ffv1.configuration()
+        let packet = ffv1.encode(size, data)?
+        let elapsed = std.sys.Clock.now() - start
+        std.sys.Fs.write(args[3], record)?
+        return save(args[2], packet, elapsed)?
+    }
+    2
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()? } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("lossless: $kind")
+                3
+            },
+            flac.Error.Truncated | flac.Error.Malformed | flac.Error.ChecksumMismatch
+                | flac.Error.Unsupported | flac.Error.OutputTooLarge | flac.Error.InvalidInput => 4,
+            ffv1.Error.Truncated | ffv1.Error.Malformed | ffv1.Error.ChecksumMismatch
+                | ffv1.Error.Unsupported | ffv1.Error.InvalidSize | ffv1.Error.InvalidBuffer => 4,
+        }
+    }
+}

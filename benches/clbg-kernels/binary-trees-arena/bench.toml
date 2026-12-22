@@ -1,0 +1,65 @@
+[benchmark]
+name = "binary-trees-arena"
+title = "CLBG binary-trees — idiomatic-safe flat Vec<Node> arena"
+category = "micro-kernels"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+ffi_allowed = false
+companion_strict = "../binary-trees/"
+receipt = "../../../results/v0.0.12/clbg-binary-trees-arena.json"
+description = "Idiomatic-safe flat Vec<Node> arena variant of CLBG binary-trees (8 B/node using two u32 indices with NONE = 0xFFFF_FFFF, 0 atomic RC, 1 allocation per tree, 2^(depth+1)-1 nodes with no leaf elision). Do not mix with the strict-1to1-per-node-alloc variant or C per-node malloc/free in the same strict row or geomean."
+
+[layout]
+node_size_bytes = 8
+node_align_bytes = 4
+none_sentinel = "0xFFFF_FFFF"
+allocations_per_tree = 1
+no_leaf_elision = true
+max_n = 30
+default_n = 16
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 LC_ALL=C"
+c_compiler = "Ubuntu clang version 23.1.6"
+c_flags = "-O3 -march=x86-64-v3"
+glibc = "2.39-0ubuntu8.9"
+harness = "bbench 0.1.0"
+
+[targets.blood-arena-release]
+lang = "blood"
+tier = "idiomatic-safe"
+entry = "binary_trees_arena.main"
+source = "main.blood"
+build = "blood build --release binary_trees_arena.main -o bt-arena-blood"
+
+[targets.blood-arena-thin]
+lang = "blood"
+tier = "idiomatic-safe"
+entry = "binary_trees_arena.main"
+source = "main.blood"
+build = "blood build --release --lto=thin binary_trees_arena.main -o bt-arena-blood-thin"
+
+[targets.c-arena-o3]
+lang = "c"
+tier = "matched-flat-arena-c"
+source = "c_arena.c"
+build = "clang-23 -O3 -march=x86-64-v3 c_arena.c -o bt-c-arena"
+
+[targets.c-malloc-o3]
+lang = "c"
+tier = "strict-1to1-per-node-alloc"
+source = "../binary-trees/c/main.c"
+build = "clang-23 -O3 -march=x86-64-v3 ../binary-trees/c/main.c -o bt-c-malloc"
+
+[parity]
+n16_bytes = 357
+n16_sha256 = "3b9e63e2b3523d282d08c35b889a2343c0ee7a24a2540ce6a41bc58f782cd7ff"
+n16_blake3 = "31120cd97c47685b441f0830cb86c19a7af0e6183ebaa97f9a50e88dbc767347"
+n18_bytes = 400
+n18_sha256 = "a30935fe7dfa41e5b51d1774c123b9a242a0dea7c96291c41f8539d5c3d03b75"
+n18_blake3 = "1f4eb4bff508183e1823adb1ac3c98a1f0a0e9ccb5c93aa2d1aa507c55e07c7a"

@@ -1,0 +1,1808 @@
+/// Streaming, column-pruned Apache Parquet reader with row-group min/max statistics
+/// pruning, definition-level null bitmap handling, late-materialized selection-bitset
+/// filtering, and reusable scratch buffers (zero `unsafe`, zero FFI).
+namespace bparquet
+
+/// Comparison operator for `filter-sum` predicates.
+@derive(Copy, Eq, Show)
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// Typed scalar literal for a filter predicate.
+@derive(Eq, Show)
+pub enum PredValue {
+    Int { v: i64 },
+    Float { v: f64 },
+    Bytes { v: Vec<u8> },
+}
+
+/// Resolved predicate bound to a leaf column index.
+@derive(Eq, Show)
+pub struct Predicate {
+    pub col_index: u64,
+    pub op: CmpOp,
+    pub value: PredValue,
+}
+
+/// Reusable scratch buffers shared across row groups and pages to avoid heap churn.
+pub struct QueryScratch {
+    pub raw_buf: std.bytes.Bytes,
+    pub page_buf: Vec<u8>,
+    pub dict_buf: Vec<u8>,
+    pub dict_i32: Vec<i32>,
+    pub dict_i64: Vec<i64>,
+    pub dict_f64: Vec<f64>,
+    pub dict_str_data: Vec<u8>,
+    pub dict_str_off: Vec<u64>,
+    pub codes: Vec<u32>,
+    pub def_bits: Vec<u64>,
+    pub sel_bits: Vec<u64>,
+    pub delta_vals: Vec<i64>,
+    pub zstd: std.compress.zstd.DecompressScratch,
+}
+
+pub fn QueryScratch.new() -> QueryScratch {
+    QueryScratch {
+        raw_buf: std.bytes.Bytes.new(),
+        page_buf: Vec.new(),
+        dict_buf: Vec.new(),
+        dict_i32: Vec.new(),
+        dict_i64: Vec.new(),
+        dict_f64: Vec.new(),
+        dict_str_data: Vec.new(),
+        dict_str_off: Vec.new(),
+        codes: Vec.new(),
+        def_bits: Vec.new(),
+        sel_bits: Vec.new(),
+        delta_vals: Vec.new(),
+        zstd: std.compress.zstd.DecompressScratch.new(),
+    }
+}
+
+/// Result of `sum` over a single integer column.
+@derive(Copy, Eq, Show)
+pub struct SumResult {
+    pub count: u64,
+    pub nulls: u64,
+    pub sum: I128,
+}
+
+/// Result of exact `stats` over a single column.
+@derive(Eq, Show)
+pub struct ColStatsResult {
+    pub count: u64,
+    pub nulls: u64,
+    pub has_int: bool,
+    pub min_int: i64,
+    pub max_int: i64,
+    pub has_bytes: bool,
+    pub min_bytes: Vec<u8>,
+    pub max_bytes: Vec<u8>,
+    pub has_float: bool,
+    pub min_float: f64,
+    pub max_float: f64,
+}
+
+/// Result of `filter-sum`.
+@derive(Eq, Show)
+pub struct FilterSumResult {
+    pub count: u64,
+    pub sums: Vec<I128>,
+    pub has_val: Vec<bool>,
+}
+
+/// I/O mode for reading a Parquet file via `std.sys.Fs`.
+@derive(Copy, Eq, Show)
+pub enum IoMode {
+    ReadAt,
+    Mmap,
+}
+
+/// Read exact `len` bytes from `fd` at `offset` into `into` (clearing `into` first).
+fn read_exact_at_bytes(
+    fd: std.os.Fd,
+    offset: u64,
+    len: u64,
+    mut into: std.bytes.Bytes,
+) needs { std.sys.Fs } fails { ParquetError } {
+    into.clear()
+    if len == 0 {
+        return
+    }
+    let got: u64 = std.sys.Fs.read_at(fd, offset, len, mut into) catch {
+        err => fail .Io { msg: "$err" },
+    }
+    if got != len {
+        fail .Truncated
+    }
+}
+
+/// Read and validate `FileMetaData` from an open `std.os.Fd` (reads only the 4-byte
+/// header magic, 8-byte trailer, and Thrift footer — zero data pages read).
+pub fn read_metadata_fd(fd: std.os.Fd, file_len: u64) -> FileMetaData needs { std.sys.Fs } fails { ParquetError } {
+    if file_len < 12 {
+        fail .Truncated
+    }
+    let head = std.bytes.Bytes.with_capacity(4)
+    read_exact_at_bytes(fd, 0, 4, mut head)?
+    if !has_parquet_magic(head, 0) {
+        fail .InvalidMagic
+    }
+    let tail = std.bytes.Bytes.with_capacity(8)
+    read_exact_at_bytes(fd, file_len - 8, 8, mut tail)?
+    let footer_len: u64 = parse_footer_len(tail, file_len)?
+    let footer = std.bytes.Bytes.with_capacity(footer_len)
+    read_exact_at_bytes(fd, file_len - 8 - footer_len, footer_len, mut footer)?
+    parse_file_metadata(footer)?
+}
+
+/// Read and validate `FileMetaData` from an in-memory Parquet file byte slice.
+pub fn read_metadata_slice(file: [u8]) -> FileMetaData fails { ParquetError } {
+    let file_len: u64 = file.len()
+    if file_len < 12 {
+        fail .Truncated
+    }
+    if !has_parquet_magic(file, 0) {
+        fail .InvalidMagic
+    }
+    let footer_len: u64 = parse_footer_len(file[file_len - 8..file_len], file_len)?
+    let footer_start: u64 = file_len - 8 - footer_len
+    parse_file_metadata(file[footer_start..footer_start + footer_len])?
+}
+
+/// Compare two byte slices lexicographically (`-1`, `0`, `1`).
+fn cmp_byte_slices(a: [u8], b: [u8]) -> i32 {
+    let n: u64 = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] < b[i] {
+            return -1
+        }
+        if a[i] > b[i] {
+            return 1
+        }
+    }
+    if a.len() < b.len() { -1 } else if a.len() > b.len() { 1 } else { 0 }
+}
+
+@inline(always)
+fn eval_cmp_i64(a: i64, op: CmpOp, b: i64) -> bool {
+    match op {
+        .Eq => a == b,
+        .Ne => a != b,
+        .Lt => a < b,
+        .Le => a <= b,
+        .Gt => a > b,
+        .Ge => a >= b,
+    }
+}
+
+@inline(always)
+fn eval_cmp_f64(a: f64, op: CmpOp, b: f64) -> bool {
+    match op {
+        .Eq => a == b,
+        .Ne => a != b,
+        .Lt => a < b,
+        .Le => a <= b,
+        .Gt => a > b,
+        .Ge => a >= b,
+    }
+}
+
+fn eval_cmp_bytes(a: [u8], op: CmpOp, b: [u8]) -> bool {
+    let c: i32 = cmp_byte_slices(a, b)
+    match op {
+        .Eq => c == 0,
+        .Ne => c != 0,
+        .Lt => c < 0,
+        .Le => c <= 0,
+        .Gt => c > 0,
+        .Ge => c >= 0,
+    }
+}
+
+/// Check whether a row group's `Statistics` can possibly satisfy `pred`.
+/// Returns `false` only when pruning is provably sound:
+/// - Empty or all-null row groups always prune.
+/// - Min/max pruning requires `FileMetaData.column_orders` = `TYPE_DEFINED_ORDER` and
+///   modern `min_value`/`max_value` (never deprecated `min`/`max`).
+/// - Unsigned integer columns (`UINT_8..UINT_64` or `LogicalType.INTEGER(isSigned=false)`)
+///   and non-lexicographic byte arrays (`DECIMAL`, `INTERVAL`, `UUID`) skip min/max pruning.
+/// - Floating-point `!=` never prunes because `Statistics` carries no `nan_count == 0`
+///   (and `x != NaN` is true for every non-null row).
+pub fn stats_can_match(st: Statistics, num_rows: i64, leaf: LeafColumn, pred: Predicate) -> bool {
+    if num_rows <= 0 {
+        return false
+    }
+    if st.null_count is .Some(nc) {
+        if nc >= num_rows {
+            return false
+        }
+    }
+    if pred.value is .Float { v } {
+        if std.f64.is_nan(v) {
+            return pred.op == .Ne
+        }
+    }
+    if !leaf.has_type_defined_order || !st.has_min_value || !st.has_max_value {
+        return true
+    }
+    let pt: PhysicalType = leaf.phys_type
+    match pred.value {
+        .Int { v } => {
+            if leaf.is_unsigned {
+                return true
+            }
+            if pt == .Int32 && st.min_value.len() == 4 && st.max_value.len() == 4 {
+                let mn: i64 = std.bytes.load_i32_le(st.min_value, 0).to_i64()
+                let mx: i64 = std.bytes.load_i32_le(st.max_value, 0).to_i64()
+                return match pred.op {
+                    .Eq => v >= mn && v <= mx,
+                    .Ne => !(mn == mx && mn == v),
+                    .Lt => mn < v,
+                    .Le => mn <= v,
+                    .Gt => mx > v,
+                    .Ge => mx >= v,
+                }
+            }
+            if pt == .Int64 && st.min_value.len() == 8 && st.max_value.len() == 8 {
+                let mn: i64 = std.bytes.load_i64_le(st.min_value, 0)
+                let mx: i64 = std.bytes.load_i64_le(st.max_value, 0)
+                return match pred.op {
+                    .Eq => v >= mn && v <= mx,
+                    .Ne => !(mn == mx && mn == v),
+                    .Lt => mn < v,
+                    .Le => mn <= v,
+                    .Gt => mx > v,
+                    .Ge => mx >= v,
+                }
+            }
+            true
+        },
+        .Float { v } => {
+            if pred.op == .Ne {
+                return true
+            }
+            if pt == .Double && st.min_value.len() == 8 && st.max_value.len() == 8 {
+                let mn: f64 = std.f64.from_bits(std.bytes.load_u64_le(st.min_value, 0))
+                let mx: f64 = std.f64.from_bits(std.bytes.load_u64_le(st.max_value, 0))
+                if std.f64.is_nan(mn) || std.f64.is_nan(mx) {
+                    return true
+                }
+                return match pred.op {
+                    .Eq => v >= mn && v <= mx,
+                    .Ne => true,
+                    .Lt => mn < v,
+                    .Le => mn <= v,
+                    .Gt => mx > v,
+                    .Ge => mx >= v,
+                }
+            }
+            true
+        },
+        .Bytes { v } => {
+            if pt == .ByteArray && !leaf.is_non_lex_bytes {
+                let c_min: i32 = cmp_byte_slices(v, st.min_value)
+                let c_max: i32 = cmp_byte_slices(v, st.max_value)
+                return match pred.op {
+                    .Eq => c_min >= 0 && c_max <= 0,
+                    .Ne => !(c_min == 0 && c_max == 0),
+                    .Lt => cmp_byte_slices(st.min_value, v) < 0,
+                    .Le => cmp_byte_slices(st.min_value, v) <= 0,
+                    .Gt => cmp_byte_slices(st.max_value, v) > 0,
+                    .Ge => cmp_byte_slices(st.max_value, v) >= 0,
+                }
+            }
+            true
+        },
+    }
+}
+
+/// Return true if row group `rg_idx` survives all predicate statistics checks.
+pub fn row_group_can_match(meta: FileMetaData, rg_idx: u64, preds: Vec<Predicate>) -> bool fails { ParquetError } {
+    let rg_rows: i64 = meta.row_groups[rg_idx].num_rows
+    for i in 0..preds.len() {
+        let p_col: u64 = preds[i].col_index
+        if meta.row_groups[rg_idx].columns.len() <= p_col {
+            fail .InvalidPage
+        }
+        if meta.row_groups[rg_idx].columns[p_col].meta_data is .Some(cm) {
+            if cm.statistics is .Some(st) {
+                if !stats_can_match(st, rg_rows, meta.leaves[p_col], preds[i]) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Load a dictionary page payload into the typed vector inside `sc`.
+fn load_dictionary_payload(
+    pt: PhysicalType,
+    count: u64,
+    payload: [u8],
+    mut sc: QueryScratch,
+) fails { ParquetError } {
+    if pt == .Int32 {
+        if count > payload.len() / 4 {
+            fail .InvalidDictionary
+        }
+        sc.dict_i32.clear()
+        sc.dict_i32.reserve(count)
+        for i in 0..count {
+            sc.dict_i32.push(std.bytes.load_i32_le(payload, i * 4))
+        }
+    } else if pt == .Int64 {
+        if count > payload.len() / 8 {
+            fail .InvalidDictionary
+        }
+        sc.dict_i64.clear()
+        sc.dict_i64.reserve(count)
+        for i in 0..count {
+            sc.dict_i64.push(std.bytes.load_i64_le(payload, i * 8))
+        }
+    } else if pt == .Double {
+        if count > payload.len() / 8 {
+            fail .InvalidDictionary
+        }
+        sc.dict_f64.clear()
+        sc.dict_f64.reserve(count)
+        for i in 0..count {
+            sc.dict_f64.push(std.f64.from_bits(std.bytes.load_u64_le(payload, i * 8)))
+        }
+    } else if pt == .ByteArray {
+        if count > payload.len() / 4 {
+            fail .InvalidDictionary
+        }
+        sc.dict_str_data.clear()
+        sc.dict_str_off.clear()
+        sc.dict_str_off.reserve(count + 1)
+        sc.dict_str_off.push(0)
+        let pos: u64 = 0
+        let plen: u64 = payload.len()
+        for _ in 0..count {
+            if plen - pos < 4 {
+                fail .InvalidDictionary
+            }
+            let slen: u64 = std.bytes.load_u32_le(payload, pos).to_u64()
+            pos += 4
+            if slen > plen - pos {
+                fail .InvalidDictionary
+            }
+            sc.dict_str_data.push_bytes(payload[pos..pos + slen])
+            pos += slen
+            sc.dict_str_off.push(sc.dict_str_data.len())
+        }
+    } else {
+        fail .UnsupportedType { code: 0 }
+    }
+}
+
+/// Decode a `DictionaryPage` body into `sc`, returning the dictionary entry count.
+fn load_dictionary_page(
+    hdr: PageHeader,
+    body: [u8],
+    codec: CompressionCodec,
+    pt: PhysicalType,
+    mut sc: QueryScratch,
+) -> u64 fails { ParquetError } {
+    let dh: DictionaryPageHeader = match hdr.dictionary {
+        .Some(d) => d,
+        .None => fail .InvalidDictionary,
+    }
+    if dh.encoding != .Plain && dh.encoding != .PlainDictionary {
+        fail .UnsupportedEncoding { code: encoding_code(dh.encoding) }
+    }
+    let cnt: u64 = dh.num_values.to_u64()
+    if cnt > MAX_PAGE_VALUES {
+        fail .SizeLimit
+    }
+    let uncomp: u64 = hdr.uncompressed_page_size.to_u64()
+    if codec == .Uncompressed {
+        if body.len() != uncomp {
+            fail .InvalidDictionary
+        }
+        load_dictionary_payload(pt, cnt, body, mut sc)?
+    } else {
+        decompress_page_into(codec, body, uncomp, mut sc.zstd, mut sc.dict_buf)?
+        let payload: [u8] = sc.dict_buf.view_of()
+        load_dictionary_payload(pt, cnt, payload, mut sc)?
+    }
+    cnt
+}
+
+/// Parsed metadata for a single data page's decoded values slice (either borrowed from the
+/// chunk or stored in `sc.page_buf`).
+@derive(Copy, Eq, Show)
+struct PreparedPage {
+    pub num_values: u64,
+    pub non_null: u64,
+    pub all_valid: bool,
+    pub encoding: Encoding,
+    pub in_page_buf: bool,
+    pub val_start: u64,
+    pub val_len: u64,
+}
+
+/// Prepare a V1 or V2 data page: decode definition levels into `sc.def_bits` (if any nulls)
+/// and decompress values into `sc.page_buf` (unless uncompressed, in which case `in_page_buf`
+/// is false and `val_start..val_start+val_len` points inside `body`).
+fn prepare_data_page(
+    hdr: PageHeader,
+    body: [u8],
+    codec: CompressionCodec,
+    is_optional: bool,
+    mut sc: QueryScratch,
+) -> PreparedPage fails { ParquetError } {
+    if hdr.page_type == .DataPage {
+        let h1: DataPageHeader = match hdr.data_v1 {
+            .Some(d) => d,
+            .None => fail .InvalidPage,
+        }
+        let num_vals: u64 = h1.num_values.to_u64()
+        if num_vals > MAX_PAGE_VALUES {
+            fail .SizeLimit
+        }
+        let uncomp: u64 = hdr.uncompressed_page_size.to_u64()
+        let in_buf: bool = codec != .Uncompressed
+        if in_buf {
+            decompress_page_into(codec, body, uncomp, mut sc.zstd, mut sc.page_buf)?
+        } else if body.len() != uncomp {
+            fail .InvalidPage
+        }
+        let raw: [u8] = if in_buf { sc.page_buf.view_of() } else { body }
+        let val_off: u64 = 0
+        let all_valid: bool = true
+        let non_null: u64 = num_vals
+        if is_optional {
+            if raw.len() < 4 {
+                fail .Truncated
+            }
+            let def_len: u64 = std.bytes.load_u32_le(raw, 0).to_u64()
+            if def_len > raw.len() - 4 {
+                fail .Truncated
+            }
+            let def_slice: [u8] = raw[4..4 + def_len]
+            if h1.def_level_encoding == .Rle {
+                let (av, nn) = decode_def_levels_rle(def_slice, num_vals, mut sc.def_bits)?
+                all_valid = av
+                non_null = nn
+            } else if h1.def_level_encoding == .BitPacked {
+                let (av, nn) = decode_def_levels_bitpacked_legacy(def_slice, num_vals, mut sc.def_bits)?
+                all_valid = av
+                non_null = nn
+            } else {
+                fail .UnsupportedEncoding { code: encoding_code(h1.def_level_encoding) }
+            }
+            val_off = 4 + def_len
+        }
+        return PreparedPage {
+            num_values: num_vals,
+            non_null: non_null,
+            all_valid: all_valid,
+            encoding: h1.encoding,
+            in_page_buf: in_buf,
+            val_start: val_off,
+            val_len: uncomp - val_off,
+        }
+    }
+    if hdr.page_type == .DataPageV2 {
+        let h2: DataPageHeaderV2 = match hdr.data_v2 {
+            .Some(d) => d,
+            .None => fail .InvalidPage,
+        }
+        if h2.rep_levels_byte_length > 0 {
+            fail .UnsupportedSchema { msg: "non-empty repetition levels in DataPageV2" }
+        }
+        let num_vals: u64 = h2.num_values.to_u64()
+        if num_vals > MAX_PAGE_VALUES {
+            fail .SizeLimit
+        }
+        let num_nulls: u64 = h2.num_nulls.to_u64()
+        if num_nulls > num_vals {
+            fail .InvalidPage
+        }
+        let def_len: u64 = h2.def_levels_byte_length.to_u64()
+        let comp_len: u64 = hdr.compressed_page_size.to_u64()
+        let uncomp_len: u64 = hdr.uncompressed_page_size.to_u64()
+        if def_len > comp_len || def_len > uncomp_len {
+            fail .InvalidPage
+        }
+        let all_valid: bool = num_nulls == 0
+        let non_null: u64 = num_vals - num_nulls
+        if !all_valid {
+            let (av, nn) = decode_def_levels_rle(body[0..def_len], num_vals, mut sc.def_bits)?
+            if av || nn != non_null {
+                fail .InvalidPage
+            }
+        }
+        let val_comp: [u8] = body[def_len..comp_len]
+        let val_uncomp_len: u64 = uncomp_len - def_len
+        if h2.is_compressed && codec != .Uncompressed {
+            decompress_page_into(codec, val_comp, val_uncomp_len, mut sc.zstd, mut sc.page_buf)?
+            return PreparedPage {
+                num_values: num_vals,
+                non_null: non_null,
+                all_valid: all_valid,
+                encoding: h2.encoding,
+                in_page_buf: true,
+                val_start: 0,
+                val_len: val_uncomp_len,
+            }
+        }
+        if val_comp.len() != val_uncomp_len {
+            fail .InvalidPage
+        }
+        return PreparedPage {
+            num_values: num_vals,
+            non_null: non_null,
+            all_valid: all_valid,
+            encoding: h2.encoding,
+            in_page_buf: false,
+            val_start: def_len,
+            val_len: val_uncomp_len,
+        }
+    }
+    fail .InvalidPage
+}
+
+/// Return the number of rows in a V1/V2 data page header without decompressing it.
+fn data_page_num_values(hdr: PageHeader) -> u64 fails { ParquetError } {
+    if hdr.page_type == .DataPage {
+        match hdr.data_v1 {
+            .Some(h) => h.num_values.to_u64(),
+            .None => fail .InvalidPage,
+        }
+    } else if hdr.page_type == .DataPageV2 {
+        match hdr.data_v2 {
+            .Some(h) => h.num_values.to_u64(),
+            .None => fail .InvalidPage,
+        }
+    } else {
+        fail .InvalidPage
+    }
+}
+
+/// 4-way unrolled overflow-proof `PLAIN` `INT64` summation into `acc`.
+@overflow(wrap)
+fn sum_plain_i64(payload: [u8], count: u64, mut acc: I128) fails { ParquetError } {
+    if count > payload.len() / 8 {
+        fail .Truncated
+    }
+    let lo0: u64 = 0
+    let hi0: i64 = 0
+    let lo1: u64 = 0
+    let hi1: i64 = 0
+    let lo2: u64 = 0
+    let hi2: i64 = 0
+    let lo3: u64 = 0
+    let hi3: i64 = 0
+    let i: u64 = 0
+    let quads: u64 = count / 4
+    for _ in 0..quads {
+        let x0: i64 = std.bytes.load_i64_le(payload, i * 8)
+        let x1: i64 = std.bytes.load_i64_le(payload, i * 8 + 8)
+        let x2: i64 = std.bytes.load_i64_le(payload, i * 8 + 16)
+        let x3: i64 = std.bytes.load_i64_le(payload, i * 8 + 24)
+        let n0: u64 = lo0 + x0.to_u64()
+        hi0 += (if n0 < lo0 { 1 } else { 0 }) + (if x0 < 0 { -1 } else { 0 })
+        lo0 = n0
+        let n1: u64 = lo1 + x1.to_u64()
+        hi1 += (if n1 < lo1 { 1 } else { 0 }) + (if x1 < 0 { -1 } else { 0 })
+        lo1 = n1
+        let n2: u64 = lo2 + x2.to_u64()
+        hi2 += (if n2 < lo2 { 1 } else { 0 }) + (if x2 < 0 { -1 } else { 0 })
+        lo2 = n2
+        let n3: u64 = lo3 + x3.to_u64()
+        hi3 += (if n3 < lo3 { 1 } else { 0 }) + (if x3 < 0 { -1 } else { 0 })
+        lo3 = n3
+        i += 4
+    }
+    acc.add_assign(I128 { hi: hi0, lo: lo0 })
+    acc.add_assign(I128 { hi: hi1, lo: lo1 })
+    acc.add_assign(I128 { hi: hi2, lo: lo2 })
+    acc.add_assign(I128 { hi: hi3, lo: lo3 })
+    while i < count {
+        acc.add_i64(std.bytes.load_i64_le(payload, i * 8))
+        i += 1
+    }
+}
+
+/// 4-way unrolled overflow-proof `PLAIN` `INT32` summation into `acc`.
+@overflow(wrap)
+fn sum_plain_i32(payload: [u8], count: u64, mut acc: I128) fails { ParquetError } {
+    if count > payload.len() / 4 {
+        fail .Truncated
+    }
+    // `count` fits in a single page (<= 134M `i32`s), so 4 signed `i64` lanes cannot overflow.
+    let s0: i64 = 0
+    let s1: i64 = 0
+    let s2: i64 = 0
+    let s3: i64 = 0
+    let i: u64 = 0
+    let quads: u64 = count / 4
+    for _ in 0..quads {
+        s0 += std.bytes.load_i32_le(payload, i * 4).to_i64()
+        s1 += std.bytes.load_i32_le(payload, i * 4 + 4).to_i64()
+        s2 += std.bytes.load_i32_le(payload, i * 4 + 8).to_i64()
+        s3 += std.bytes.load_i32_le(payload, i * 4 + 12).to_i64()
+        i += 4
+    }
+    acc.add_i64(s0 + s1 + s2 + s3)
+    while i < count {
+        acc.add_i64(std.bytes.load_i32_le(payload, i * 4).to_i64())
+        i += 1
+    }
+}
+
+/// Decode `RLE_DICTIONARY` / `PLAIN_DICTIONARY` codes (with 1-byte leading `bit_width`) into `sc.codes`.
+fn decode_dict_codes(payload: [u8], count: u64, mut codes: Vec<u32>) fails { ParquetError } {
+    if count == 0 {
+        return
+    }
+    if payload.len() == 0 {
+        fail .Truncated
+    }
+    let bw: u64 = payload[0].to_u64()
+    let _ = decode_rle_u32(payload[1..payload.len()], bw, count, mut codes)?
+}
+
+/// Sum all values in one column chunk (`chunk` slice) for an `INT32` or `INT64` column.
+fn sum_column_chunk(
+    chunk: [u8],
+    codec: CompressionCodec,
+    pt: PhysicalType,
+    is_optional: bool,
+    total_vals: u64,
+    mut sc: QueryScratch,
+    mut res: SumResult,
+) fails { ParquetError } {
+    let pos: u64 = 0
+    let seen: u64 = 0
+    let has_dict: bool = false
+    let dict_len: u64 = 0
+    while seen < total_vals {
+        let (hdr, body_off) = parse_page_header(chunk, pos)?
+        let comp_len: u64 = hdr.compressed_page_size.to_u64()
+        let body: [u8] = chunk[body_off..body_off + comp_len]
+        pos = body_off + comp_len
+        if hdr.page_type == .DictionaryPage {
+            dict_len = load_dictionary_page(hdr, body, codec, pt, mut sc)?
+            has_dict = true
+            continue
+        }
+        if hdr.page_type == .IndexPage {
+            continue
+        }
+        let page_nv: u64 = data_page_num_values(hdr)?
+        if page_nv > total_vals - seen {
+            fail .InvalidPage
+        }
+        let pp = prepare_data_page(hdr, body, codec, is_optional, mut sc)?
+        res.count += pp.non_null
+        res.nulls += pp.num_values - pp.non_null
+        seen += pp.num_values
+        if pp.non_null == 0 {
+            continue
+        }
+        if pp.encoding == .Plain {
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                if pt == .Int64 { sum_plain_i64(pay, pp.non_null, mut res.sum)? }
+                else { sum_plain_i32(pay, pp.non_null, mut res.sum)? }
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                if pt == .Int64 { sum_plain_i64(pay, pp.non_null, mut res.sum)? }
+                else { sum_plain_i32(pay, pp.non_null, mut res.sum)? }
+            }
+        } else if pp.encoding == .PlainDictionary || pp.encoding == .RleDictionary {
+            if !has_dict {
+                fail .InvalidDictionary
+            }
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                decode_dict_codes(pay, pp.non_null, mut sc.codes)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                decode_dict_codes(pay, pp.non_null, mut sc.codes)?
+            }
+            if pt == .Int64 {
+                for i in 0..pp.non_null {
+                    let c: u64 = sc.codes[i].to_u64()
+                    if c >= dict_len {
+                        fail .InvalidDictionary
+                    }
+                    res.sum.add_i64(sc.dict_i64[c])
+                }
+            } else {
+                let local_s: i64 = 0
+                for i in 0..pp.non_null {
+                    let c: u64 = sc.codes[i].to_u64()
+                    if c >= dict_len {
+                        fail .InvalidDictionary
+                    }
+                    local_s = local_s.wrapping_add(sc.dict_i32[c].to_i64())
+                }
+                res.sum.add_i64(local_s)
+            }
+        } else if pp.encoding == .DeltaBinaryPacked {
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                decode_delta_binary_packed_i64(pay, pp.non_null, pt == .Int32, mut sc.delta_vals)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                decode_delta_binary_packed_i64(pay, pp.non_null, pt == .Int32, mut sc.delta_vals)?
+            }
+            for i in 0..pp.non_null {
+                res.sum.add_i64(sc.delta_vals[i])
+            }
+        } else {
+            fail .UnsupportedEncoding { code: encoding_code(pp.encoding) }
+        }
+    }
+}
+
+/// Extract the 64-bit slice of `sel` starting at bit `bit_off` (up to `max_bits`, `<= 64`).
+@inline(always)
+@overflow(wrap)
+fn bitset_load_word(sel: [u64], bit_off: u64, max_bits: u64) -> u64 {
+    if max_bits == 0 {
+        return 0
+    }
+    let wi: u64 = bit_off >> 6
+    let sh: u64 = bit_off & 63
+    let raw: u64 = if sh == 0 {
+        sel[wi]
+    } else {
+        let lo: u64 = sel[wi] >> sh
+        let hi: u64 = if wi + 1 < sel.len() && (64 - sh) < max_bits {
+            sel[wi + 1] << (64 - sh)
+        } else {
+            0
+        }
+        lo | hi
+    }
+    if max_bits >= 64 { raw } else { raw & ((1u64 << max_bits) - 1) }
+}
+
+/// Apply `sel &= mask` over `n_bits` (`<= 64`) starting at bit `bit_off` in `sel`.
+@inline(always)
+@overflow(wrap)
+fn bitset_and_word(mut sel: [u64], bit_off: u64, n_bits: u64, mask_in: u64) {
+    if n_bits == 0 {
+        return
+    }
+    let keep_outside: u64 = if n_bits >= 64 { 0 } else { ((1u64 << n_bits) - 1) ^ std.u64.MAX }
+    let mask: u64 = mask_in | keep_outside
+    let wi: u64 = bit_off >> 6
+    let sh: u64 = bit_off & 63
+    if sh == 0 {
+        sel[wi] = sel[wi] & mask
+    } else {
+        let lo_mask: u64 = (mask << sh) | ((1u64 << sh) - 1)
+        sel[wi] = sel[wi] & lo_mask
+        if wi + 1 < sel.len() && sh + n_bits > 64 {
+            let hi_mask: u64 = mask >> (64 - sh)
+            sel[wi + 1] = sel[wi + 1] & hi_mask
+        }
+    }
+}
+
+/// Evaluate `pred` on one column chunk and AND matching rows into `sc.sel_bits`.
+fn apply_predicate_chunk(
+    chunk: [u8],
+    codec: CompressionCodec,
+    pt: PhysicalType,
+    is_optional: bool,
+    rg_rows: u64,
+    pred: Predicate,
+    mut sc: QueryScratch,
+) fails { ParquetError } {
+    let pos: u64 = 0
+    let row_pos: u64 = 0
+    let has_dict: bool = false
+    let dict_len: u64 = 0
+    let dict_eq_code: Option<u32> = .None
+    let dict_eq_ready: bool = false
+    let dict_eq_impossible: bool = false
+    while row_pos < rg_rows {
+        let (hdr, body_off) = parse_page_header(chunk, pos)?
+        let comp_len: u64 = hdr.compressed_page_size.to_u64()
+        let body: [u8] = chunk[body_off..body_off + comp_len]
+        pos = body_off + comp_len
+        if hdr.page_type == .DictionaryPage {
+            dict_len = load_dictionary_page(hdr, body, codec, pt, mut sc)?
+            has_dict = true
+            dict_eq_code = .None
+            dict_eq_ready = false
+            dict_eq_impossible = false
+            // Dictionary pushdown for equality: count matches across the entire dictionary.
+            // Use the single-code fast path only when strictly one entry matches (and not float),
+            // so duplicate dictionary entries and `-0.0`/`+0.0` fall back to the general path.
+            if pred.op == .Eq {
+                dict_eq_ready = true
+                let match_count: u64 = 0
+                let first_code: u32 = 0
+                match pred.value {
+                    .Int { v } => {
+                        if pt == .Int32 {
+                            for di in 0..dict_len {
+                                if sc.dict_i32[di].to_i64() == v {
+                                    if match_count == 0 { first_code = di.to_u32() }
+                                    match_count += 1
+                                    if match_count > 1 { break }
+                                }
+                            }
+                        } else if pt == .Int64 {
+                            for di in 0..dict_len {
+                                if sc.dict_i64[di] == v {
+                                    if match_count == 0 { first_code = di.to_u32() }
+                                    match_count += 1
+                                    if match_count > 1 { break }
+                                }
+                            }
+                        }
+                    },
+                    .Float { v } => {
+                        if pt == .Double {
+                            for di in 0..dict_len {
+                                if sc.dict_f64[di] == v {
+                                    if match_count == 0 { first_code = di.to_u32() }
+                                    match_count += 1
+                                    if match_count > 1 { break }
+                                }
+                            }
+                        }
+                    },
+                    .Bytes { v } => {
+                        if pt == .ByteArray {
+                            for di in 0..dict_len {
+                                let s0: u64 = sc.dict_str_off[di]
+                                let s1: u64 = sc.dict_str_off[di + 1]
+                                if cmp_byte_slices(sc.dict_str_data[s0..s1], v) == 0 {
+                                    if match_count == 0 { first_code = di.to_u32() }
+                                    match_count += 1
+                                    if match_count > 1 { break }
+                                }
+                            }
+                        }
+                    },
+                }
+                if match_count == 0 {
+                    dict_eq_impossible = true
+                } else if match_count == 1 && pt != .Double && pt != .Float {
+                    dict_eq_code = .Some(first_code)
+                }
+            }
+            continue
+        }
+        if hdr.page_type == .IndexPage {
+            continue
+        }
+        let page_nv: u64 = data_page_num_values(hdr)?
+        if page_nv > rg_rows - row_pos {
+            fail .InvalidPage
+        }
+        // Skip decompressing pages that have zero surviving rows.
+        if !bitset_any_in_range(sc.sel_bits, row_pos, page_nv) {
+            row_pos += page_nv
+            continue
+        }
+        let pp = prepare_data_page(hdr, body, codec, is_optional, mut sc)?
+        if pp.non_null == 0 {
+            let sel_s: [u64] = sc.sel_bits.view_of_mut()
+            bitset_clear_range(mut sel_s, row_pos, page_nv)
+            row_pos += page_nv
+            continue
+        }
+        // Fast path: dictionary equality where the target does not exist in the dictionary at all.
+        if (pp.encoding == .PlainDictionary || pp.encoding == .RleDictionary) && dict_eq_ready && dict_eq_impossible {
+            let sel_s: [u64] = sc.sel_bits.view_of_mut()
+            bitset_clear_range(mut sel_s, row_pos, page_nv)
+            row_pos += page_nv
+            continue
+        }
+        // Fast path: dense RLE_DICTIONARY / PLAIN_DICTIONARY equality with direct SWAR bitset scan.
+        if (pp.encoding == .PlainDictionary || pp.encoding == .RleDictionary) && pp.all_valid && dict_eq_code is .Some(tcode) {
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                if pay.len() == 0 { fail .Truncated }
+                let bw: u64 = pay[0].to_u64()
+                let sel_s: [u64] = sc.sel_bits.view_of_mut()
+                filter_and_rle_eq_dense(pay[1..pay.len()], bw, pp.non_null, tcode, dict_len, row_pos, mut sel_s)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                if pay.len() == 0 { fail .Truncated }
+                let bw: u64 = pay[0].to_u64()
+                let sel_s: [u64] = sc.sel_bits.view_of_mut()
+                filter_and_rle_eq_dense(pay[1..pay.len()], bw, pp.non_null, tcode, dict_len, row_pos, mut sel_s)?
+            }
+            row_pos += page_nv
+            continue
+        }
+        // General dictionary path (nullable or non-Eq predicate).
+        if pp.encoding == .PlainDictionary || pp.encoding == .RleDictionary {
+            if !has_dict { fail .InvalidDictionary }
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                decode_dict_codes(pay, pp.non_null, mut sc.codes)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                decode_dict_codes(pay, pp.non_null, mut sc.codes)?
+            }
+            let sel_s: [u64] = sc.sel_bits.view_of_mut()
+            let vi: u64 = 0
+            for r in 0..page_nv {
+                let valid: bool = if pp.all_valid { true } else { bitset_test(sc.def_bits, r) }
+                if !valid {
+                    bitset_clear(mut sel_s, row_pos + r)
+                    continue
+                }
+                let code: u64 = sc.codes[vi].to_u64()
+                vi += 1
+                if code >= dict_len { fail .InvalidDictionary }
+                if !bitset_test(sel_s, row_pos + r) {
+                    continue
+                }
+                let ok: bool = match pred.value {
+                    .Int { v } => {
+                        let xv: i64 = if pt == .Int32 { sc.dict_i32[code].to_i64() } else { sc.dict_i64[code] }
+                        eval_cmp_i64(xv, pred.op, v)
+                    },
+                    .Float { v } => eval_cmp_f64(sc.dict_f64[code], pred.op, v),
+                    .Bytes { v } => {
+                        let s0: u64 = sc.dict_str_off[code]
+                        let s1: u64 = sc.dict_str_off[code + 1]
+                        eval_cmp_bytes(sc.dict_str_data[s0..s1], pred.op, v)
+                    },
+                }
+                if !ok {
+                    bitset_clear(mut sel_s, row_pos + r)
+                }
+            }
+            row_pos += page_nv
+            continue
+        }
+        // PLAIN encoding path.
+        if pp.encoding == .Plain {
+            let pay: [u8] = if pp.in_page_buf {
+                sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+            } else {
+                body[pp.val_start..pp.val_start + pp.val_len]
+            }
+            let sel_s: [u64] = sc.sel_bits.view_of_mut()
+            apply_pred_plain(pay, pp, pt, pred, sc.def_bits, row_pos, mut sel_s)?
+            row_pos += page_nv
+            continue
+        }
+        // DELTA_BINARY_PACKED encoding path.
+        if pp.encoding == .DeltaBinaryPacked && (pt == .Int32 || pt == .Int64) {
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                decode_delta_binary_packed_i64(pay, pp.non_null, pt == .Int32, mut sc.delta_vals)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                decode_delta_binary_packed_i64(pay, pp.non_null, pt == .Int32, mut sc.delta_vals)?
+            }
+            let target_i: i64 = match pred.value {
+                .Int { v } => v,
+                _ => fail .InvalidQuery { msg: "integer predicate expected" },
+            }
+            let sel_s: [u64] = sc.sel_bits.view_of_mut()
+            let vi: u64 = 0
+            for r in 0..page_nv {
+                let valid: bool = if pp.all_valid { true } else { bitset_test(sc.def_bits, r) }
+                if !valid {
+                    bitset_clear(mut sel_s, row_pos + r)
+                    continue
+                }
+                let xv: i64 = sc.delta_vals[vi]
+                vi += 1
+                if bitset_test(sel_s, row_pos + r) && !eval_cmp_i64(xv, pred.op, target_i) {
+                    bitset_clear(mut sel_s, row_pos + r)
+                }
+            }
+            row_pos += page_nv
+            continue
+        }
+        fail .UnsupportedEncoding { code: encoding_code(pp.encoding) }
+    }
+}
+
+/// Apply a predicate against a `PLAIN`-encoded value slice, updating `sel` in place.
+@overflow(wrap)
+fn apply_pred_plain(
+    pay: [u8],
+    pp: PreparedPage,
+    pt: PhysicalType,
+    pred: Predicate,
+    def_bits: [u64],
+    row_pos: u64,
+    mut sel: [u64],
+) fails { ParquetError } {
+    if pt == .Int64 {
+        if pp.non_null > pay.len() / 8 { fail .Truncated }
+        let target: i64 = match pred.value {
+            .Int { v } => v,
+            _ => fail .InvalidQuery { msg: "INT64 predicate requires integer literal" },
+        }
+        let pw_cnt: u64 = bitset_words(pp.num_values)
+        if pp.all_valid {
+            for pw in 0..pw_cnt {
+                let base: u64 = pw * 64
+                let nb: u64 = if pp.num_values - base < 64 { pp.num_values - base } else { 64 }
+                let sm: u64 = bitset_load_word(sel, row_pos + base, nb)
+                if sm == 0 { continue }
+                let keep: u64 = 0
+                let w: u64 = sm
+                while w != 0 {
+                    let tz: u64 = w.trailing_zeros()
+                    w &= w - 1
+                    let xv: i64 = std.bytes.load_i64_le(pay, (base + tz) * 8)
+                    if eval_cmp_i64(xv, pred.op, target) {
+                        keep |= 1u64 << tz
+                    }
+                }
+                bitset_and_word(mut sel, row_pos + base, nb, keep)
+            }
+        } else {
+            let vi: u64 = 0
+            for pw in 0..pw_cnt {
+                let base: u64 = pw * 64
+                let nb: u64 = if pp.num_values - base < 64 { pp.num_values - base } else { 64 }
+                let dm: u64 = def_bits[pw]
+                let sm: u64 = bitset_load_word(sel, row_pos + base, nb)
+                let hit: u64 = dm & sm
+                let keep: u64 = 0
+                let w: u64 = hit
+                while w != 0 {
+                    let tz: u64 = w.trailing_zeros()
+                    w &= w - 1
+                    let rank: u64 = popcount64(dm & ((1u64 << tz) - 1))
+                    let xv: i64 = std.bytes.load_i64_le(pay, (vi + rank) * 8)
+                    if eval_cmp_i64(xv, pred.op, target) {
+                        keep |= 1u64 << tz
+                    }
+                }
+                bitset_and_word(mut sel, row_pos + base, nb, keep)
+                vi += popcount64(dm)
+            }
+        }
+    } else if pt == .Int32 {
+        if pp.non_null > pay.len() / 4 { fail .Truncated }
+        let target: i64 = match pred.value {
+            .Int { v } => v,
+            _ => fail .InvalidQuery { msg: "INT32 predicate requires integer literal" },
+        }
+        let pw_cnt: u64 = bitset_words(pp.num_values)
+        if pp.all_valid {
+            for pw in 0..pw_cnt {
+                let base: u64 = pw * 64
+                let nb: u64 = if pp.num_values - base < 64 { pp.num_values - base } else { 64 }
+                let sm: u64 = bitset_load_word(sel, row_pos + base, nb)
+                if sm == 0 { continue }
+                let keep: u64 = 0
+                let w: u64 = sm
+                while w != 0 {
+                    let tz: u64 = w.trailing_zeros()
+                    w &= w - 1
+                    let xv: i64 = std.bytes.load_i32_le(pay, (base + tz) * 4).to_i64()
+                    if eval_cmp_i64(xv, pred.op, target) {
+                        keep |= 1u64 << tz
+                    }
+                }
+                bitset_and_word(mut sel, row_pos + base, nb, keep)
+            }
+        } else {
+            let vi: u64 = 0
+            for pw in 0..pw_cnt {
+                let base: u64 = pw * 64
+                let nb: u64 = if pp.num_values - base < 64 { pp.num_values - base } else { 64 }
+                let dm: u64 = def_bits[pw]
+                let sm: u64 = bitset_load_word(sel, row_pos + base, nb)
+                let hit: u64 = dm & sm
+                let keep: u64 = 0
+                let w: u64 = hit
+                while w != 0 {
+                    let tz: u64 = w.trailing_zeros()
+                    w &= w - 1
+                    let rank: u64 = popcount64(dm & ((1u64 << tz) - 1))
+                    let xv: i64 = std.bytes.load_i32_le(pay, (vi + rank) * 4).to_i64()
+                    if eval_cmp_i64(xv, pred.op, target) {
+                        keep |= 1u64 << tz
+                    }
+                }
+                bitset_and_word(mut sel, row_pos + base, nb, keep)
+                vi += popcount64(dm)
+            }
+        }
+    } else if pt == .Double {
+        if pp.non_null > pay.len() / 8 { fail .Truncated }
+        let target: f64 = match pred.value {
+            .Float { v } => v,
+            .Int { v } => v.to_f64(),
+            .Bytes { .. } => fail .InvalidQuery { msg: "DOUBLE predicate requires numeric literal" },
+        }
+        let pw_cnt: u64 = bitset_words(pp.num_values)
+        if pp.all_valid {
+            for pw in 0..pw_cnt {
+                let base: u64 = pw * 64
+                let nb: u64 = if pp.num_values - base < 64 { pp.num_values - base } else { 64 }
+                let sm: u64 = bitset_load_word(sel, row_pos + base, nb)
+                if sm == 0 { continue }
+                let keep: u64 = 0
+                let w: u64 = sm
+                while w != 0 {
+                    let tz: u64 = w.trailing_zeros()
+                    w &= w - 1
+                    let xv: f64 = std.f64.from_bits(std.bytes.load_u64_le(pay, (base + tz) * 8))
+                    if eval_cmp_f64(xv, pred.op, target) {
+                        keep |= 1u64 << tz
+                    }
+                }
+                bitset_and_word(mut sel, row_pos + base, nb, keep)
+            }
+        } else {
+            let vi: u64 = 0
+            for pw in 0..pw_cnt {
+                let base: u64 = pw * 64
+                let nb: u64 = if pp.num_values - base < 64 { pp.num_values - base } else { 64 }
+                let dm: u64 = def_bits[pw]
+                let sm: u64 = bitset_load_word(sel, row_pos + base, nb)
+                let hit: u64 = dm & sm
+                let keep: u64 = 0
+                let w: u64 = hit
+                while w != 0 {
+                    let tz: u64 = w.trailing_zeros()
+                    w &= w - 1
+                    let rank: u64 = popcount64(dm & ((1u64 << tz) - 1))
+                    let xv: f64 = std.f64.from_bits(std.bytes.load_u64_le(pay, (vi + rank) * 8))
+                    if eval_cmp_f64(xv, pred.op, target) {
+                        keep |= 1u64 << tz
+                    }
+                }
+                bitset_and_word(mut sel, row_pos + base, nb, keep)
+                vi += popcount64(dm)
+            }
+        }
+    } else if pt == .ByteArray {
+        let target: [u8] = match pred.value {
+            .Bytes { v } => v,
+            _ => fail .InvalidQuery { msg: "BYTE_ARRAY predicate requires string literal" },
+        }
+        let off: u64 = 0
+        let plen: u64 = pay.len()
+        for r in 0..pp.num_values {
+            let valid: bool = if pp.all_valid { true } else { bitset_test(def_bits, r) }
+            if !valid {
+                bitset_clear(mut sel, row_pos + r)
+                continue
+            }
+            if plen - off < 4 { fail .Truncated }
+            let slen: u64 = std.bytes.load_u32_le(pay, off).to_u64()
+            off += 4
+            if slen > plen - off { fail .Truncated }
+            if bitset_test(sel, row_pos + r) {
+                if !eval_cmp_bytes(pay[off..off + slen], pred.op, target) {
+                    bitset_clear(mut sel, row_pos + r)
+                }
+            }
+            off += slen
+        }
+    } else {
+        fail .UnsupportedType { code: 0 }
+    }
+}
+
+/// Sum only the rows selected by `sc.sel_bits` in one integer column chunk, skipping
+/// decompression of any page with zero selected rows.
+@overflow(wrap)
+priv fn sum_selected_chunk(
+    chunk: [u8],
+    codec: CompressionCodec,
+    pt: PhysicalType,
+    is_optional: bool,
+    rg_rows: u64,
+    mut sc: QueryScratch,
+    mut acc: I128,
+    mut any_val: bool,
+) fails { ParquetError } {
+    let pos: u64 = 0
+    let row_pos: u64 = 0
+    let has_dict: bool = false
+    let dict_len: u64 = 0
+    while row_pos < rg_rows {
+        let (hdr, body_off) = parse_page_header(chunk, pos)?
+        let comp_len: u64 = hdr.compressed_page_size.to_u64()
+        let body: [u8] = chunk[body_off..body_off + comp_len]
+        pos = body_off + comp_len
+        if hdr.page_type == .DictionaryPage {
+            dict_len = load_dictionary_page(hdr, body, codec, pt, mut sc)?
+            has_dict = true
+            continue
+        }
+        if hdr.page_type == .IndexPage {
+            continue
+        }
+        let page_nv: u64 = data_page_num_values(hdr)?
+        if page_nv > rg_rows - row_pos {
+            fail .InvalidPage
+        }
+        if !bitset_any_in_range(sc.sel_bits, row_pos, page_nv) {
+            row_pos += page_nv
+            continue
+        }
+        let pp = prepare_data_page(hdr, body, codec, is_optional, mut sc)?
+        if pp.non_null == 0 {
+            row_pos += page_nv
+            continue
+        }
+        let pw_cnt: u64 = bitset_words(page_nv)
+        if pp.encoding == .Plain {
+            let pay: [u8] = if pp.in_page_buf {
+                sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+            } else {
+                body[pp.val_start..pp.val_start + pp.val_len]
+            }
+            let width: u64 = if pt == .Int64 { 8 } else { 4 }
+            if pp.non_null > pay.len() / width { fail .Truncated }
+            if pp.all_valid {
+                for pw in 0..pw_cnt {
+                    let base: u64 = pw * 64
+                    let nb: u64 = if page_nv - base < 64 { page_nv - base } else { 64 }
+                    let w: u64 = bitset_load_word(sc.sel_bits, row_pos + base, nb)
+                    while w != 0 {
+                        let tz: u64 = w.trailing_zeros()
+                        w &= w - 1
+                        let idx: u64 = base + tz
+                        let xv: i64 = if pt == .Int64 {
+                            std.bytes.load_i64_le(pay, idx * 8)
+                        } else {
+                            std.bytes.load_i32_le(pay, idx * 4).to_i64()
+                        }
+                        acc.add_i64(xv)
+                        any_val = true
+                    }
+                }
+            } else {
+                let vi: u64 = 0
+                for pw in 0..pw_cnt {
+                    let base: u64 = pw * 64
+                    let nb: u64 = if page_nv - base < 64 { page_nv - base } else { 64 }
+                    let dm: u64 = sc.def_bits[pw]
+                    let w: u64 = dm & bitset_load_word(sc.sel_bits, row_pos + base, nb)
+                    while w != 0 {
+                        let tz: u64 = w.trailing_zeros()
+                        w &= w - 1
+                        let rank: u64 = popcount64(dm & ((1u64 << tz) - 1))
+                        let idx: u64 = vi + rank
+                        let xv: i64 = if pt == .Int64 {
+                            std.bytes.load_i64_le(pay, idx * 8)
+                        } else {
+                            std.bytes.load_i32_le(pay, idx * 4).to_i64()
+                        }
+                        acc.add_i64(xv)
+                        any_val = true
+                    }
+                    vi += popcount64(dm)
+                }
+            }
+        } else if pp.encoding == .PlainDictionary || pp.encoding == .RleDictionary {
+            if !has_dict { fail .InvalidDictionary }
+            if pp.all_valid && pt == .Int64 {
+                let hit: bool = if pp.in_page_buf {
+                    let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                    if pay.len() == 0 { fail .Truncated }
+                    sum_selected_rle_dict_i64_dense(pay[1..pay.len()], pay[0].to_u64(), pp.non_null, sc.dict_i64, row_pos, sc.sel_bits, mut acc)?
+                } else {
+                    let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                    if pay.len() == 0 { fail .Truncated }
+                    sum_selected_rle_dict_i64_dense(pay[1..pay.len()], pay[0].to_u64(), pp.non_null, sc.dict_i64, row_pos, sc.sel_bits, mut acc)?
+                }
+                if hit { any_val = true }
+                row_pos += page_nv
+                continue
+            }
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                decode_dict_codes(pay, pp.non_null, mut sc.codes)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                decode_dict_codes(pay, pp.non_null, mut sc.codes)?
+            }
+            if pp.all_valid {
+                for pw in 0..pw_cnt {
+                    let base: u64 = pw * 64
+                    let nb: u64 = if page_nv - base < 64 { page_nv - base } else { 64 }
+                    let w: u64 = bitset_load_word(sc.sel_bits, row_pos + base, nb)
+                    while w != 0 {
+                        let tz: u64 = w.trailing_zeros()
+                        w &= w - 1
+                        let code: u64 = sc.codes[base + tz].to_u64()
+                        if code >= dict_len { fail .InvalidDictionary }
+                        let xv: i64 = if pt == .Int64 { sc.dict_i64[code] } else { sc.dict_i32[code].to_i64() }
+                        acc.add_i64(xv)
+                        any_val = true
+                    }
+                }
+            } else {
+                let vi: u64 = 0
+                for pw in 0..pw_cnt {
+                    let base: u64 = pw * 64
+                    let nb: u64 = if page_nv - base < 64 { page_nv - base } else { 64 }
+                    let dm: u64 = sc.def_bits[pw]
+                    let w: u64 = dm & bitset_load_word(sc.sel_bits, row_pos + base, nb)
+                    while w != 0 {
+                        let tz: u64 = w.trailing_zeros()
+                        w &= w - 1
+                        let rank: u64 = popcount64(dm & ((1u64 << tz) - 1))
+                        let code: u64 = sc.codes[vi + rank].to_u64()
+                        if code >= dict_len { fail .InvalidDictionary }
+                        let xv: i64 = if pt == .Int64 { sc.dict_i64[code] } else { sc.dict_i32[code].to_i64() }
+                        acc.add_i64(xv)
+                        any_val = true
+                    }
+                    vi += popcount64(dm)
+                }
+            }
+        } else if pp.encoding == .DeltaBinaryPacked {
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                decode_delta_binary_packed_i64(pay, pp.non_null, pt == .Int32, mut sc.delta_vals)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                decode_delta_binary_packed_i64(pay, pp.non_null, pt == .Int32, mut sc.delta_vals)?
+            }
+            if pp.all_valid {
+                for pw in 0..pw_cnt {
+                    let base: u64 = pw * 64
+                    let nb: u64 = if page_nv - base < 64 { page_nv - base } else { 64 }
+                    let w: u64 = bitset_load_word(sc.sel_bits, row_pos + base, nb)
+                    while w != 0 {
+                        let tz: u64 = w.trailing_zeros()
+                        w &= w - 1
+                        acc.add_i64(sc.delta_vals[base + tz])
+                        any_val = true
+                    }
+                }
+            } else {
+                let vi: u64 = 0
+                for pw in 0..pw_cnt {
+                    let base: u64 = pw * 64
+                    let nb: u64 = if page_nv - base < 64 { page_nv - base } else { 64 }
+                    let dm: u64 = sc.def_bits[pw]
+                    let w: u64 = dm & bitset_load_word(sc.sel_bits, row_pos + base, nb)
+                    while w != 0 {
+                        let tz: u64 = w.trailing_zeros()
+                        w &= w - 1
+                        let rank: u64 = popcount64(dm & ((1u64 << tz) - 1))
+                        acc.add_i64(sc.delta_vals[vi + rank])
+                        any_val = true
+                    }
+                    vi += popcount64(dm)
+                }
+            }
+        } else {
+            fail .UnsupportedEncoding { code: encoding_code(pp.encoding) }
+        }
+        row_pos += page_nv
+    }
+}
+
+/// Update `ColStatsResult` for a single column chunk.
+fn stats_column_chunk(
+    chunk: [u8],
+    codec: CompressionCodec,
+    pt: PhysicalType,
+    is_optional: bool,
+    total_vals: u64,
+    mut sc: QueryScratch,
+    mut st: ColStatsResult,
+) fails { ParquetError } {
+    let pos: u64 = 0
+    let seen: u64 = 0
+    let has_dict: bool = false
+    let dict_len: u64 = 0
+    while seen < total_vals {
+        let (hdr, body_off) = parse_page_header(chunk, pos)?
+        let comp_len: u64 = hdr.compressed_page_size.to_u64()
+        let body: [u8] = chunk[body_off..body_off + comp_len]
+        pos = body_off + comp_len
+        if hdr.page_type == .DictionaryPage {
+            dict_len = load_dictionary_page(hdr, body, codec, pt, mut sc)?
+            has_dict = true
+            continue
+        }
+        if hdr.page_type == .IndexPage {
+            continue
+        }
+        let page_nv: u64 = data_page_num_values(hdr)?
+        if page_nv > total_vals - seen { fail .InvalidPage }
+        let pp = prepare_data_page(hdr, body, codec, is_optional, mut sc)?
+        st.count += pp.non_null
+        st.nulls += pp.num_values - pp.non_null
+        seen += pp.num_values
+        if pp.non_null == 0 { continue }
+        if pp.encoding == .Plain {
+            let pay: [u8] = if pp.in_page_buf {
+                sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+            } else {
+                body[pp.val_start..pp.val_start + pp.val_len]
+            }
+            if pt == .Int64 {
+                if pp.non_null > pay.len() / 8 { fail .Truncated }
+                for i in 0..pp.non_null {
+                    let v: i64 = std.bytes.load_i64_le(pay, i * 8)
+                    if !st.has_int { st.has_int = true; st.min_int = v; st.max_int = v }
+                    else {
+                        if v < st.min_int { st.min_int = v }
+                        if v > st.max_int { st.max_int = v }
+                    }
+                }
+            } else if pt == .Int32 {
+                if pp.non_null > pay.len() / 4 { fail .Truncated }
+                for i in 0..pp.non_null {
+                    let v: i64 = std.bytes.load_i32_le(pay, i * 4).to_i64()
+                    if !st.has_int { st.has_int = true; st.min_int = v; st.max_int = v }
+                    else {
+                        if v < st.min_int { st.min_int = v }
+                        if v > st.max_int { st.max_int = v }
+                    }
+                }
+            } else if pt == .Double {
+                if pp.non_null > pay.len() / 8 { fail .Truncated }
+                for i in 0..pp.non_null {
+                    let v: f64 = std.f64.from_bits(std.bytes.load_u64_le(pay, i * 8))
+                    if std.f64.is_nan(v) { continue }
+                    if !st.has_float { st.has_float = true; st.min_float = v; st.max_float = v }
+                    else {
+                        if v < st.min_float { st.min_float = v }
+                        if v > st.max_float { st.max_float = v }
+                    }
+                }
+            } else if pt == .ByteArray {
+                let off: u64 = 0
+                let plen: u64 = pay.len()
+                for _ in 0..pp.non_null {
+                    if plen - off < 4 { fail .Truncated }
+                    let slen: u64 = std.bytes.load_u32_le(pay, off).to_u64()
+                    off += 4
+                    if slen > plen - off { fail .Truncated }
+                    let s: [u8] = pay[off..off + slen]
+                    if !st.has_bytes {
+                        st.has_bytes = true
+                        st.min_bytes.clear(); st.min_bytes.push_bytes(s)
+                        st.max_bytes.clear(); st.max_bytes.push_bytes(s)
+                    } else {
+                        if cmp_byte_slices(s, st.min_bytes) < 0 {
+                            st.min_bytes.clear(); st.min_bytes.push_bytes(s)
+                        }
+                        if cmp_byte_slices(s, st.max_bytes) > 0 {
+                            st.max_bytes.clear(); st.max_bytes.push_bytes(s)
+                        }
+                    }
+                    off += slen
+                }
+            } else {
+                fail .UnsupportedType { code: 0 }
+            }
+        } else if pp.encoding == .PlainDictionary || pp.encoding == .RleDictionary {
+            if !has_dict { fail .InvalidDictionary }
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                decode_dict_codes(pay, pp.non_null, mut sc.codes)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                decode_dict_codes(pay, pp.non_null, mut sc.codes)?
+            }
+            for i in 0..pp.non_null {
+                let c: u64 = sc.codes[i].to_u64()
+                if c >= dict_len { fail .InvalidDictionary }
+                if pt == .Int64 || pt == .Int32 {
+                    let v: i64 = if pt == .Int64 { sc.dict_i64[c] } else { sc.dict_i32[c].to_i64() }
+                    if !st.has_int { st.has_int = true; st.min_int = v; st.max_int = v }
+                    else {
+                        if v < st.min_int { st.min_int = v }
+                        if v > st.max_int { st.max_int = v }
+                    }
+                } else if pt == .Double {
+                    let v: f64 = sc.dict_f64[c]
+                    if std.f64.is_nan(v) { continue }
+                    if !st.has_float { st.has_float = true; st.min_float = v; st.max_float = v }
+                    else {
+                        if v < st.min_float { st.min_float = v }
+                        if v > st.max_float { st.max_float = v }
+                    }
+                } else if pt == .ByteArray {
+                    let s0: u64 = sc.dict_str_off[c]
+                    let s1: u64 = sc.dict_str_off[c + 1]
+                    let s: [u8] = sc.dict_str_data[s0..s1]
+                    if !st.has_bytes {
+                        st.has_bytes = true
+                        st.min_bytes.clear(); st.min_bytes.push_bytes(s)
+                        st.max_bytes.clear(); st.max_bytes.push_bytes(s)
+                    } else {
+                        if cmp_byte_slices(s, st.min_bytes) < 0 {
+                            st.min_bytes.clear(); st.min_bytes.push_bytes(s)
+                        }
+                        if cmp_byte_slices(s, st.max_bytes) > 0 {
+                            st.max_bytes.clear(); st.max_bytes.push_bytes(s)
+                        }
+                    }
+                }
+            }
+        } else if pp.encoding == .DeltaBinaryPacked && (pt == .Int32 || pt == .Int64) {
+            if pp.in_page_buf {
+                let pay: [u8] = sc.page_buf.view_of()[pp.val_start..pp.val_start + pp.val_len]
+                decode_delta_binary_packed_i64(pay, pp.non_null, pt == .Int32, mut sc.delta_vals)?
+            } else {
+                let pay: [u8] = body[pp.val_start..pp.val_start + pp.val_len]
+                decode_delta_binary_packed_i64(pay, pp.non_null, pt == .Int32, mut sc.delta_vals)?
+            }
+            for i in 0..pp.non_null {
+                let v: i64 = sc.delta_vals[i]
+                if !st.has_int { st.has_int = true; st.min_int = v; st.max_int = v }
+                else {
+                    if v < st.min_int { st.min_int = v }
+                    if v > st.max_int { st.max_int = v }
+                }
+            }
+        } else {
+            fail .UnsupportedEncoding { code: encoding_code(pp.encoding) }
+        }
+    }
+}
+
+/// Extract `(codec, num_values, start, len)` for column `col_idx` in row group `rg_idx`.
+fn resolve_chunk_loc(
+    meta: FileMetaData,
+    rg_idx: u64,
+    col_idx: u64,
+    file_len: u64,
+) -> (CompressionCodec, u64, u64, u64) fails { ParquetError } {
+    if rg_idx >= meta.row_groups.len() || col_idx >= meta.row_groups[rg_idx].columns.len() {
+        fail .InvalidPage
+    }
+    if meta.row_groups[rg_idx].columns[col_idx].file_path is .Some(_) {
+        fail .UnsupportedSchema { msg: "external column chunks are not supported" }
+    }
+    let cm = match meta.row_groups[rg_idx].columns[col_idx].meta_data {
+        .Some(m) => m,
+        .None => fail .InvalidPage,
+    }
+    let rg_rows: u64 = meta.row_groups[rg_idx].num_rows.to_u64()
+    let nvals: u64 = cm.num_values.to_u64()
+    if rg_rows > MAX_RG_ROWS || nvals > MAX_RG_ROWS {
+        fail .SizeLimit
+    }
+    let (start, clen) = column_chunk_span(cm, file_len)?
+    (cm.codec, nvals, start, clen)
+}
+
+/// Sum an `INT32` or `INT64` column over an in-memory Parquet file slice.
+pub fn sum_column_slice(file: [u8], meta: FileMetaData, col_idx: u64) -> SumResult fails { ParquetError } {
+    let pt: PhysicalType = meta.leaves[col_idx].phys_type
+    if pt != .Int32 && pt != .Int64 {
+        fail .UnsupportedType { code: 0 }
+    }
+    let is_opt: bool = meta.leaves[col_idx].repetition == .Optional
+    let sc = QueryScratch.new()
+    let res = SumResult { count: 0, nulls: 0, sum: I128.zero() }
+    for rg_i in 0..meta.row_groups.len() {
+        let (codec, nvals, start, clen) = resolve_chunk_loc(meta, rg_i, col_idx, file.len())?
+        sum_column_chunk(file[start..start + clen], codec, pt, is_opt, nvals, mut sc, mut res)?
+    }
+    res
+}
+
+/// Sum an `INT32` or `INT64` column via positioned `Fs.read_at` (reads only that column's chunks).
+pub fn sum_column_fd(fd: std.os.Fd, file_len: u64, meta: FileMetaData, col_idx: u64) -> SumResult needs { std.sys.Fs } fails { ParquetError } {
+    let pt: PhysicalType = meta.leaves[col_idx].phys_type
+    if pt != .Int32 && pt != .Int64 {
+        fail .UnsupportedType { code: 0 }
+    }
+    let is_opt: bool = meta.leaves[col_idx].repetition == .Optional
+    let sc = QueryScratch.new()
+    let res = SumResult { count: 0, nulls: 0, sum: I128.zero() }
+    for rg_i in 0..meta.row_groups.len() {
+        let (codec, nvals, start, clen) = resolve_chunk_loc(meta, rg_i, col_idx, file_len)?
+        read_exact_at_bytes(fd, start, clen, mut sc.raw_buf)?
+        let chunk: [u8] = sc.raw_buf.view_of()
+        sum_column_chunk(chunk, codec, pt, is_opt, nvals, mut sc, mut res)?
+    }
+    res
+}
+
+/// Compute exact `count`/`nulls`/`min`/`max` for a column over a byte slice.
+pub fn stats_column_slice(file: [u8], meta: FileMetaData, col_idx: u64) -> ColStatsResult fails { ParquetError } {
+    let pt: PhysicalType = meta.leaves[col_idx].phys_type
+    let is_opt: bool = meta.leaves[col_idx].repetition == .Optional
+    let sc = QueryScratch.new()
+    let st = ColStatsResult {
+        count: 0,
+        nulls: 0,
+        has_int: false,
+        min_int: 0,
+        max_int: 0,
+        has_bytes: false,
+        min_bytes: Vec.new(),
+        max_bytes: Vec.new(),
+        has_float: false,
+        min_float: 0.0,
+        max_float: 0.0,
+    }
+    for rg_i in 0..meta.row_groups.len() {
+        let (codec, nvals, start, clen) = resolve_chunk_loc(meta, rg_i, col_idx, file.len())?
+        stats_column_chunk(file[start..start + clen], codec, pt, is_opt, nvals, mut sc, mut st)?
+    }
+    st
+}
+
+/// Compute exact `count`/`nulls`/`min`/`max` for a column via positioned `Fs.read_at`.
+pub fn stats_column_fd(fd: std.os.Fd, file_len: u64, meta: FileMetaData, col_idx: u64) -> ColStatsResult needs { std.sys.Fs } fails { ParquetError } {
+    let pt: PhysicalType = meta.leaves[col_idx].phys_type
+    let is_opt: bool = meta.leaves[col_idx].repetition == .Optional
+    let sc = QueryScratch.new()
+    let st = ColStatsResult {
+        count: 0,
+        nulls: 0,
+        has_int: false,
+        min_int: 0,
+        max_int: 0,
+        has_bytes: false,
+        min_bytes: Vec.new(),
+        max_bytes: Vec.new(),
+        has_float: false,
+        min_float: 0.0,
+        max_float: 0.0,
+    }
+    for rg_i in 0..meta.row_groups.len() {
+        let (codec, nvals, start, clen) = resolve_chunk_loc(meta, rg_i, col_idx, file_len)?
+        read_exact_at_bytes(fd, start, clen, mut sc.raw_buf)?
+        let chunk: [u8] = sc.raw_buf.view_of()
+        stats_column_chunk(chunk, codec, pt, is_opt, nvals, mut sc, mut st)?
+    }
+    st
+}
+
+/// Execute `filter-sum` over an in-memory Parquet file slice.
+pub fn filter_sum_slice(
+    file: [u8],
+    meta: FileMetaData,
+    preds: Vec<Predicate>,
+    sum_cols: Vec<u64>,
+) -> FilterSumResult fails { ParquetError } {
+    for si in 0..sum_cols.len() {
+        let pt: PhysicalType = meta.leaves[sum_cols[si]].phys_type
+        if pt != .Int32 && pt != .Int64 {
+            fail .UnsupportedType { code: 0 }
+        }
+    }
+    let sc = QueryScratch.new()
+    let sums: Vec<I128> = Vec.with_capacity(sum_cols.len())
+    let has_val: Vec<bool> = Vec.with_capacity(sum_cols.len())
+    for _ in 0..sum_cols.len() {
+        sums.push(I128.zero())
+        has_val.push(false)
+    }
+    let total_count: u64 = 0
+    for rg_i in 0..meta.row_groups.len() {
+        let rg_rows: u64 = meta.row_groups[rg_i].num_rows.to_u64()
+        if rg_rows > MAX_RG_ROWS {
+            fail .SizeLimit
+        }
+        if !row_group_can_match(meta, rg_i, preds)? {
+            continue
+        }
+        if rg_rows == 0 { continue }
+        bitset_reset(mut sc.sel_bits, rg_rows, true)?
+        let nw: u64 = bitset_words(rg_rows)
+        let alive: bool = true
+        for pi in 0..preds.len() {
+            let ci: u64 = preds[pi].col_index
+            let pt: PhysicalType = meta.leaves[ci].phys_type
+            let is_opt: bool = meta.leaves[ci].repetition == .Optional
+            let (codec, nvals, start, clen) = resolve_chunk_loc(meta, rg_i, ci, file.len())?
+            if nvals != rg_rows { fail .InvalidPage }
+            apply_predicate_chunk(file[start..start + clen], codec, pt, is_opt, rg_rows, preds[pi], mut sc)?
+            if bitset_count(sc.sel_bits, nw) == 0 {
+                alive = false
+                break
+            }
+        }
+        if !alive { continue }
+        let matched: u64 = bitset_count(sc.sel_bits, nw)
+        if matched == 0 { continue }
+        total_count += matched
+        for si in 0..sum_cols.len() {
+            let ci: u64 = sum_cols[si]
+            let pt: PhysicalType = meta.leaves[ci].phys_type
+            let is_opt: bool = meta.leaves[ci].repetition == .Optional
+            let (codec, nvals, start, clen) = resolve_chunk_loc(meta, rg_i, ci, file.len())?
+            if nvals != rg_rows { fail .InvalidPage }
+            let acc: I128 = sums[si]
+            let av: bool = has_val[si]
+            sum_selected_chunk(file[start..start + clen], codec, pt, is_opt, rg_rows, mut sc, mut acc, mut av)?
+            sums[si] = acc
+            has_val[si] = av
+        }
+    }
+    FilterSumResult { count: total_count, sums: move sums, has_val: move has_val }
+}
+
+/// Execute `filter-sum` via positioned `Fs.read_at` (with row-group stats pruning,
+/// column pruning, dictionary pushdown, and late materialization).
+pub fn filter_sum_fd(
+    fd: std.os.Fd,
+    file_len: u64,
+    meta: FileMetaData,
+    preds: Vec<Predicate>,
+    sum_cols: Vec<u64>,
+) -> FilterSumResult needs { std.sys.Fs } fails { ParquetError } {
+    for si in 0..sum_cols.len() {
+        let pt: PhysicalType = meta.leaves[sum_cols[si]].phys_type
+        if pt != .Int32 && pt != .Int64 {
+            fail .UnsupportedType { code: 0 }
+        }
+    }
+    let sc = QueryScratch.new()
+    let sums: Vec<I128> = Vec.with_capacity(sum_cols.len())
+    let has_val: Vec<bool> = Vec.with_capacity(sum_cols.len())
+    for _ in 0..sum_cols.len() {
+        sums.push(I128.zero())
+        has_val.push(false)
+    }
+    let total_count: u64 = 0
+    for rg_i in 0..meta.row_groups.len() {
+        let rg_rows: u64 = meta.row_groups[rg_i].num_rows.to_u64()
+        if rg_rows > MAX_RG_ROWS {
+            fail .SizeLimit
+        }
+        if !row_group_can_match(meta, rg_i, preds)? {
+            continue
+        }
+        if rg_rows == 0 { continue }
+        bitset_reset(mut sc.sel_bits, rg_rows, true)?
+        let nw: u64 = bitset_words(rg_rows)
+        let alive: bool = true
+        for pi in 0..preds.len() {
+            let ci: u64 = preds[pi].col_index
+            let pt: PhysicalType = meta.leaves[ci].phys_type
+            let is_opt: bool = meta.leaves[ci].repetition == .Optional
+            let (codec, nvals, start, clen) = resolve_chunk_loc(meta, rg_i, ci, file_len)?
+            if nvals != rg_rows { fail .InvalidPage }
+            read_exact_at_bytes(fd, start, clen, mut sc.raw_buf)?
+            let chunk: [u8] = sc.raw_buf.view_of()
+            apply_predicate_chunk(chunk, codec, pt, is_opt, rg_rows, preds[pi], mut sc)?
+            if bitset_count(sc.sel_bits, nw) == 0 {
+                alive = false
+                break
+            }
+        }
+        if !alive { continue }
+        let matched: u64 = bitset_count(sc.sel_bits, nw)
+        if matched == 0 { continue }
+        total_count += matched
+        for si in 0..sum_cols.len() {
+            let ci: u64 = sum_cols[si]
+            let pt: PhysicalType = meta.leaves[ci].phys_type
+            let is_opt: bool = meta.leaves[ci].repetition == .Optional
+            let (codec, nvals, start, clen) = resolve_chunk_loc(meta, rg_i, ci, file_len)?
+            if nvals != rg_rows { fail .InvalidPage }
+            read_exact_at_bytes(fd, start, clen, mut sc.raw_buf)?
+            let chunk: [u8] = sc.raw_buf.view_of()
+            let acc: I128 = sums[si]
+            let av: bool = has_val[si]
+            sum_selected_chunk(chunk, codec, pt, is_opt, rg_rows, mut sc, mut acc, mut av)?
+            sums[si] = acc
+            has_val[si] = av
+        }
+    }
+    FilterSumResult { count: total_count, sums: move sums, has_val: move has_val }
+}

@@ -1,0 +1,20 @@
+[benchmark]
+name = "brotli"
+title = "Brotli (RFC 7932) decompression (pkg/brotli, decode-only)"
+category = "compression"
+tier = "idiomatic-safe"
+unsafe_allowed_blood = false
+ffi_allowed_blood = false
+blood_repo_dep = true
+blood_repo = "anomalyco/blood"
+blood_package = "pkg/brotli"
+scope = "decode-only (pkg/brotli implements RFC 7932 decompression only; no encoder is included)"
+build_notes = "benches/brotli/BUILD.md"
+description = "Zero-unsafe pure-Blood Brotli decoder (pkg/brotli) vs google/brotli v1.2.1 (built statically from source with -O3 -march=x86-64-v3 -DNDEBUG; historical v0.0.15 receipt linked Ubuntu 24.04 distro libbrotlidec 1.1.0 baseline x86-64 with 0 %zmm verified) on Silesia-12 compressed at quality 1 and 6."
+
+[rivals.libbrotlidec]
+repo = "https://github.com/google/brotli"
+tag = "v1.2.1"
+source_url = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+source_sha256 = "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f"
+flags = "-O3 -march=x86-64-v3 -DNDEBUG"

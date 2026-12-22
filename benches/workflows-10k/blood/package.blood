@@ -1,0 +1,13 @@
+/// Standalone zero-unsafe runner for the `workflows-10k` benchmark.
+/// Supports a single-thread `TimerHeap` + `std.sys.Poll` state machine (`--impl sm`)
+/// and bounded `std.tasks.for_n_unordered` over `PoolTasks` (`--impl tasks`),
+/// with mutex-guarded in-memory map (`--store map`) or in-memory SQLite (`--store sqlite`).
+Package {
+    name: "wf-bench"
+    src: "src"
+    entry: "bench.wf.main"
+    deps: [
+        Dep { name: "http", caps: [.Net] }
+        Dep { name: "bsqlite", caps: [.Clock, .Fs], allow_ffi: true }
+    ]
+}

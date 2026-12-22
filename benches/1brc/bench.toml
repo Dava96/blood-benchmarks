@@ -1,0 +1,318 @@
+[benchmark]
+name = "1brc"
+title = "One Billion Row Challenge (1BRC) — safe validating Blood vs unchecked C and Rust"
+category = "data-processing"
+tier = "idiomatic-safe"
+rival_tier = "unchecked"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+external_wrapper = true
+blood_repo_dep = true
+blood_repo_ref = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_version = "0.0.13"
+cpu_target = "x86-64-v3"
+headline_workload = "1b_mt_all6_abba"
+headline_blood_variant = "blood-rel"
+headline_rival = "c-rel"
+description = "Pinned wrapper for bench/1brc/ from anomalyco/blood@d55636d4ce536d48b0efaa3c3886f1fe924b7641. Pure memory-safe, zero-unsafe Blood 0.0.13 (757 lines; empty ffi: Ffi {} for std.os.Libc pread64, reusable 1 MiB + 256 B per-worker buffers, PoolTasks work-stealing, std.simd.u8x64, strict per-row validation, @overflow(wrap) hot arithmetic) vs unchecked C11 (445 lines, mmap + AVX2/BMI2) and Rust (475 lines, 8 unsafe tokens, mmap + AVX2/BMI2) on the 413-station 1BRC generator (10M and 1B rows, warm page cache)."
+
+[source]
+repo = "https://github.com/anomalyco/blood"
+subpath = "bench/1brc"
+commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+visibility = "private"
+upstream_challenge = "https://github.com/gunnarmorling/1brc"
+non_comment_unsafe_tokens_blood = 0
+unsafe_tokens_rust = 8
+package_manifest = 'Package { name: "brc", ffi: Ffi {} }'
+notes = "Source and std are not vendored into blood-benchmarks. Pass BLOOD_SRC=/path/to/blood to run.sh if cloning without GitHub access."
+
+[source.file_sha256]
+"blood_1brc.blood" = "d05f2866231c8174a6f8d179acd53e1ec6a5e97c798c5cdb101100e3c8be818c"
+"blood_1brc_tests.blood" = "693f353067c7e2f6f8713fbfc51bca6312d77001ce8aebc238f11884cd91ea40"
+"c_1brc.c" = "2cae150448e433c49beec6a43cbcb7d3c78b865cf68f828db4623b81becdc808"
+"expected_1b.out" = "136eeb99f5bc39946b2d3a36ca8e4c18e436e7f98567f4724d91f3b1e2503533"
+"gen_1brc.c" = "3de58568d25e13ca42ac13c4060c8c864aca848490309c09e5e020d554204e4b"
+"package.blood" = "6fca49fd37e8031b2554f82715c8d4f69c0f5851ccfaae633526efe2080704e"
+"rust_1brc.rs" = "eab371cb9b5517145c771954c60bfc33aabde13472d19289becac96e7d99cf58"
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_binary_bytes = 37961952
+blood_binary_sha256 = "a945b9eb93c109ed34b1b42d400f4e12ad163fc620a23a1443b95b2215cd41eb"
+blood_env = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+clang_version = "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)"
+rustc_version = "rustc 1.100.1 (20ddd0171 2026-11-25)"
+glibc = "2.39-0ubuntu8.9"
+harness = "bbench 0.1.0"
+os = "Ubuntu 24.04.5 LTS"
+kernel = "6.12.115"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU KVM VM, 1 thread/core, 32 MiB L3, 31 GiB RAM)"
+pinning_1t = "taskset -c 2"
+pmu_counters = "available (perf_event_paranoid=1, 3 simultaneous :u events: instructions, cycles, branch_misses)"
+allocators = "Blood default runtime slab/libc.so.6 vs glibc 2.39 malloc (C/Rust)"
+page_cache = "warm (1B file 12.85 GiB resident in ~15 GiB buff/cache of 31 GiB RAM; 0 major faults)"
+
+[build.blood_release]
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db-1brc build brc.main --release -o out/bin/blood_1brc"
+entry = "brc.main"
+binary = "out/bin/blood_1brc"
+flags = "--release"
+raw_bytes = 306800
+stripped_bytes = 306792
+text_bytes = 293997
+raw_sha256 = "dcdea7f0ca39bb77f1d74c22c3c1104787e0598f3220f728b39b6b4be95faa75"
+stripped_sha256 = "02e4ad0898157e8aa724d5b4dc8a686c4d919f05d75c13f9deb54b72ca1ed2b7"
+needed_libs = ["libc.so.6"]
+zmm_instructions = 0
+
+[build.blood_thinlto]
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db-1brc build brc.main --release --lto=thin -o out/bin/blood_1brc_thin"
+entry = "brc.main"
+binary = "out/bin/blood_1brc_thin"
+flags = "--release --lto=thin"
+raw_bytes = 344224
+stripped_bytes = 344216
+text_bytes = 339747
+raw_sha256 = "0350c7bbf018c73c25153e5bedbb21a5201e5a54bd5dfe0865cb49555b192e26"
+stripped_sha256 = "1949c267f39002bfafc5100c4014c904544de9d21a260bda2b4f63fb8ff4b475"
+needed_libs = ["libc.so.6"]
+zmm_instructions = 0
+
+[build.c_release]
+command = "clang-23 -O3 -march=x86-64-v3 -pthread c_1brc.c -lm -o out/bin/c_1brc"
+binary = "out/bin/c_1brc"
+flags = "-O3 -march=x86-64-v3 -pthread -lm"
+raw_bytes = 21296
+stripped_bytes = 18824
+text_bytes = 9052
+raw_sha256 = "cd7d0bda5fdeee3f0c918880a05bff5c109a4d6bf1c90466f0fa65dd4139356f"
+stripped_sha256 = "eb1fbb279c9412a7a8ed08991c6eee10cc664e6515403c038296e7173335604e"
+needed_libs = ["libm.so.6", "libc.so.6"]
+zmm_instructions = 0
+
+[build.c_thinlto]
+command = "clang-23 -O3 -march=x86-64-v3 -flto=thin -pthread c_1brc.c -lm -o out/bin/c_1brc_thin"
+binary = "out/bin/c_1brc_thin"
+flags = "-O3 -march=x86-64-v3 -flto=thin -pthread -lm"
+raw_bytes = 21280
+stripped_bytes = 18824
+text_bytes = 9020
+raw_sha256 = "10cb3cf85e68565de33fb11f61cb974e92d397c2bb0001343388db006aaf1457"
+stripped_sha256 = "904508a392d8d9ac0d7ea9d41b88f879b6343648393f6069c2590b0999cfd79f"
+needed_libs = ["libm.so.6", "libc.so.6"]
+zmm_instructions = 0
+
+[build.rust_release]
+command = "rustc -O -C target-cpu=x86-64-v3 rust_1brc.rs -o out/bin/rust_1brc"
+binary = "out/bin/rust_1brc"
+flags = "-O -C target-cpu=x86-64-v3"
+raw_bytes = 4591792
+stripped_bytes = 412296
+text_bytes = 393837
+raw_sha256 = "b5626f6f9498286b7cf8dae2efadb3fcf1713b9c6d786c7f6bf4d38af8206641"
+stripped_sha256 = "914ba5f10cfd9b1e651d08648c6b2ebdc3b447d2a177a0d941c470eedd14e280"
+needed_libs = ["libgcc_s.so.1", "libc.so.6", "ld-linux-x86-64.so.2"]
+zmm_instructions = 0
+
+[build.rust_thinlto]
+command = "rustc -C opt-level=3 -C lto=thin -C codegen-units=1 -C target-cpu=x86-64-v3 -C panic=abort rust_1brc.rs -o out/bin/rust_1brc_thin"
+binary = "out/bin/rust_1brc_thin"
+flags = "-C opt-level=3 -C lto=thin -C codegen-units=1 -C target-cpu=x86-64-v3 -C panic=abort"
+raw_bytes = 2436008
+stripped_bytes = 382104
+text_bytes = 364887
+raw_sha256 = "53200ef7179c4abf0a4d507ff00e6e3066037f9e3db70608f39bbd84d576d8eb"
+stripped_sha256 = "14513ac01b754525bfc1bf28ff52477ac426a0b0675993469bad5d8248bbfa79"
+needed_libs = ["libgcc_s.so.1", "libc.so.6"]
+zmm_instructions = 0
+
+[corpus]
+generator = "gen_1brc.c (deterministic 8-thread xoshiro256** + SplitMix64 + Box-Muller Gaussian over the 413 stations from gunnarmorling/1brc)"
+runner = "run.sh"
+stations = 413
+stations_over_16_bytes = 4
+m10_rows = 10000000
+m10_bytes = 137956128
+m10_sha256 = "0de3aa2d1b7db27e4e7fd0830474b0f7ed10a5b2c776fe82e9107b019d65d64e"
+m10_stdout_bytes = 10645
+m10_stdout_sha256 = "f34fc680bf972cc8a837f2e6ad6b5b8a3942e54f5582cc667e8d68410dffb1c8"
+m10_stdout_blake3 = "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1"
+b1_rows = 1000000000
+b1_bytes = 13795314997
+b1_generation_ms = 48905
+b1_sha256 = "b63f549de1d14bde28052e13ea82da605aea4414540bf3dd3087d6696011d0d2"
+b1_stdout_bytes = 10664
+b1_stdout_sha256 = "136eeb99f5bc39946b2d3a36ca8e4c18e436e7f98567f4724d91f3b1e2503533"
+b1_stdout_blake3 = "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2"
+
+[verify]
+blood_check = "ok: check"
+blood_lint = "ok: 0 lint findings"
+blood_unit_tests = "3/3 passed (BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1)"
+blood_rt_scrub_10m = "PASS (both blood_1brc and blood_1brc_thin exact SHA-256 match)"
+empty_file_parity = "PASS ({}\\n, 7b7d0a across all binaries)"
+malformed_input_blood_exit = 2
+malformed_input_c_exit = 0
+malformed_input_rust_exit = 0
+
+[[workload]]
+name = "1b_mt_all6_abba"
+label = "1B rows, MT (ABBA, primary)"
+mode = "mt"
+rows = 1000000000
+bytes = 13795314997
+runs = 5
+warmup = 1
+order = "abba"
+page_cache = "warm"
+host_load_1m = 0.4424
+verify_mode = "exact-blake3-and-expected-1b"
+baseline = "c-rel"
+c_rel_median_ms = 1982.7611
+c_thin_median_ms = 1910.5532
+rust_rel_median_ms = 2046.2286
+rust_thin_median_ms = 1865.7246
+blood_rel_median_ms = 2432.3797
+blood_thin_median_ms = 2693.2659
+blood_rel_verdict = "Inconclusive (InsufficientSamples): 0.79x [0.77..1.04]"
+blood_thin_verdict = "Inconclusive (InsufficientSamples): 0.70x [0.65..1.05]"
+blood_rel_welch_p = 0.03335
+blood_thin_welch_p = 0.01791
+blood_rel_peak_rss_mib = 18.426
+c_rel_peak_rss_mib = 13166.109
+note = "Primary 1B MT run (quiet load 0.44). Ratio of medians: blood-rel 0.815x vs c-rel (1.23x slower; 5.282 vs 6.480 GiB/s), blood-thin 0.736x (1.36x slower; two noisy slow runs 3.035 s and 3.181 s). Deterministic instructions: blood-rel 138.13B (0.64x), blood-thin 137.01B (0.65x), c-rel 88.53B, rust-rel 90.52B. Peak RSS: 18.43 MiB vs 12.86 GiB (~714x smaller)."
+
+[[workload]]
+name = "1b_mt_all6_rand"
+label = "1B rows, MT (random seed=42, exploratory)"
+mode = "mt"
+rows = 1000000000
+bytes = 13795314997
+runs = 5
+warmup = 1
+order = "random"
+seed = 42
+page_cache = "warm"
+host_load_1m = 6.3467
+verify_mode = "skipped-after-upfront-1b-verify"
+baseline = "c-rel"
+c_rel_median_ms = 1979.8048
+c_thin_median_ms = 1942.2534
+rust_rel_median_ms = 2012.8901
+rust_thin_median_ms = 2000.6943
+blood_rel_median_ms = 2512.9913
+blood_thin_median_ms = 2440.3072
+blood_rel_verdict = "Inconclusive (InsufficientSamples): 0.78x [0.71..0.89]"
+blood_thin_verdict = "Inconclusive (InsufficientSamples): 0.79x [0.63..0.90]"
+note = "Exploratory order-bias check started immediately after ABBA while the host 1m load EMA was 6.35 (from the preceding 8-core run). Confirms blood-thin (2.440 s) slightly edges blood-rel (2.513 s) matching instruction/cycle counts."
+
+[[workload]]
+name = "10m_mt_all6_abba"
+label = "10M rows, MT (ABBA)"
+mode = "mt"
+rows = 10000000
+bytes = 137956128
+runs = 10
+warmup = 3
+order = "abba"
+page_cache = "warm"
+host_load_1m = 0.4570
+verify_mode = "exact-blake3"
+baseline = "c-rel"
+c_rel_median_ms = 64.9328
+c_thin_median_ms = 48.4678
+rust_rel_median_ms = 50.6407
+rust_thin_median_ms = 48.6625
+blood_rel_median_ms = 71.3199
+blood_thin_median_ms = 61.2920
+blood_rel_verdict = "Inconclusive (Bimodal): 1.00x [0.79..1.26]"
+blood_thin_verdict = "Inconclusive (Bimodal): 0.91x [0.63..1.50]"
+note = "High shared-VM scheduling jitter on 8-thread ~50 ms bursts (CV 27.2-72.7%). Instructions: c-rel 886.99M, rust-rel 907.15M, blood-rel 1.38B, blood-thin 1.37B."
+
+[[workload]]
+name = "10m_mt_all6_rand"
+label = "10M rows, MT (random seed=42)"
+mode = "mt"
+rows = 10000000
+bytes = 137956128
+runs = 10
+warmup = 3
+order = "random"
+seed = 42
+page_cache = "warm"
+host_load_1m = 0.5010
+verify_mode = "exact-blake3"
+baseline = "c-rel"
+c_rel_median_ms = 36.9228
+c_thin_median_ms = 50.1788
+rust_rel_median_ms = 54.8309
+rust_thin_median_ms = 51.1483
+blood_rel_median_ms = 120.7751
+blood_thin_median_ms = 78.0616
+blood_rel_verdict = "Inconclusive (Bimodal): 0.43x [0.24..0.64]"
+blood_thin_verdict = "Inconclusive (Bimodal): 0.54x [0.38..0.82]"
+note = "High shared-VM scheduling jitter (CV 29.2-61.4%); fallback --max-load 2.0 triggered at 0.501."
+
+[[workload]]
+name = "10m_1t_abba"
+label = "10M rows, strict 1T (taskset -c 2, Rust vs Blood)"
+mode = "1t"
+rows = 10000000
+bytes = 137956128
+runs = 10
+warmup = 3
+order = "abba"
+page_cache = "warm"
+host_load_1m = 0.5410
+verify_mode = "exact-blake3"
+baseline = "rust-rel"
+rust_rel_median_ms = 117.1045
+rust_thin_median_ms = 124.2746
+blood_rel_median_ms = 184.9839
+blood_thin_median_ms = 173.8541
+blood_rel_verdict = "Inconclusive (Bimodal): 0.64x [0.49..0.68]"
+blood_thin_verdict = "Slower: 0.66x [0.61..0.69]"
+blood_rel_welch_p = 0.000391
+blood_thin_welch_p = 0.000005194
+blood_thin_peak_rss_mib = 3.758
+rust_rel_peak_rss_mib = 134.654
+note = "Both Rust and Blood spawn 0 extra threads under taskset -c 2. c_1brc is excluded because sysconf(_SC_NPROCESSORS_ONLN) ignores taskset and spawns 7 worker pthreads on 1 core (see 10m_1t_c_info). blood-thin is cleanly slower (0.66x paired, 1.48x slower by median) with 35.8x lower Peak RSS."
+
+[[workload]]
+name = "10m_1t_c_info"
+label = "10M rows, taskset -c 2 (informational c-rel 8-on-1 vs blood-thin 1T)"
+mode = "1t-pinned"
+rows = 10000000
+bytes = 137956128
+runs = 6
+warmup = 2
+order = "abba"
+page_cache = "warm"
+host_load_1m = 0.6123
+verify_mode = "skipped-verified-separately"
+baseline = "c-rel-8on1"
+c_rel_8on1_median_ms = 141.0289
+blood_thin_1t_median_ms = 184.1091
+blood_thin_1t_verdict = "Inconclusive (Noisy): 0.77x [0.67..0.94]"
+note = "Informational only: c_1brc runs 8 threads on 1 pinned core vs blood_1brc_thin 1 thread."
+
+[bbench]
+receipt = "../../results/v0.0.13/1brc.json"
+
+[caveats]
+items = [
+  "Tier mismatch: blood_1brc is zero-unsafe (idiomatic-safe) with @overflow(wrap) hot arithmetic; c_1brc (C11 raw pointers + AVX2) and rust_1brc (8 unsafe tokens) are unchecked.",
+  "I/O model mismatch: blood_1brc uses reusable per-worker 1 MiB + 256 B pread64 buffers (18.43-18.52 MiB Peak RSS on 1B MT, ~714x smaller) while C/Rust use zero-copy mmap in 2 MiB segments (12.86 GiB Peak RSS on 1B MT).",
+  "Input validation mismatch: blood_1brc validates every row on the hot path (newline bitmask, empty-name guard, validating temp parser) and exits 2 on malformed input; C and Rust assume well-formed input and exit 0.",
+  "Warm page cache: the 1B file (12.85 GiB) fits in 31 GiB RAM page cache (0 major faults across all 1B runs).",
+  "No CLI thread flag exists. c_1brc ignores taskset -c 2 via sysconf(_SC_NPROCESSORS_ONLN) (7 clones); rust_1brc and blood_1brc both spawn 0 clones under taskset -c 2 (and blood_1brc also honors BLOOD_THREADS=1). On 8-core MT, blood_1brc's PoolTasks spawns 8 clone3 threads + main (7 forked tasks + main = 8 active scan workers) vs 7 clones + main for C/Rust.",
+  "Shared KVM VM noise & sample count: 1B MT ABBA (n=5, load 0.44) is labeled Inconclusive (InsufficientSamples) by bbench despite Welch p < 0.04 and deterministic +55% user instructions. 1B random (n=5) started at load 6.35 (EMA from preceding ABBA run) and is exploratory.",
+  "Entry alignment: blood_1brc uses @repr(C) (64 B, 8 B aligned, vmovdqu) vs explicit 64 B alignment (vmovdqa) in C and Rust.",
+  "All three implementations use a general 16,384-slot open-addressed hash table (not hardcoded to 413 stations). Blood has 6/413 (1.45%) primary-slot collisions vs 7/413 (1.69%) for C/Rust.",
+  "Throughput is computed as bytes / median(time); binary GiB/s (1024^3) and SI GB/s (10^9) are kept separate.",
+]

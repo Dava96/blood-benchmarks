@@ -1,0 +1,63 @@
+[bench]
+name = "wireguard"
+description = "Sans-I/O WireGuard (Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s) handshake and Type 4 transport throughput"
+blood_version = "0.0.12"
+tier = "idiomatic-safe"
+unsafe = false
+args = ["bench", "100000", "1420"]
+parity = "stdout-blake3"
+expected_stdout = "ok packets=100000 size=1420 key=cdcee11499fb6fe9 digest=6c5b0010c44b84bb"
+expected_blake3 = "88c55400cdc9916041f9fa7a871f69f3679f12755fa8d2f9becaaaddfd60ae92"
+results = "results/v0.0.12/wireguard.json"
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+c_compiler = "Ubuntu clang version 18.1.3 (1ubuntu1)"
+openssl_version = "OpenSSL 3.0.13 30 Jan 2024 (libssl3t64 3.0.13-0ubuntu3.16)"
+openssl_runtime_dispatch = "OpenSSL 3.0.13 libcrypto.so.3 uses runtime CPUID dispatch (OPENSSL_ia32cap; default 0xfffa3203078bffff:0x415fdef1bf07ab on this host) and executes AVX-512 ChaCha20/Poly1305 on AVX-512 hosts while Blood is pinned to x86-64-v3 (0 %zmm in Blood binaries and wg-c-openssl; 73175 %zmm in libcrypto.so.3). See BUILD.md for OPENSSL_ia32cap control runs."
+go_version = "go1.27.4 linux/amd64"
+go_xcrypto_version = "golang.org/x/crypto v0.62.0"
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux 7.0.0-linux-vm x86_64, AVX-512 capable)"
+pmu_counters = "unavailable (perf_event_paranoid=4)"
+allocators = "Blood default (libc.so.6) vs glibc 2.39 malloc (C) vs Go runtime (Go)"
+
+[workload]
+packets = 100000
+packet_size_bytes = 1420
+total_authenticated_bytes = 284000000
+handshakes = 1
+
+[targets.blood-release]
+lang = "blood"
+tier = "idiomatic-safe"
+dir = "blood"
+build = "BLOOD_CPU=x86-64-v3 blood build wireguard.main --release -o ../wg-blood-rel"
+run = "./wg-blood-rel bench 100000 1420"
+test = "BLOOD_CPU=x86-64-v3 blood test wg_tests.blood"
+
+[targets.blood-thin-lto]
+lang = "blood"
+tier = "idiomatic-safe"
+dir = "blood"
+build = "BLOOD_CPU=x86-64-v3 blood build wireguard.main --release --lto=thin -o ../wg-blood-thin"
+run = "./wg-blood-thin bench 100000 1420"
+
+[targets.c-openssl]
+lang = "c"
+tier = "c-asm-lib"
+dir = "c"
+build = "clang -O3 -march=x86-64-v3 main.c -lcrypto -o ../wg-c-openssl"
+run = "./wg-c-openssl bench 100000 1420"
+
+[targets.go-xcrypto]
+lang = "go"
+tier = "go-asm-lib"
+dir = "go"
+build = "GOAMD64=v3 go build -o ../wg-go ."
+run = "./wg-go bench 100000 1420"

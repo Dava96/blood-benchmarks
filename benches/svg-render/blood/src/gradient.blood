@@ -1,0 +1,216 @@
+/// SVG 1.1 `<linearGradient>` definition and pre-baked 256-entry LUT span shader.
+namespace bsvg
+
+@derive(Copy, Eq)
+pub enum GradUnits {
+    ObjectBoundingBox,
+    UserSpaceOnUse,
+}
+
+@derive(Copy, Eq)
+pub enum SpreadMethod {
+    Pad,
+    Reflect,
+    Repeat,
+}
+
+@derive(Copy)
+pub struct GradStop {
+    offset: f64,
+    color: Rgba8,
+    opacity: f64,
+}
+
+pub struct LinearGradient {
+    id: Span,
+    href: Span,
+    units: GradUnits,
+    spread: SpreadMethod,
+    has_units: bool,
+    has_spread: bool,
+    has_x1: bool,
+    has_y1: bool,
+    has_x2: bool,
+    has_y2: bool,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    transform: Transform,
+    has_transform: bool,
+    stops: Vec<GradStop>,
+}
+
+pub fn linear_gradient_new(id: Span) -> LinearGradient {
+    LinearGradient {
+        id,
+        href: span_empty(),
+        units: .ObjectBoundingBox,
+        spread: .Pad,
+        has_units: false,
+        has_spread: false,
+        has_x1: false,
+        has_y1: false,
+        has_x2: false,
+        has_y2: false,
+        x1: 0.0,
+        y1: 0.0,
+        x2: 1.0,
+        y2: 0.0,
+        transform: tf_identity(),
+        has_transform: false,
+        stops: Vec.with_capacity<GradStop>(4),
+    }
+}
+
+/// Prepared gradient evaluator in device pixel coordinates (sampled at `x + 0.5, y + 0.5`).
+pub struct GradShader {
+    gx: f64,
+    gy: f64,
+    g0: f64,
+    spread: SpreadMethod,
+    valid: bool,
+    degenerate_color: u32,
+    lut: Vec<u32>,
+}
+
+pub fn grad_shader_new() -> GradShader {
+    GradShader {
+        gx: 0.0,
+        gy: 0.0,
+        g0: 0.0,
+        spread: .Pad,
+        valid: false,
+        degenerate_color: 0,
+        lut: Vec.filled<u32>(256, 0),
+    }
+}
+
+fn lerp_u8(a: u8, b: u8, t: f64) -> f64 {
+    a.to_f64() + (b.to_f64() - a.to_f64()) * t
+}
+
+fn sample_stops(stops: [GradStop], t: f64, opacity: f64) -> u32 {
+    let n = stops.len()
+    if n == 0 { return 0 }
+    if n == 1 || t <= stops[0].offset {
+        return pack_premul(stops[0].color, stops[0].opacity * opacity)
+    }
+    if t >= stops[n - 1].offset {
+        return pack_premul(stops[n - 1].color, stops[n - 1].opacity * opacity)
+    }
+    let i: u64 = 0
+    while i + 1 < n {
+        let s0 = stops[i]
+        let s1 = stops[i + 1]
+        if t <= s1.offset {
+            let span = s1.offset - s0.offset
+            let f = if span <= 1e-12 { 1.0 } else { (t - s0.offset) / span }
+            let r = clamp_f64(lerp_u8(s0.color.r, s1.color.r, f), 0.0, 255.0)
+            let g = clamp_f64(lerp_u8(s0.color.g, s1.color.g, f), 0.0, 255.0)
+            let b = clamp_f64(lerp_u8(s0.color.b, s1.color.b, f), 0.0, 255.0)
+            let a0 = s0.color.a.to_f64() * s0.opacity
+            let a1 = s1.color.a.to_f64() * s1.opacity
+            let a = clamp_f64((a0 + (a1 - a0) * f) * opacity, 0.0, 255.0)
+            let ai = (a + 0.5).to_u32()
+            if ai == 0 { return 0 }
+            let ri = (r + 0.5).to_u32()
+            let gi = (g + 0.5).to_u32()
+            let bi = (b + 0.5).to_u32()
+            if ai == 255 {
+                return ri | (gi << 8) | (bi << 16) | 0xFF00_0000
+            }
+            return div255(ri * ai) | (div255(gi * ai) << 8) | (div255(bi * ai) << 16) | (ai << 24)
+        }
+        i += 1
+    }
+    pack_premul(stops[n - 1].color, stops[n - 1].opacity * opacity)
+}
+
+/// Resolves `grad` into device coordinates and fills `shader.lut` (zero allocations).
+pub fn prepare_linear_gradient(
+    grad: LinearGradient,
+    ctm: Transform,
+    bbox: BBox,
+    opacity: f64,
+    mut shader: GradShader,
+) -> bool {
+    let n = grad.stops.len()
+    if n == 0 {
+        shader.valid = false
+        return false
+    }
+    for i in 0..256 {
+        let t = i.to_f64() / 255.0
+        shader.lut[i] = sample_stops(grad.stops, t, opacity)
+    }
+    let last_col = shader.lut[255]
+    let gtf = match grad.units {
+        .UserSpaceOnUse => tf_mul(ctm, grad.transform)
+        .ObjectBoundingBox => {
+            if !bbox.valid {
+                shader.valid = false
+                return false
+            }
+            let bw = bbox.max_x - bbox.min_x
+            let bh = bbox.max_y - bbox.min_y
+            if !bbox.min_x.is_finite() || !bbox.min_y.is_finite() || !bw.is_finite() || !bh.is_finite() ||
+               bw <= 1e-12 || bh <= 1e-12 {
+                shader.valid = false
+                shader.degenerate_color = last_col
+                return true
+            }
+            let obb = Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bbox.min_x, f: bbox.min_y }
+            tf_mul(tf_mul(ctm, obb), grad.transform)
+        }
+    }
+    if !gtf.is_finite() {
+        shader.valid = false
+        shader.degenerate_color = last_col
+        return true
+    }
+    let dx = grad.x2 - grad.x1
+    let dy = grad.y2 - grad.y1
+    let len2 = dx * dx + dy * dy
+    if !len2.is_finite() || len2 <= 1e-18 {
+        shader.valid = false
+        shader.degenerate_color = last_col
+        return true
+    }
+    let .Some(inv) = gtf.invert() else {
+        shader.valid = false
+        shader.degenerate_color = last_col
+        return true
+    }
+    let inv_len2 = 1.0 / len2
+    let gx = (inv.a * dx + inv.b * dy) * inv_len2
+    let gy = (inv.c * dx + inv.d * dy) * inv_len2
+    let g0 = ((inv.e - grad.x1) * dx + (inv.f - grad.y1) * dy) * inv_len2
+    if !gx.is_finite() || !gy.is_finite() || !g0.is_finite() ||
+       std.f64.abs(gx) > 1e100 || std.f64.abs(gy) > 1e100 || std.f64.abs(g0) > 1e100 {
+        shader.valid = false
+        shader.degenerate_color = last_col
+        return true
+    }
+    shader.gx = gx
+    shader.gy = gy
+    shader.g0 = g0
+    shader.spread = grad.spread
+    shader.valid = true
+    shader.degenerate_color = last_col
+    true
+}
+
+@inline
+pub fn eval_grad_t(shader: GradShader, t_in: f64) -> u32 {
+    let t = match shader.spread {
+        .Pad => clamp_f64(t_in, 0.0, 1.0)
+        .Repeat => t_in - std.f64.floor(t_in)
+        .Reflect => {
+            let p = t_in - 2.0 * std.f64.floor(t_in * 0.5)
+            if p > 1.0 { 2.0 - p } else { p }
+        }
+    }
+    let idx = (clamp_f64(t, 0.0, 1.0) * 255.0 + 0.5).to_u64()
+    shader.lut[if idx > 255 { 255 } else { idx }]
+}

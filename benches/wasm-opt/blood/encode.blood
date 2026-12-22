@@ -1,0 +1,262 @@
+/// WebAssembly binary re-encoder with verbatim section passthrough for untouched sections
+/// and function-index remapping for Function, Global, Export, Start, Element, and Code sections.
+namespace bwasmopt
+
+@inline(always)
+pub fn write_u32_leb(mut out: std.bytes.Bytes, v_in: u32) {
+    let v: u32 = v_in
+    while v >= 0x80 {
+        out.push_byte(((v & 0x7F) | 0x80).to_u8())
+        v = v >> 7
+    }
+    out.push_byte(v.to_u8())
+}
+
+@inline(always)
+pub fn write_i32_leb(mut out: std.bytes.Bytes, v_in: i32) {
+    let v: i32 = v_in
+    while true {
+        let byte: u8 = (v & 0x7F).to_u8()
+        v = v >> 7
+        let sign_bit: bool = (byte & 0x40) != 0
+        if (v == 0 && !sign_bit) || (v == -1 && sign_bit) {
+            out.push_byte(byte)
+            return ()
+        }
+        out.push_byte(byte | 0x80)
+    }
+}
+
+fn write_section(mut out: std.bytes.Bytes, id: SectionId, payload: [u8]) {
+    out.push_byte(section_id_to_u8(id))
+    write_u32_leb(mut out, payload.len().to_u32())
+    out.push_bytes(payload)
+}
+
+fn rewrite_const_expr(
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    remap: [u32],
+    mut out: std.bytes.Bytes,
+) fails { WasmError } {
+    while true {
+        let inst_start: u64 = pos
+        let op: u8 = data[pos]
+        pos += 1
+        match op {
+            0x0B => {
+                out.push_byte(0x0B)
+                return ()
+            },
+            0xD2 => {
+                let fidx: u32 = read_u32(data, mut pos, end)?
+                out.push_byte(0xD2)
+                write_u32_leb(mut out, remap[fidx.to_u64()])
+            },
+            _ => {
+                skip_op_immediate(data, op, mut pos, end)?
+                out.push_bytes(data[inst_start..pos])
+            },
+        }
+    }
+}
+
+/// Fast streaming section stripper: verifies header and section framing, drops all custom
+/// sections (id 0), and copies contiguous non-custom runs verbatim. Matches `wasm-tools strip --all`.
+pub fn strip_bytes_fast(data: [u8]) -> std.bytes.Bytes fails { WasmError } {
+    check_wasm_header(data)?
+    let total_len: u64 = data.len()
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(total_len)
+    let pos: u64 = 8
+    let run_start: u64 = 0
+    while pos < total_len {
+        let sec_start: u64 = pos
+        let id_byte: u8 = data[pos]
+        pos += 1
+        let size: u64 = read_u32(data, mut pos, total_len)?.to_u64()
+        if size > total_len - pos {
+            fail wasm_err("section size exceeds module size", sec_start)
+        }
+        let sec_end: u64 = pos + size
+        let id: SectionId = section_id_from_u8(id_byte, sec_start)?
+        if section_id_to_u8(id) == 0 {
+            flush_span(data, run_start, sec_start, mut out)
+            let _ = read_name(data, mut pos, sec_end)?
+            run_start = sec_end
+        }
+        pos = sec_end
+    }
+    flush_span(data, run_start, total_len, mut out)
+    out
+}
+
+priv fn encode_module_inner(
+    data: [u8],
+    m: Module,
+    plan: DcePlan,
+    cfg: OptConfig,
+    mut out: std.bytes.Bytes,
+) fails { WasmError } {
+    out.push_bytes(b"\x00asm\x01\x00\x00\x00")
+    let scratch: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096)
+    let body_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096)
+    let k_vals: Vec<i32> = Vec.with_capacity(16)
+    let any_dropped: bool = plan.any_dropped
+    let rewrite_code: bool = any_dropped || cfg.strip_nop || cfg.fold_const || cfg.fold_drop
+    let imp: u64 = m.import_func_count.to_u64()
+
+    for si in 0..m.sections.len() {
+        let sec: SectionSpan = m.sections[si]
+        if sec.id == SectionId.Custom {
+            if !cfg.strip_custom {
+                out.push_bytes(data[sec.raw_start..sec.end])
+            }
+            continue
+        }
+
+        if sec.id == SectionId.Function && any_dropped {
+            if plan.live_def_count == 0 {
+                continue
+            }
+            scratch.clear()
+            write_u32_leb(mut scratch, plan.live_def_count)
+            for i in 0..plan.keep_def.len() {
+                if plan.keep_def[i] {
+                    write_u32_leb(mut scratch, m.funcs[imp + i])
+                }
+            }
+            write_section(mut out, SectionId.Function, scratch)
+            continue
+        }
+
+        if sec.id == SectionId.Global && any_dropped {
+            scratch.clear()
+            let ng: u64 = m.globals.len() - m.import_global_count.to_u64()
+            write_u32_leb(mut scratch, ng.to_u32())
+            for gi in m.import_global_count.to_u64()..m.globals.len() {
+                let g: GlobalInfo = m.globals[gi]
+                scratch.push_byte(valtype_to_u8(g.ty.val))
+                scratch.push_byte(if g.ty.mutable { 1u8 } else { 0u8 })
+                let p: u64 = g.init_start
+                rewrite_const_expr(data, mut p, g.init_end, plan.func_remap, mut scratch)?
+            }
+            write_section(mut out, SectionId.Global, scratch)
+            continue
+        }
+
+        if sec.id == SectionId.Export && any_dropped {
+            scratch.clear()
+            let pos: u64 = sec.payload_start
+            let count: u32 = read_u32(data, mut pos, sec.end)?
+            write_u32_leb(mut scratch, count)
+            for _i in 0..count.to_u64() {
+                let nlen: u32 = read_u32(data, mut pos, sec.end)?
+                write_u32_leb(mut scratch, nlen)
+                scratch.push_bytes(data[pos..(pos + nlen.to_u64())])
+                pos += nlen.to_u64()
+                let kind: u8 = data[pos]
+                pos += 1
+                let idx: u32 = read_u32(data, mut pos, sec.end)?
+                scratch.push_byte(kind)
+                if kind == 0x00 {
+                    write_u32_leb(mut scratch, plan.func_remap[idx.to_u64()])
+                } else {
+                    write_u32_leb(mut scratch, idx)
+                }
+            }
+            write_section(mut out, SectionId.Export, scratch)
+            continue
+        }
+
+        if sec.id == SectionId.Start && any_dropped {
+            scratch.clear()
+            write_u32_leb(mut scratch, plan.func_remap[m.start_func.to_u64()])
+            write_section(mut out, SectionId.Start, scratch)
+            continue
+        }
+
+        if sec.id == SectionId.Element && any_dropped {
+            scratch.clear()
+            let pos: u64 = sec.payload_start
+            let count: u32 = read_u32(data, mut pos, sec.end)?
+            write_u32_leb(mut scratch, count)
+            for _i in 0..count.to_u64() {
+                let flags: u32 = read_u32(data, mut pos, sec.end)?
+                write_u32_leb(mut scratch, flags)
+                let is_active: bool = (flags & 1) == 0
+                let has_explicit_idx: bool = (flags & 2) != 0
+                let uses_exprs: bool = (flags & 4) != 0
+                if is_active {
+                    if has_explicit_idx {
+                        let tidx: u32 = read_u32(data, mut pos, sec.end)?
+                        write_u32_leb(mut scratch, tidx)
+                    }
+                    rewrite_const_expr(data, mut pos, sec.end, plan.func_remap, mut scratch)?
+                }
+                if !is_active || has_explicit_idx {
+                    scratch.push_byte(data[pos])
+                    pos += 1
+                }
+                let n: u32 = read_u32(data, mut pos, sec.end)?
+                write_u32_leb(mut scratch, n)
+                if uses_exprs {
+                    for _j in 0..n.to_u64() {
+                        rewrite_const_expr(data, mut pos, sec.end, plan.func_remap, mut scratch)?
+                    }
+                } else {
+                    for _j in 0..n.to_u64() {
+                        let fidx: u32 = read_u32(data, mut pos, sec.end)?
+                        write_u32_leb(mut scratch, plan.func_remap[fidx.to_u64()])
+                    }
+                }
+            }
+            write_section(mut out, SectionId.Element, scratch)
+            continue
+        }
+
+        if sec.id == SectionId.Code && rewrite_code {
+            if plan.live_def_count == 0 {
+                continue
+            }
+            scratch.clear()
+            write_u32_leb(mut scratch, plan.live_def_count)
+            for bi in 0..m.bodies.len() {
+                if !plan.keep_def[bi] {
+                    continue
+                }
+                let body: FuncBodySpan = m.bodies[bi]
+                body_buf.clear()
+                flush_span(data, body.body_start, body.code_start, mut body_buf)
+                optimize_body(
+                    data,
+                    body.code_start,
+                    body.end,
+                    plan.func_remap,
+                    any_dropped,
+                    cfg,
+                    mut k_vals,
+                    mut body_buf,
+                )?
+                write_u32_leb(mut scratch, body_buf.len().to_u32())
+                scratch.push_bytes(body_buf)
+            }
+            write_section(mut out, SectionId.Code, scratch)
+            continue
+        }
+
+        // Untouched section: verbatim zero-decode copy.
+        out.push_bytes(data[sec.raw_start..sec.end])
+    }
+}
+
+/// Encodes a validated, optimized WebAssembly binary into `out` (pre-allocated by caller).
+pub fn encode_module(
+    data: [u8],
+    vm: ValidatedModule,
+    plan: DcePlan,
+    cfg: OptConfig,
+    mut out: std.bytes.Bytes,
+) fails { WasmError } {
+    encode_module_inner(data, vm.module, plan, cfg, mut out)?
+}

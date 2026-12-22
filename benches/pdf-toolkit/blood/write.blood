@@ -1,0 +1,607 @@
+/// Clean, single-pass PDF 1.7 writer for `split` and `merge`.
+///
+/// Uses raw-span token rewriting to copy verbatim object/stream bytes while
+/// renumbering indirect references (`N G R`) densely, unpacking `/Type /ObjStm`
+/// objects when referenced, rewriting page `/Parent` to the new `/Pages` root,
+/// and materializing inherited `/MediaBox`, `/CropBox`, `/Resources`, and `/Rotate`.
+namespace bpdf
+
+const REMAP_SKIP: u32 = 0xFFFF_FFFF
+
+pub struct PdfWriter {
+    pub out: std.bytes.Bytes,
+    pub offsets: Vec<u64>,
+    pub next_id: u32,
+    pub page_ids: Vec<u32>,
+}
+
+@derive(Copy, Eq, Show)
+struct WorkItem {
+    old_num: u32,
+    new_num_override: u32,
+    page_idx: Option<u32>,
+}
+
+pub fn PdfWriter.new(estimated_bytes: u64) -> PdfWriter {
+    let cap = if estimated_bytes < 4096 { 4096 } else if estimated_bytes > MAX_PREALLOC { MAX_PREALLOC } else { estimated_bytes }
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("%PDF-1.7\n")
+    out.push_bytes([37, 226, 227, 207, 211, 10])
+    let offsets: Vec<u64> = Vec.with_capacity(256)
+    offsets.push(0) // obj 0 (free head)
+    offsets.push(out.len()) // obj 1 (Catalog)
+    out.push_str("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    offsets.push(0) // obj 2 (Pages root, written in finish_pdf)
+    PdfWriter { out, offsets, next_id: 3, page_ids: Vec.with_capacity(256) }
+}
+
+@inline
+fn alloc_out_id(mut w: PdfWriter) -> u32 fails { PdfError } {
+    if w.next_id.to_u64() >= MAX_XREF_SIZE {
+        fail .LimitExceeded { what: "output PDF object count" }
+    }
+    let id = w.next_id
+    w.next_id += 1
+    w.offsets.push(0)
+    id
+}
+
+fn assign_or_get(
+    mut w: PdfWriter,
+    doc: PdfDoc,
+    mut remap: Vec<u32>,
+    mut queue: Vec<WorkItem>,
+    old_num: u32,
+) -> Option<u32> fails { PdfError } {
+    let idx = old_num.to_u64()
+    if idx == 0 || idx >= remap.len() { return .None }
+    if !(doc.xref[idx].kind is .InUse | .Compressed) { return .None }
+    let existing = remap[idx]
+    if existing == REMAP_SKIP { return .None }
+    if existing != 0 { return .Some(existing) }
+    let nid = alloc_out_id(mut w)?
+    remap[idx] = nid
+    queue.push(WorkItem { old_num, new_num_override: nid, page_idx: .None })
+    .Some(nid)
+}
+
+fn rollback_skipped_obj(
+    mut w: PdfWriter,
+    old_num: u32,
+    body_start: u64,
+    q_start: u64,
+    id_start: u32,
+    mut remap: Vec<u32>,
+    mut queue: Vec<WorkItem>,
+) {
+    w.out.truncate(body_start)
+    for qi in q_start..queue.len() {
+        remap[queue[qi].old_num.to_u64()] = 0
+    }
+    queue.truncate(q_start)
+    w.offsets.truncate(id_start.to_u64())
+    w.next_id = id_start
+    remap[old_num.to_u64()] = REMAP_SKIP
+    w.out.push_str("null\nendobj\n")
+}
+
+pub fn append_doc_pages(
+    mut w: PdfWriter,
+    data: [u8],
+    mut doc: PdfDoc,
+    pages: [PageInfo],
+    selected: [u64],
+) fails { PdfError } {
+    let n_xref = doc.xref.len()
+    let remap: Vec<u32> = Vec.with_capacity(n_xref)
+    for _ in 0..n_xref {
+        remap.push(0)
+    }
+    // Pre-mark all pages, interior /Pages nodes, and the old /Catalog as skipped so
+    // cross-page references (e.g. /Annots -> /Dest, /P, /B) to unselected pages emit
+    // null instead of dragging in the unselected page and its /Parent tree.
+    for i in 0..pages.len() {
+        let idx = pages[i].obj_num.to_u64()
+        if idx < n_xref { remap[idx] = REMAP_SKIP }
+    }
+    for i in 0..doc.tree_nodes.len() {
+        let idx = doc.tree_nodes[i].to_u64()
+        if idx < n_xref { remap[idx] = REMAP_SKIP }
+    }
+    if doc.root_ref is .Some((rnum, _)) {
+        let ridx = rnum.to_u64()
+        if ridx < n_xref { remap[ridx] = REMAP_SKIP }
+    }
+    let queue: Vec<WorkItem> = Vec.with_capacity(selected.len() * 2 + 16)
+    for i in 0..selected.len() {
+        let pi = selected[i]
+        if pi >= pages.len() {
+            fail .InvalidPageRange { msg: "selected page index out of bounds" }
+        }
+        let p = pages[pi]
+        let old_idx = p.obj_num.to_u64()
+        let nid = alloc_out_id(mut w)?
+        if remap[old_idx] == 0 || remap[old_idx] == REMAP_SKIP {
+            remap[old_idx] = nid
+        }
+        w.page_ids.push(nid)
+        queue.push(WorkItem { old_num: p.obj_num, new_num_override: nid, page_idx: .Some(pi.to_u32()) })
+    }
+
+    let head: u64 = 0
+    while head < queue.len() {
+        let item = queue[head]
+        head += 1
+        let new_num = item.new_num_override
+        let page_opt: Option<PageInfo> = match item.page_idx {
+            .Some(pi) => .Some(pages[pi.to_u64()]),
+            .None => .None,
+        }
+        emit_remapped_indirect(mut w, data, mut doc, item.old_num, new_num, page_opt, mut remap, mut queue)?
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum StreamLenRef {
+    None,
+    Direct(u64),
+    Indirect(u32),
+    Skipped,
+}
+
+fn emit_remapped_indirect(
+    mut w: PdfWriter,
+    data: [u8],
+    mut doc: PdfDoc,
+    old_num: u32,
+    new_num: u32,
+    page_opt: Option<PageInfo>,
+    mut remap: Vec<u32>,
+    mut queue: Vec<WorkItem>,
+) fails { PdfError } {
+    let entry = doc.xref[old_num.to_u64()]
+    match entry.kind {
+        .InUse => {
+            let off = entry.field2
+            if off >= data.len() {
+                fail .InvalidObject { obj_num: old_num.to_u64(), at: off }
+            }
+            let lex = Lexer.new(off, data.len())
+            let nt = next_token(data, mut lex)?
+            let gt = next_token(data, mut lex)?
+            let kt = next_token(data, mut lex)?
+            let .Int(ni) = nt.kind else { fail .InvalidObject { obj_num: old_num.to_u64(), at: off } }
+            let .Int(gi) = gt.kind else { fail .InvalidObject { obj_num: old_num.to_u64(), at: off } }
+            if ni != old_num.to_i64() || gi != entry.field3.to_i64() || !(kt.kind is .Kw && tok_eq(data, kt, "obj")) {
+                fail .InvalidObject { obj_num: old_num.to_u64(), at: off }
+            }
+            skip_ws_comments(data, mut lex)
+            w.offsets[new_num.to_u64()] = w.out.len()
+            w.out.push_u64(new_num.to_u64())
+            w.out.push_str(" 0 obj\n")
+            let body_start = w.out.len()
+            let q_start = queue.len()
+            let id_start = w.next_id
+            let len_ref = rewrite_single_value(mut w, data, data, .Main, doc, mut lex, page_opt, mut remap, mut queue)?
+            if len_ref is .Skipped {
+                rollback_skipped_obj(mut w, old_num, body_start, q_start, id_start, mut remap, mut queue)
+                return
+            }
+            let after = peek_token(data, lex)?
+            if after.kind is .Kw && tok_eq(data, after, "stream") {
+                let st_start = expect_stream_keyword(data, mut lex, old_num.to_u64())?
+                let slen: u64 = match len_ref {
+                    .Direct(v) => v,
+                    .Indirect(lnum) => {
+                        let lid = get_obj(data, mut doc, lnum)?
+                        let lres = resolve_obj(data, mut doc, lid)?
+                        match arena_get(doc.arena, lres) {
+                            .Int(v) => if v >= 0 { v.to_u64() } else { fail .InvalidStream { obj_num: old_num.to_u64() } },
+                            _ => fail .InvalidStream { obj_num: old_num.to_u64() },
+                        }
+                    },
+                    .None | .Skipped => fail .InvalidStream { obj_num: old_num.to_u64() },
+                }
+                if slen > data.len() || st_start > data.len() - slen {
+                    fail .InvalidStream { obj_num: old_num.to_u64() }
+                }
+                let _ = verify_endstream(data, st_start + slen, old_num.to_u64())?
+                w.out.push_str("\nstream\n")
+                w.out.push_bytes(data[st_start..(st_start + slen)])
+                w.out.push_str("\nendstream\nendobj\n")
+            } else if after.kind is .Kw && tok_eq(data, after, "endobj") {
+                w.out.push_str("\nendobj\n")
+            } else {
+                fail .InvalidObject { obj_num: old_num.to_u64(), at: lex.pos }
+            }
+        },
+        .Compressed => {
+            let stm_num = clamp_u32(entry.field2)
+            let slot_idx = entry.field3.to_u64()
+            let (sstart, send) = locate_objstm_slot(data, mut doc, stm_num, slot_idx, old_num, 0)?
+            let lex = Lexer.new(sstart, send)
+            skip_ws_comments(doc.objstm_pool.view_of(), mut lex)
+            w.offsets[new_num.to_u64()] = w.out.len()
+            w.out.push_u64(new_num.to_u64())
+            w.out.push_str(" 0 obj\n")
+            let body_start = w.out.len()
+            let q_start = queue.len()
+            let id_start = w.next_id
+            let res = rewrite_single_value(mut w, data, doc.objstm_pool.view_of(), .ObjStm, doc, mut lex, page_opt, mut remap, mut queue)?
+            if res is .Skipped {
+                rollback_skipped_obj(mut w, old_num, body_start, q_start, id_start, mut remap, mut queue)
+                return
+            }
+            w.out.push_str("\nendobj\n")
+        },
+        .Free | .Unset => {
+            w.offsets[new_num.to_u64()] = w.out.len()
+            w.out.push_u64(new_num.to_u64())
+            w.out.push_str(" 0 obj\nnull\nendobj\n")
+        },
+    }
+}
+
+/// Scans one PDF value from `lex`, copying verbatim bytes except:
+/// - `N G R` indirect references are rewritten via `remap` and enqueued.
+/// - For a `Page` top-level dict (`depth == 1`), `/Parent` is rewritten to `2 0 R`,
+///   and inherited attributes missing from the page dict are appended before `>>`.
+/// - For a top-level dict, captures `/Length` in case a `stream` follows.
+fn rewrite_single_value(
+    mut w: PdfWriter,
+    main: [u8],
+    src: [u8],
+    _src_kind: SpanSrc,
+    doc: PdfDoc,
+    mut lex: Lexer,
+    page_opt: Option<PageInfo>,
+    mut remap: Vec<u32>,
+    mut queue: Vec<WorkItem>,
+) -> StreamLenRef fails { PdfError } {
+    let copy_from = lex.pos
+    let depth: u64 = 0
+    // Bit `d - 1` indicates whether container at depth `d` is a dict, and whether next token is a value.
+    let is_dict_mask: u64 = 0
+    let is_val_mask: u64 = 0
+    let replace_parent_next = false
+    let capture_length_next = false
+    let check_type_next = false
+    let len_ref: StreamLenRef = .None
+
+    while true {
+        let tok = next_token(src, mut lex)?
+        if tok.kind is .Eof {
+            fail .UnexpectedEof { at: tok.tok_start }
+        }
+        let bit: u64 = if depth > 0 { 1 << (depth - 1) } else { 0 }
+        let in_dict = depth > 0 && (is_dict_mask & bit) != 0
+        let at_key = in_dict && (is_val_mask & bit) == 0
+
+        if tok.kind is .RDict {
+            if !in_dict { fail .Syntax { at: tok.tok_start, msg: "unexpected '>>'" } }
+            if depth == 1 {
+                if page_opt is .Some(p) {
+                    w.out.push_bytes(src[copy_from..tok.tok_start])
+                    emit_inherited_page_attrs(mut w, main, doc, p, mut remap, mut queue)?
+                    w.out.push_str(">>")
+                    copy_from = tok.tok_end
+                }
+            }
+            depth -= 1
+            if depth == 0 { break }
+            let pbit: u64 = 1 << (depth - 1)
+            if (is_dict_mask & pbit) != 0 {
+                is_val_mask ^= pbit
+            }
+            continue
+        }
+        if tok.kind is .RBracket {
+            if depth == 0 || in_dict { fail .Syntax { at: tok.tok_start, msg: "unexpected ']'" } }
+            depth -= 1
+            if depth == 0 { break }
+            let pbit: u64 = 1 << (depth - 1)
+            if (is_dict_mask & pbit) != 0 {
+                is_val_mask ^= pbit
+            }
+            continue
+        }
+
+        if at_key {
+            if !(tok.kind is .Name { .. }) {
+                fail .Syntax { at: tok.tok_start, msg: "expected dictionary name key" }
+            }
+            if depth == 1 {
+                if page_opt is .Some(_) {
+                    if tok_eq(src, tok, "Parent") {
+                        replace_parent_next = true
+                    } else if tok_eq(src, tok, "Length") {
+                        capture_length_next = true
+                    }
+                } else if tok_eq(src, tok, "Length") {
+                    capture_length_next = true
+                } else if tok_eq(src, tok, "Type") {
+                    check_type_next = true
+                }
+            }
+            is_val_mask ^= bit
+            continue
+        }
+
+        if check_type_next {
+            check_type_next = false
+            if tok.kind is .Name { .. } {
+                if tok_eq(src, tok, "Page") || tok_eq(src, tok, "Pages") || tok_eq(src, tok, "Catalog") {
+                    return .Skipped
+                }
+            }
+        }
+
+        if replace_parent_next {
+            replace_parent_next = false
+            // Flush up to this value, skip the old value (e.g. `12 0 R`), emit `2 0 R`.
+            w.out.push_bytes(src[copy_from..tok.tok_start])
+            skip_one_value(src, tok, mut lex, 0)?
+            w.out.push_str("2 0 R")
+            copy_from = lex.pos
+            is_val_mask ^= bit
+            continue
+        }
+
+        if tok.kind is .LDict {
+            capture_length_next = false
+            depth += 1
+            if depth > MAX_DEPTH { fail .DepthLimitExceeded }
+            let nbit: u64 = 1 << (depth - 1)
+            is_dict_mask |= nbit
+            is_val_mask &= (0xFFFF_FFFF_FFFF_FFFF ^ nbit)
+            continue
+        }
+        if tok.kind is .LBracket {
+            capture_length_next = false
+            depth += 1
+            if depth > MAX_DEPTH { fail .DepthLimitExceeded }
+            let nbit: u64 = 1 << (depth - 1)
+            is_dict_mask &= (0xFFFF_FFFF_FFFF_FFFF ^ nbit)
+            is_val_mask &= (0xFFFF_FFFF_FFFF_FFFF ^ nbit)
+            continue
+        }
+
+        // Scalar value: check for `N G R` indirect reference.
+        if tok.kind is .Int(v) {
+            if v >= 0 && v <= 0xFFFF_FFFF {
+                if try_read_ref_tail(src, mut lex) is .Some((_, r_end)) {
+                    let old_ref = v.to_u32()
+                    if capture_length_next {
+                        len_ref = .Indirect(old_ref)
+                        capture_length_next = false
+                    }
+                    w.out.push_bytes(src[copy_from..tok.tok_start])
+                    match assign_or_get(mut w, doc, mut remap, mut queue, old_ref)? {
+                        .Some(nid) => {
+                            w.out.push_u64(nid.to_u64())
+                            w.out.push_str(" 0 R")
+                        },
+                        .None => w.out.push_str("null"),
+                    }
+                    copy_from = r_end
+                    if depth == 0 { break }
+                    if in_dict { is_val_mask ^= bit }
+                    continue
+                }
+            }
+            if capture_length_next {
+                if v >= 0 { len_ref = .Direct(v.to_u64()) }
+                capture_length_next = false
+            }
+        } else {
+            capture_length_next = false
+        }
+
+        if depth == 0 { break }
+        if in_dict { is_val_mask ^= bit }
+    }
+    w.out.push_bytes(src[copy_from..lex.pos])
+    len_ref
+}
+
+fn skip_one_value(src: [u8], first: Token, mut lex: Lexer, depth: u64) fails { PdfError } {
+    if depth > MAX_DEPTH { fail .DepthLimitExceeded }
+    match first.kind {
+        .LDict => {
+            while true {
+                let t = next_token(src, mut lex)?
+                if t.kind is .RDict { return }
+                skip_one_value(src, t, mut lex, depth + 1)?
+            }
+        },
+        .LBracket => {
+            while true {
+                let t = next_token(src, mut lex)?
+                if t.kind is .RBracket { return }
+                skip_one_value(src, t, mut lex, depth + 1)?
+            }
+        },
+        .Int(v) => if v >= 0 && v <= 0xFFFF_FFFF {
+            let _ = try_read_ref_tail(src, mut lex)
+        },
+        .Eof => fail .UnexpectedEof { at: first.tok_start },
+        _ => {},
+    }
+}
+
+fn emit_inherited_page_attrs(
+    mut w: PdfWriter,
+    main: [u8],
+    doc: PdfDoc,
+    p: PageInfo,
+    mut remap: Vec<u32>,
+    mut queue: Vec<WorkItem>,
+) fails { PdfError } {
+    if !p.has_mediabox {
+        if p.inh_mediabox is .Some(mb) {
+            w.out.push_str(" /MediaBox ")
+            emit_obj_remapped(mut w, main, doc, mb, mut remap, mut queue, 0)?
+        }
+    }
+    if !p.has_cropbox {
+        if p.inh_cropbox is .Some(cb) {
+            w.out.push_str(" /CropBox ")
+            emit_obj_remapped(mut w, main, doc, cb, mut remap, mut queue, 0)?
+        }
+    }
+    if !p.has_resources {
+        if p.inh_resources is .Some(res) {
+            w.out.push_str(" /Resources ")
+            emit_obj_remapped(mut w, main, doc, res, mut remap, mut queue, 0)?
+        }
+    }
+    if !p.has_rotate {
+        if p.inh_rotate is .Some(rot) {
+            w.out.push_str(" /Rotate ")
+            w.out.push_i64(rot)
+        }
+    }
+    w.out.push_byte(' ')
+}
+
+fn emit_obj_remapped(
+    mut w: PdfWriter,
+    main: [u8],
+    doc: PdfDoc,
+    id: ObjId,
+    mut remap: Vec<u32>,
+    mut queue: Vec<WorkItem>,
+    depth: u64,
+) fails { PdfError } {
+    if depth > MAX_DEPTH { fail .DepthLimitExceeded }
+    let pool = doc.arena.pool.view_of()
+    let os = doc.objstm_pool.view_of()
+    match arena_get(doc.arena, id) {
+        .Null => w.out.push_str("null"),
+        .Bool(true) => w.out.push_str("true"),
+        .Bool(false) => w.out.push_str("false"),
+        .Int(v) => w.out.push_i64(v),
+        .Real(sp) => push_span(mut w.out, main, pool, os, sp),
+        .Name(sp) => {
+            w.out.push_byte('/')
+            emit_escaped_name(mut w.out, main, pool, os, sp)
+        },
+        .Str(sp) => {
+            w.out.push_byte('(')
+            emit_escaped_str(mut w.out, main, pool, os, sp)
+            w.out.push_byte(')')
+        },
+        .Ref { num, .. } => {
+            match assign_or_get(mut w, doc, mut remap, mut queue, num)? {
+                .Some(nid) => {
+                    w.out.push_u64(nid.to_u64())
+                    w.out.push_str(" 0 R")
+                },
+                .None => w.out.push_str("null"),
+            }
+        },
+        .Array { start, len } => {
+            w.out.push_str("[ ")
+            let s = start.to_u64()
+            let n = len.to_u64()
+            for i in 0..n {
+                emit_obj_remapped(mut w, main, doc, doc.arena.items[s + i], mut remap, mut queue, depth + 1)?
+                w.out.push_byte(' ')
+            }
+            w.out.push_byte(']')
+        },
+        .Dict { start, len } => {
+            w.out.push_str("<< ")
+            let s = start.to_u64()
+            let n = len.to_u64()
+            for i in 0..n {
+                let e = doc.arena.entries[s + i]
+                w.out.push_byte('/')
+                emit_escaped_name(mut w.out, main, pool, os, e.key)
+                w.out.push_byte(' ')
+                emit_obj_remapped(mut w, main, doc, e.val, mut remap, mut queue, depth + 1)?
+                w.out.push_byte(' ')
+            }
+            w.out.push_str(">>")
+        },
+        .Stream { .. } => fail .Syntax { at: 0, msg: "inline stream object" },
+    }
+}
+
+fn emit_escaped_name(mut out: std.bytes.Bytes, main: [u8], pool: [u8], os: [u8], sp: ByteSpan) {
+    let src: [u8] = match sp.src {
+        .Main => main,
+        .Pool => pool,
+        .ObjStm => os,
+    }
+    let end = std.num.min<u64>(sp.start + sp.len, src.len())
+    for i in sp.start..end {
+        let b = src[i]
+        if b < 33 || b > 126 || b == '#' || !is_pdf_regular(b) {
+            out.push_byte('#')
+            out.push_hex(b.to_u64(), 2, .Upper)
+        } else {
+            out.push_byte(b)
+        }
+    }
+}
+
+fn emit_escaped_str(mut out: std.bytes.Bytes, main: [u8], pool: [u8], os: [u8], sp: ByteSpan) {
+    let src: [u8] = match sp.src {
+        .Main => main,
+        .Pool => pool,
+        .ObjStm => os,
+    }
+    let end = std.num.min<u64>(sp.start + sp.len, src.len())
+    for i in sp.start..end {
+        let b = src[i]
+        if b == '(' || b == ')' || b == '\\' {
+            out.push_byte('\\')
+            out.push_byte(b)
+        } else if b == '\r' {
+            out.push_str("\\r")
+        } else {
+            out.push_byte(b)
+        }
+    }
+}
+
+pub fn finish_pdf(mut w: PdfWriter) fails { PdfError } {
+    let total = w.next_id.to_u64()
+    // Reserve space for Pages root + 20-byte xref table + trailer.
+    w.out.reserve(w.page_ids.len() * 10 + total * 20 + 256)
+    w.offsets[2] = w.out.len()
+    w.out.push_str("2 0 obj\n<< /Type /Pages /Count ")
+    w.out.push_u64(w.page_ids.len())
+    w.out.push_str(" /Kids [ ")
+    for i in 0..w.page_ids.len() {
+        w.out.push_u64(w.page_ids[i].to_u64())
+        w.out.push_str(" 0 R ")
+    }
+    w.out.push_str("] >>\nendobj\n")
+
+    let xref_off = w.out.len()
+    w.out.push_str("xref\n0 ")
+    w.out.push_u64(total)
+    w.out.push_str("\n0000000000 65535 f \n")
+    let row: [u8; 20] = ['0', '0', '0', '0', '0', '0', '0', '0', '0', '0', ' ', '0', '0', '0', '0', '0', ' ', 'n', ' ', '\n']
+    for i in 1..total {
+        let off = w.offsets[i]
+        if off > 9_999_999_999 {
+            fail .LimitExceeded { what: "classic xref 10-digit offset" }
+        }
+        let v = off
+        let d: u64 = 10
+        while d > 0 {
+            d -= 1
+            row[d] = (48u64 + (v % 10)).to_u8()
+            v /= 10
+        }
+        w.out.push_bytes(row)
+    }
+    w.out.push_str("trailer\n<< /Size ")
+    w.out.push_u64(total)
+    w.out.push_str(" /Root 1 0 R >>\nstartxref\n")
+    w.out.push_u64(xref_off)
+    w.out.push_str("\n%%EOF\n")
+}

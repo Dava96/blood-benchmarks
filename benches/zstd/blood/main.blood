@@ -1,0 +1,140 @@
+/// Benchmark driver for `std.compress.zstd` (matched against `libzstd 1.5.7` C driver).
+/// Modes: `c_warm`, `c_fresh`, `d_warm`, `d_fresh`, `c_stream22`, `d_pre`
+/// Usage: `zstdbench MODE ITERS LEVEL DUMP_DIR FILE...`
+/// Prints a single deterministic digest line to stdout for `bbench` parity verification.
+namespace zstdbench
+
+@overflow(wrap)
+fn fnv1a_bytes(h0: u64, xs: [u8]) -> u64 {
+    let h: u64 = h0
+    let i: u64 = 0u64
+    while i < xs.len() {
+        h ^= xs[i].to_u64()
+        h *= 1099511628211u64
+        i += 1u64
+    }
+    h
+}
+
+fn hex_u64(v: u64) -> str {
+    let digits: [u8] = b"0123456789abcdef"
+    let out: Vec<u8> = Vec.with_capacity_u8(16u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        let shift: u64 = (15u64 - i) * 4u64
+        out.push(digits[(v >> shift) & 15u64])
+        i += 1u64
+    }
+    try { std.text.from_utf8(out)? } catch { _ => "0000000000000000" }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 5u64 {
+        std.sys.Stdio.eprintln("usage: zstdbench MODE ITERS LEVEL DUMP_DIR FILE...")
+        return 1u8
+    }
+    let mode = args[0]
+    let iters = try { std.num.parse_u64(args[1])? } catch { _ => return 1u8 }
+    let dump = args[3]
+    let files: Vec<Vec<u8>> = []
+    let raw_total: u64 = 0u64
+    let max_in: u64 = 0u64
+    for i: u64 in 4u64..args.len() {
+        let b: Vec<u8> = try { std.sys.Fs.read(args[i])? } catch { _ => return 2u8 }
+        raw_total += b.len()
+        if b.len() > max_in { max_in = b.len() }
+        files.push(b)
+    }
+    let room: u64 = max_in + (max_in >> 6u64) + 131_072u64
+
+    if mode == "c_warm" || mode == "c_fresh" {
+        let out: Vec<u8> = Vec.filled<u8>(room, 1u8)
+        out.clear()
+        let sc = std.compress.zstd.CompressScratch.new()
+        let out_total: u64 = 0u64
+        for it: u64 in 0u64..iters {
+            out_total = 0u64
+            for i: u64 in 0u64..files.len() {
+                out.clear()
+                let w: u64 = if mode == "c_warm" {
+                    std.compress.zstd.compress_with_scratch_into(files[i].view_of(), mut sc, mut out)
+                } else {
+                    let fsc = std.compress.zstd.CompressScratch.new()
+                    std.compress.zstd.compress_with_scratch_into(files[i].view_of(), mut fsc, mut out)
+                }
+                out_total += w
+                if it == 0u64 && dump != "-" {
+                    let _ = try { std.sys.Fs.write("${dump}/b${i}.zst", out.clone())? } catch { _ => return 5u8 }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("mode=${mode} in=${raw_total} out=${out_total}")
+        let line: str = "ok in=${raw_total}\n"
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    if mode == "c_stream22" {
+        let out: Vec<u8> = Vec.filled<u8>(room, 1u8)
+        let opts = std.compress.zstd.EncodeOptions { window_log: 22u64, checksum: false }
+        let enc = std.compress.zstd.Encoder.with_options(opts)
+        let out_total: u64 = 0u64
+        for it: u64 in 0u64..iters {
+            out_total = 0u64
+            for i: u64 in 0u64..files.len() {
+                out.clear()
+                enc.reset()
+                enc.push(files[i].view_of(), mut out)
+                let _ = try { enc.finish_reuse(mut out)? } catch { _ => return 4u8 }
+                out_total += out.len()
+                if it == 0u64 && dump != "-" {
+                    let _ = try { std.sys.Fs.write("${dump}/bs${i}.zst", out.clone())? } catch { _ => return 5u8 }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("mode=c_stream22 in=${raw_total} out=${out_total}")
+        let line: str = "ok in=${raw_total}\n"
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    if mode == "d_warm" || mode == "d_fresh" {
+        // Expects pre-compressed files at DUMP_DIR/in{i}.zst and original FILE... for sizes.
+        let comp: Vec<Vec<u8>> = []
+        for i: u64 in 0u64..files.len() {
+            let cb: Vec<u8> = try { std.sys.Fs.read("${dump}/in${i}.zst")? } catch { _ => return 2u8 }
+            comp.push(cb)
+        }
+        let out: Vec<u8> = Vec.filled<u8>(room, 1u8)
+        let dsc = std.compress.zstd.DecompressScratch.new()
+        let digest: u64 = 14695981039346656037u64
+        let out_total: u64 = 0u64
+        for it: u64 in 0u64..iters {
+            out_total = 0u64
+            for i: u64 in 0u64..files.len() {
+                let want: u64 = files[i].len()
+                out.clear()
+                let w: u64 = if mode == "d_warm" {
+                    try { std.compress.zstd.decompress_with_scratch_into(comp[i].view_of(), want, mut dsc, mut out)? } catch { _ => return 6u8 }
+                } else {
+                    try { std.compress.zstd.decompress_into(comp[i].view_of(), want, mut out)? } catch { _ => return 6u8 }
+                }
+                if w != want { return 7u8 }
+                out_total += w
+                if it == 0u64 {
+                    digest = fnv1a_bytes(digest, out.view_of())
+                }
+            }
+        }
+        let line: str = "ok in=${raw_total} out=${out_total} fnv=${hex_u64(digest)}\n"
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    1u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { run() }
+}

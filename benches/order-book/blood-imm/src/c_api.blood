@@ -1,0 +1,55 @@
+/// Safe C-ABI exports binding `order_book_core.ReportSink` directly to the
+/// immediate per-report transport push (`ob_imm_push` in `libob_imm_sink.so`).
+namespace order_book_imm
+
+extern service RawImmSink {
+    fn push(@ptr r: [order_book_core.Report]) = "ob_imm_push"
+}
+
+layer ImmediateSink: order_book_core.ReportSink needs { RawImmSink } {
+    fn push(r: order_book_core.Report) {
+        let arr: [order_book_core.Report; 1] = [r]
+        RawImmSink.push(arr)
+    }
+}
+
+@export("ob_init")
+pub fn c_init() -> u64 {
+    order_book_core.handle_init()
+}
+
+@export("ob_shutdown")
+pub fn c_shutdown(handle: u64) {
+    order_book_core.handle_shutdown(handle)
+}
+
+@export("ob_process_batch")
+pub fn c_process_batch(handle: u64, msgs: [order_book_core.Msg]) {
+    provide { RawImmSink } {
+        provide { ImmediateSink } {
+            order_book_core.handle_process_batch(handle, msgs)
+        }
+    }
+}
+
+@export("ob_best_bid")
+pub fn c_best_bid(handle: u64) -> i64 {
+    order_book_core.handle_best_bid(handle)
+}
+
+@export("ob_best_ask")
+pub fn c_best_ask(handle: u64) -> i64 {
+    order_book_core.handle_best_ask(handle)
+}
+
+@export("ob_depth_at")
+pub fn c_depth_at(handle: u64, price: i64, side: u8) -> u64 {
+    order_book_core.handle_depth_at(handle, price, side)
+}
+
+/// Anchors `order_book_core.Report` in the emitted C header so `adapter_common.h`
+/// verifies its size, alignment, and field offsets against `me_report_t`.
+@export("ob_report_kind")
+pub fn c_report_kind(r: order_book_core.Report) -> u8 {
+    r.kind
+}

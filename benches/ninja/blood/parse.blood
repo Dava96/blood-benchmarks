@@ -1,0 +1,1062 @@
+namespace bninja
+
+pub struct ParseOpts {
+    dupbuild_warn: bool,
+    base_dir: str,
+}
+
+@derive(Copy)
+pub struct RawPath {
+    off: u32,
+    len: u32,
+    has_dollar: bool,
+}
+
+pub struct ParseScratch {
+    raw_paths: Vec<RawPath>,
+    tmp: std.bytes.Bytes,
+    tmp2: std.bytes.Bytes,
+    pool_hash: u64,
+}
+
+pub fn parse_scratch_new() -> ParseScratch {
+    ParseScratch {
+        raw_paths: Vec.with_capacity(64u64),
+        tmp: std.bytes.Bytes.with_capacity(512u64),
+        tmp2: std.bytes.Bytes.with_capacity(512u64),
+        pool_hash: rapidhashv1(b"pool"[..]),
+    }
+}
+
+// 0 = other, 1 = simple var [A-Za-z0-9_-], 2 = dot '.'
+const VAR_TABLE: [u8; 256] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,0,
+    1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,
+    0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,1,
+    0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+]
+
+// 1 = stops an unescaped path token (' ', ':', '|', '\n', '\r', '$')
+const PATH_STOP: [u8; 256] = [
+    0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+]
+
+@inline(always)
+fn is_var_char(c: u8) -> bool { VAR_TABLE[c.to_u64()] != 0u8 }
+
+@inline(always)
+fn is_simple_var_char(c: u8) -> bool { VAR_TABLE[c.to_u64()] == 1u8 }
+
+@cold
+fn scan_err(src: [u8], pos: u64, label: str, msg: str) -> NinjaErr {
+    let line: u64 = 1u64
+    let col: u64 = 1u64
+    let limit = if pos <= src.len() { pos } else { src.len() }
+    let i: u64 = 0u64
+    while i < limit {
+        if src[i] == '\n' {
+            line += 1u64
+            col = 1u64
+        } else {
+            col += 1u64
+        }
+        i += 1u64
+    }
+    fail_msg("$label:$line:$col: $msg")
+}
+
+@inline
+fn skip_newline(src: [u8], mut pos: u64, label: str) -> bool fails { NinjaErr } {
+    let n = src.len()
+    if pos >= n {
+        return false
+    }
+    let c = src[pos]
+    if c == '\n' {
+        pos += 1u64
+        return true
+    }
+    if c == '\r' {
+        if pos + 1u64 >= n || src[pos + 1u64] != '\n' {
+            fail scan_err(src, pos, label, "expected '\\n' after '\\r'")
+        }
+        pos += 2u64
+        return true
+    }
+    false
+}
+
+@inline
+fn expect_newline(src: [u8], mut pos: u64, label: str) fails { NinjaErr } {
+    let n = src.len()
+    if pos >= n {
+        return
+    }
+    if !skip_newline(src, mut pos, label)? {
+        fail scan_err(src, pos, label, "expected newline")
+    }
+}
+
+@inline
+fn skip_spaces(src: [u8], mut pos: u64, label: str) -> bool fails { NinjaErr } {
+    let n = src.len()
+    let start = pos
+    while pos < n {
+        let c = src[pos]
+        if c == ' ' {
+            pos += 1u64
+        } else if c == '$' && pos + 1u64 < n && (src[pos + 1u64] == '\n' || src[pos + 1u64] == '\r') {
+            pos += 1u64
+            let _ = skip_newline(src, mut pos, label)?
+        } else {
+            break
+        }
+    }
+    pos > start
+}
+
+@inline
+fn skip_comment(src: [u8], mut pos: u64, label: str) -> bool fails { NinjaErr } {
+    let n = src.len()
+    if pos >= n || src[pos] != '#' {
+        return false
+    }
+    let nl = std.bytes.find_byte(src, pos + 1u64, n, '\n')
+    if nl < n {
+        pos = nl + 1u64
+    } else {
+        pos = n
+    }
+    true
+}
+
+@inline
+fn scan_indent(src: [u8], mut pos: u64, label: str) -> bool fails { NinjaErr } {
+    let n = src.len()
+    while pos < n {
+        let indented = skip_spaces(src, mut pos, label)?
+        if pos >= n {
+            return false
+        }
+        if src[pos] == '#' {
+            let _ = skip_comment(src, mut pos, label)?
+            continue
+        }
+        if src[pos] == '\n' || src[pos] == '\r' {
+            let _ = skip_newline(src, mut pos, label)?
+            continue
+        }
+        return indented
+    }
+    false
+}
+
+/// Scans a variable/rule/pool name `[A-Za-z0-9_.-]+`, then trailing spaces. Returns `(start, end)`.
+@inline
+fn scan_name(src: [u8], mut pos: u64, label: str) -> (u64, u64) fails { NinjaErr } {
+    let n = src.len()
+    let start = pos
+    while pos < n && is_var_char(src[pos]) {
+        pos += 1u64
+    }
+    let end = pos
+    if end == start {
+        fail scan_err(src, pos, label, "expected name")
+    }
+    let _ = skip_spaces(src, mut pos, label)?
+    (start, end)
+}
+
+@inline
+fn expect_char(src: [u8], mut pos: u64, ch: u8, label: str, msg: str) fails { NinjaErr } {
+    if pos >= src.len() || src[pos] != ch {
+        fail scan_err(src, pos, label, msg)
+    }
+    pos += 1u64
+    let _ = skip_spaces(src, mut pos, label)?
+}
+
+/// Scans a single `$` escape starting right after `$` and appends its evaluated value to `dst`.
+fn eval_escape(
+    src: [u8],
+    mut pos: u64,
+    label: str,
+    file_id: u32,
+    env: EnvId,
+    bind_start: u32,
+    bind_len: u32,
+    g: Graph,
+    mut dst: std.bytes.Bytes,
+) fails { NinjaErr } {
+    let n = src.len()
+    if pos >= n {
+        fail scan_err(src, pos, label, "unexpected EOF after '$'")
+    }
+    let c = src[pos]
+    if c == '$' || c == ' ' || c == ':' {
+        dst.push_byte(c)
+        pos += 1u64
+        return
+    }
+    if c == '\n' || c == '\r' {
+        let _ = skip_newline(src, mut pos, label)?
+        while pos < n && src[pos] == ' ' {
+            pos += 1u64
+        }
+        return
+    }
+    if c == '{' {
+        pos += 1u64
+        let vs = pos
+        while pos < n && is_var_char(src[pos]) {
+            pos += 1u64
+        }
+        if pos >= n || src[pos] != '}' || pos == vs {
+            fail scan_err(src, pos, label, "invalid variable name")
+        }
+        let vname = src[vs..pos]
+        pos += 1u64
+        let h = rapidhashv1(vname)
+        push_lookup_var(g, env, bind_start, bind_len, file_id, src, vname, h, mut dst)
+        return
+    }
+    if is_simple_var_char(c) {
+        let vs = pos
+        while pos < n && is_simple_var_char(src[pos]) {
+            pos += 1u64
+        }
+        let vname = src[vs..pos]
+        let h = rapidhashv1(vname)
+        push_lookup_var(g, env, bind_start, bind_len, file_id, src, vname, h, mut dst)
+        return
+    }
+    fail scan_err(src, pos, label, "invalid $ escape")
+}
+
+@inline
+fn push_lookup_var(
+    g: Graph,
+    env: EnvId,
+    bind_start: u32,
+    bind_len: u32,
+    cur_id: u32,
+    cur: [u8],
+    name: [u8],
+    h: u64,
+    mut dst: std.bytes.Bytes,
+) {
+    if bind_len > 0u32 {
+        let bs = bind_start.to_u64()
+        let i = bs + bind_len.to_u64()
+        while i > bs {
+            i -= 1u64
+            let b = g.edge_binds[i]
+            if b.hash == h && span_eq(g.pool, g.files, cur_id, cur, b.name, name) {
+                push_span(mut dst, g.pool, g.files, cur_id, cur, b.val)
+                return
+            }
+        }
+    }
+    if env_get_var(g, env, cur_id, cur, name, h) is .Some(sp) {
+        push_span(mut dst, g.pool, g.files, cur_id, cur, sp)
+    }
+}
+
+/// Scans a non-path value up to `\r`/`\n`/EOF and evaluates it immediately.
+/// Returns a zero-copy `Span` into `src` if there were no `$` escapes, else interns into `g.pool`.
+fn scan_and_eval_value(
+    src: [u8],
+    mut pos: u64,
+    label: str,
+    file_id: u32,
+    env: EnvId,
+    mut g: Graph,
+    mut tmp: std.bytes.Bytes,
+) -> Span fails { NinjaErr } {
+    let n = src.len()
+    let start = pos
+    let hit = std.bytes.find_byte3(src, pos, n, '\n', '\r', '$')
+    if hit >= n || src[hit] != '$' {
+        pos = hit
+        if hit == start {
+            return EMPTY_SPAN
+        }
+        return Span { buf: file_id, off: start.to_u32(), len: (hit - start).to_u32() }
+    }
+    tmp.clear()
+    let seg = start
+    pos = hit
+    while pos < n {
+        let c = src[pos]
+        if c == '\n' || c == '\r' {
+            break
+        }
+        if c == '$' {
+            if pos > seg {
+                tmp.push_bytes(src[seg..pos])
+            }
+            pos += 1u64
+            eval_escape(src, mut pos, label, file_id, env, 0u32, 0u32, g, mut tmp)?
+            seg = pos
+        } else {
+            let next = std.bytes.find_byte3(src, pos, n, '\n', '\r', '$')
+            pos = next
+        }
+    }
+    if pos > seg {
+        tmp.push_bytes(src[seg..pos])
+    }
+    pool_push(mut g.pool, tmp)
+}
+
+/// Scans a rule variable value up to `\r`/`\n`/EOF, recording lazy `EvalPart`s into `g.eval_parts`.
+fn scan_rule_eval_string(
+    src: [u8],
+    mut pos: u64,
+    label: str,
+    file_id: u32,
+    mut g: Graph,
+    mut tmp: std.bytes.Bytes,
+) -> (u32, u32) fails { NinjaErr } {
+    let n = src.len()
+    let parts_start = g.eval_parts.len().to_u32()
+    tmp.clear()
+    let seg = pos
+    let has_tmp = false
+    while pos < n {
+        let c = src[pos]
+        if c == '\n' || c == '\r' {
+            break
+        }
+        if c != '$' {
+            pos = std.bytes.find_byte3(src, pos, n, '\n', '\r', '$')
+            continue
+        }
+        if pos + 1u64 >= n {
+            fail scan_err(src, pos + 1u64, label, "unexpected EOF after '$'")
+        }
+        let nc = src[pos + 1u64]
+        if nc == '$' || nc == ' ' || nc == ':' {
+            if pos > seg {
+                tmp.push_bytes(src[seg..pos])
+            }
+            tmp.push_byte(nc)
+            has_tmp = true
+            pos += 2u64
+            seg = pos
+            continue
+        }
+        if nc == '\n' || nc == '\r' {
+            if pos > seg {
+                tmp.push_bytes(src[seg..pos])
+                has_tmp = true
+            }
+            pos += 1u64
+            let _ = skip_newline(src, mut pos, label)?
+            while pos < n && src[pos] == ' ' {
+                pos += 1u64
+            }
+            seg = pos
+            continue
+        }
+        // Flush pending literal part.
+        if has_tmp {
+            if pos > seg {
+                tmp.push_bytes(src[seg..pos])
+            }
+            let sp = pool_push(mut g.pool, tmp)
+            g.eval_parts.push(EvalPart { is_var: false, hash: 0u64, span: sp })
+            tmp.clear()
+            has_tmp = false
+        } else if pos > seg {
+            let sp = Span { buf: file_id, off: seg.to_u32(), len: (pos - seg).to_u32() }
+            g.eval_parts.push(EvalPart { is_var: false, hash: 0u64, span: sp })
+        }
+        pos += 1u64
+        if nc == '{' {
+            pos += 1u64
+            let vs = pos
+            while pos < n && is_var_char(src[pos]) {
+                pos += 1u64
+            }
+            if pos >= n || src[pos] != '}' || pos == vs {
+                fail scan_err(src, pos, label, "invalid variable name")
+            }
+            let sp = Span { buf: file_id, off: vs.to_u32(), len: (pos - vs).to_u32() }
+            let h = rapidhashv1(src[vs..pos])
+            g.eval_parts.push(EvalPart { is_var: true, hash: h, span: sp })
+            pos += 1u64
+        } else if is_simple_var_char(nc) {
+            let vs = pos
+            while pos < n && is_simple_var_char(src[pos]) {
+                pos += 1u64
+            }
+            let sp = Span { buf: file_id, off: vs.to_u32(), len: (pos - vs).to_u32() }
+            let h = rapidhashv1(src[vs..pos])
+            g.eval_parts.push(EvalPart { is_var: true, hash: h, span: sp })
+        } else {
+            fail scan_err(src, pos, label, "invalid $ escape")
+        }
+        seg = pos
+    }
+    if has_tmp {
+        if pos > seg {
+            tmp.push_bytes(src[seg..pos])
+        }
+        let sp = pool_push(mut g.pool, tmp)
+        g.eval_parts.push(EvalPart { is_var: false, hash: 0u64, span: sp })
+    } else if pos > seg {
+        let sp = Span { buf: file_id, off: seg.to_u32(), len: (pos - seg).to_u32() }
+        g.eval_parts.push(EvalPart { is_var: false, hash: 0u64, span: sp })
+    }
+    let parts_len = g.eval_parts.len().to_u32() - parts_start
+    (parts_start, parts_len)
+}
+
+/// Scans zero or more whitespace-separated raw path tokens (stopping at `:`, `|`, newline, EOF).
+/// Handles `$ `, `$:`, `$$`, `${...}`, `$var`, and `$\n` line continuations inside/between tokens.
+fn scan_raw_paths(src: [u8], mut pos: u64, label: str, mut out: Vec<RawPath>) fails { NinjaErr } {
+    let n = src.len()
+    loop () {
+        if pos >= n {
+            break
+        }
+        let c0 = src[pos]
+        if c0 == ':' || c0 == '|' || c0 == '\n' || c0 == '\r' || c0 == ' ' {
+            break
+        }
+        let start = pos
+        let has_dollar = false
+        while pos < n {
+            let c = src[pos]
+            if PATH_STOP[c.to_u64()] == 0u8 {
+                pos += 1u64
+                continue
+            }
+            if c == '$' {
+                if pos + 1u64 >= n {
+                    fail scan_err(src, pos + 1u64, label, "unexpected EOF after '$'")
+                }
+                let nc = src[pos + 1u64]
+                if nc == '\n' || nc == '\r' {
+                    if pos == start {
+                        // Continuation between paths, not part of a token.
+                        pos += 1u64
+                        let _ = skip_newline(src, mut pos, label)?
+                        let _ = skip_spaces(src, mut pos, label)?
+                        start = pos
+                        break
+                    }
+                    // Continuation right inside/after a token: still part of the token until space/stop.
+                    has_dollar = true
+                    pos += 1u64
+                    let _ = skip_newline(src, mut pos, label)?
+                    while pos < n && src[pos] == ' ' {
+                        pos += 1u64
+                    }
+                    continue
+                }
+                has_dollar = true
+                if nc == '$' || nc == ' ' || nc == ':' {
+                    pos += 2u64
+                } else if nc == '{' {
+                    pos += 2u64
+                    while pos < n && is_var_char(src[pos]) {
+                        pos += 1u64
+                    }
+                    if pos >= n || src[pos] != '}' {
+                        fail scan_err(src, pos, label, "invalid variable name")
+                    }
+                    pos += 1u64
+                } else if is_simple_var_char(nc) {
+                    pos += 1u64
+                    while pos < n && is_simple_var_char(src[pos]) {
+                        pos += 1u64
+                    }
+                } else {
+                    fail scan_err(src, pos + 1u64, label, "invalid $ escape")
+                }
+                continue
+            }
+            break
+        }
+        if pos > start {
+            out.push(RawPath { off: start.to_u32(), len: (pos - start).to_u32(), has_dollar })
+            let _ = skip_spaces(src, mut pos, label)?
+            continue()
+        }
+        if pos < n && src[pos] != ':' && src[pos] != '|' && src[pos] != '\n' && src[pos] != '\r' {
+            continue()
+        }
+        break
+    }
+}
+
+/// Evaluates a `RawPath` into `sc.tmp` (or `sc.tmp2` if canonicalized) and returns whether
+/// `sc.tmp` holds the canonical bytes (`true`) or `sc.tmp2` holds them (`false`).
+@inline
+fn eval_raw_path_into(
+    src: [u8],
+    rp: RawPath,
+    label: str,
+    file_id: u32,
+    env: EnvId,
+    bind_start: u32,
+    bind_len: u32,
+    g: Graph,
+    mut dst: std.bytes.Bytes,
+) fails { NinjaErr } {
+    dst.clear()
+    let start = rp.off.to_u64()
+    let end = start + rp.len.to_u64()
+    let pos = start
+    while pos < end {
+        let hit = std.bytes.find_byte(src, pos, end, '$')
+        if hit > pos {
+            dst.push_bytes(src[pos..hit])
+        }
+        if hit >= end {
+            break
+        }
+        pos = hit + 1u64
+        eval_escape(src, mut pos, label, file_id, env, bind_start, bind_len, g, mut dst)?
+    }
+}
+
+@inline
+fn resolve_and_intern_path(
+    src: [u8],
+    rp: RawPath,
+    label: str,
+    file_id: u32,
+    env: EnvId,
+    bind_start: u32,
+    bind_len: u32,
+    mut sc: ParseScratch,
+    mut g: Graph,
+) -> NodeId fails { NinjaErr } {
+    if !rp.has_dollar {
+        let a = rp.off.to_u64()
+        let b = a + rp.len.to_u64()
+        let slice = src[a..b]
+        if !needs_canon(slice) {
+            let sp = Span { buf: file_id, off: rp.off, len: rp.len }
+            return intern_node(mut g, file_id, src, slice, .Some(sp))
+        }
+        sc.tmp.clear()
+        let _ = canon_path_into(slice, mut sc.tmp)?
+        return intern_node(mut g, file_id, src, sc.tmp, .None)
+    }
+    eval_raw_path_into(src, rp, label, file_id, env, bind_start, bind_len, g, mut sc.tmp)?
+    if !needs_canon(sc.tmp) {
+        return intern_node(mut g, file_id, src, sc.tmp, .None)
+    }
+    sc.tmp2.clear()
+    let _ = canon_path_into(sc.tmp, mut sc.tmp2)?
+    intern_node(mut g, file_id, src, sc.tmp2, .None)
+}
+
+fn scan_pipe(src: [u8], mut pos: u64, allow_mask: u8, label: str) -> u8 fails { NinjaErr } {
+    let n = src.len()
+    if pos >= n || src[pos] != '|' {
+        return 0u8
+    }
+    pos += 1u64
+    if pos >= n || src[pos] != '|' {
+        if (allow_mask & 1u8) == 0u8 {
+            fail scan_err(src, pos, label, "expected '||'")
+        }
+        let _ = skip_spaces(src, mut pos, label)?
+        return 1u8
+    }
+    if (allow_mask & 2u8) == 0u8 {
+        fail scan_err(src, pos, label, "unexpected '||'")
+    }
+    pos += 1u64
+    let _ = skip_spaces(src, mut pos, label)?
+    2u8
+}
+
+fn check_ninja_version(ver: [u8]) fails { NinjaErr } {
+    if ver.len() == 0u64 {
+        fail fail_msg("invalid ninja_required_version")
+    }
+    let at: u64 = 0u64
+    let major = std.bytes.parse_u64(ver, 10u8, mut at) catch {
+        _ => fail fail_msg("invalid ninja_required_version"),
+    }
+    let minor: u64 = 0u64
+    if at < ver.len() && ver[at] == '.' {
+        at += 1u64
+        minor = std.bytes.parse_u64(ver, 10u8, mut at) catch {
+            _ => fail fail_msg("invalid ninja_required_version"),
+        }
+    }
+    if major > 1u64 || (major == 1u64 && minor > 14u64) {
+        let vs = std.text.from_utf8_lossy(ver)
+        fail fail_msg("ninja_required_version $vs is newer than 1.14")
+    }
+}
+
+fn parse_rule(src: [u8], mut pos: u64, file_id: u32, label: str, env: EnvId, mut sc: ParseScratch, mut g: Graph) fails { NinjaErr } {
+    let (ns, ne) = scan_name(src, mut pos, label)?
+    expect_newline(src, mut pos, label)?
+    let name_span = Span { buf: file_id, off: ns.to_u32(), len: (ne - ns).to_u32() }
+    let bind_start = g.rule_binds.len().to_u32()
+    let cmd_idx = NONE_U32
+    let desc_idx = NONE_U32
+    let rsp_idx = NONE_U32
+    let rsp_content_idx = NONE_U32
+    let pool_idx = NONE_U32
+    let gen_idx = NONE_U32
+    let restat_idx = NONE_U32
+    let has_cmd = false
+    let has_rsp = false
+    let has_rsp_content = false
+
+    while scan_indent(src, mut pos, label)? {
+        let (ks, ke) = scan_name(src, mut pos, label)?
+        expect_char(src, mut pos, '=', label, "expected '='")?
+        let (ps, pl) = scan_rule_eval_string(src, mut pos, label, file_id, mut g, mut sc.tmp)?
+        expect_newline(src, mut pos, label)?
+        let kslice = src[ks..ke]
+        let kh = rapidhashv1(kslice)
+        let kspan = Span { buf: file_id, off: ks.to_u32(), len: (ke - ks).to_u32() }
+        let idx = g.rule_binds.len().to_u32()
+        g.rule_binds.push(RuleBind { hash: kh, name: kspan, parts_start: ps, parts_len: pl })
+        if std.bytes.eq(kslice, b"command"[..]) {
+            cmd_idx = idx
+            has_cmd = pl > 0u32
+        } else if std.bytes.eq(kslice, b"description"[..]) {
+            desc_idx = idx
+        } else if std.bytes.eq(kslice, b"rspfile"[..]) {
+            rsp_idx = idx
+            has_rsp = pl > 0u32
+        } else if std.bytes.eq(kslice, b"rspfile_content"[..]) {
+            rsp_content_idx = idx
+            has_rsp_content = pl > 0u32
+        } else if std.bytes.eq(kslice, b"pool"[..]) {
+            pool_idx = idx
+        } else if std.bytes.eq(kslice, b"generator"[..]) {
+            gen_idx = idx
+        } else if std.bytes.eq(kslice, b"restat"[..]) {
+            restat_idx = idx
+        }
+    }
+    let rname = std.text.from_utf8_lossy(src[ns..ne])
+    if !has_cmd {
+        fail fail_msg("rule '$rname' has no command")
+    }
+    if has_rsp != has_rsp_content {
+        fail fail_msg("rule '$rname' has rspfile and no rspfile_content or vice versa")
+    }
+    let bind_len = g.rule_binds.len().to_u32() - bind_start
+    let rid = rule_id(g.rules.len().to_u32())
+    g.rules.push(Rule {
+        name: name_span,
+        bind_start,
+        bind_len,
+        cmd_idx,
+        desc_idx,
+        rsp_idx,
+        rsp_content_idx,
+        pool_idx,
+        gen_idx,
+        restat_idx,
+    })
+    env_add_rule(mut g, env, file_id, src, src[ns..ne], name_span, rid)?
+}
+
+fn parse_pool(src: [u8], mut pos: u64, file_id: u32, label: str, env: EnvId, mut sc: ParseScratch, mut g: Graph) fails { NinjaErr } {
+    let (ns, ne) = scan_name(src, mut pos, label)?
+    expect_newline(src, mut pos, label)?
+    let name_span = Span { buf: file_id, off: ns.to_u32(), len: (ne - ns).to_u32() }
+    let depth: u64 = 0u64
+    while scan_indent(src, mut pos, label)? {
+        let (ks, ke) = scan_name(src, mut pos, label)?
+        expect_char(src, mut pos, '=', label, "expected '='")?
+        let val_sp = scan_and_eval_value(src, mut pos, label, file_id, env, mut g, mut sc.tmp)?
+        expect_newline(src, mut pos, label)?
+        let kslice = src[ks..ke]
+        if !std.bytes.eq(kslice, b"depth"[..]) {
+            let ks_str = std.text.from_utf8_lossy(kslice)
+            fail fail_msg("unexpected pool variable '$ks_str'")
+        }
+        sc.tmp2.clear()
+        push_span(mut sc.tmp2, g.pool, g.files, file_id, src, val_sp)
+        let at: u64 = 0u64
+        let d = std.bytes.parse_u64(sc.tmp2, 10u8, mut at) catch {
+            _ => {
+                let vs = std.text.from_utf8_lossy(sc.tmp2)
+                fail fail_msg("invalid pool depth '$vs'")
+            },
+        }
+        if at != sc.tmp2.len() || d == 0u64 {
+            let vs = std.text.from_utf8_lossy(sc.tmp2)
+            fail fail_msg("invalid pool depth '$vs'")
+        }
+        depth = d
+    }
+    if depth == 0u64 {
+        let pname = std.text.from_utf8_lossy(src[ns..ne])
+        fail fail_msg("pool '$pname' has no depth")
+    }
+    pool_add(mut g, file_id, src, src[ns..ne], name_span, depth)?
+}
+
+fn parse_default(src: [u8], mut pos: u64, file_id: u32, label: str, env: EnvId, mut sc: ParseScratch, mut g: Graph) fails { NinjaErr } {
+    sc.raw_paths.clear()
+    scan_raw_paths(src, mut pos, label, mut sc.raw_paths)?
+    expect_newline(src, mut pos, label)?
+    let n = sc.raw_paths.len()
+    let i: u64 = 0u64
+    while i < n {
+        let rp = sc.raw_paths[i]
+        let found: Option<NodeId> = if !rp.has_dollar {
+            let a = rp.off.to_u64()
+            let b = a + rp.len.to_u64()
+            let sl = src[a..b]
+            if !needs_canon(sl) {
+                find_node(g, file_id, src, sl)
+            } else {
+                sc.tmp.clear()
+                let _ = canon_path_into(sl, mut sc.tmp)?
+                find_node(g, file_id, src, sc.tmp)
+            }
+        } else {
+            eval_raw_path_into(src, rp, label, file_id, env, 0u32, 0u32, g, mut sc.tmp)?
+            if !needs_canon(sc.tmp) {
+                find_node(g, file_id, src, sc.tmp)
+            } else {
+                sc.tmp2.clear()
+                let _ = canon_path_into(sc.tmp, mut sc.tmp2)?
+                find_node(g, file_id, src, sc.tmp2)
+            }
+        }
+        match found {
+            .Some(nid) => g.defaults.push(nid),
+            .None => {
+                let ps = if rp.has_dollar {
+                    std.text.from_utf8_lossy(sc.tmp)
+                } else {
+                    std.text.from_utf8_lossy(src[rp.off.to_u64()..(rp.off.to_u64() + rp.len.to_u64())])
+                }
+                fail fail_msg("unknown target '$ps'")
+            },
+        }
+        i += 1u64
+    }
+}
+
+fn parse_edge(
+    src: [u8],
+    mut pos: u64,
+    file_id: u32,
+    label: str,
+    env: EnvId,
+    opts: ParseOpts,
+    mut sc: ParseScratch,
+    mut g: Graph,
+) needs { std.sys.Stdio } fails { NinjaErr } {
+    sc.raw_paths.clear()
+    scan_raw_paths(src, mut pos, label, mut sc.raw_paths)?
+    let raw_out_exp = sc.raw_paths.len().to_u32()
+    if scan_pipe(src, mut pos, 1u8, label)? == 1u8 {
+        scan_raw_paths(src, mut pos, label, mut sc.raw_paths)?
+    }
+    let raw_out_tot = sc.raw_paths.len().to_u32()
+    if raw_out_tot == 0u32 {
+        fail scan_err(src, pos, label, "expected output path")
+    }
+    expect_char(src, mut pos, ':', label, "expected ':'")?
+    let (rns, rne) = scan_name(src, mut pos, label)?
+    let rid = match env_get_rule(mut g, env, file_id, src, src[rns..rne]) {
+        .Some(r) => r,
+        .None => {
+            let rn = std.text.from_utf8_lossy(src[rns..rne])
+            fail fail_msg("undefined rule '$rn'")
+        },
+    }
+    scan_raw_paths(src, mut pos, label, mut sc.raw_paths)?
+    let in_exp = sc.raw_paths.len().to_u32() - raw_out_tot
+    let p = scan_pipe(src, mut pos, 3u8, label)?
+    if p == 1u8 {
+        scan_raw_paths(src, mut pos, label, mut sc.raw_paths)?
+        p = scan_pipe(src, mut pos, 2u8, label)?
+    }
+    let in_imp = sc.raw_paths.len().to_u32() - raw_out_tot - in_exp
+    if p == 2u8 {
+        scan_raw_paths(src, mut pos, label, mut sc.raw_paths)?
+    }
+    let in_len = sc.raw_paths.len().to_u32() - raw_out_tot
+    expect_newline(src, mut pos, label)?
+
+    let bind_start = g.edge_binds.len().to_u32()
+    while scan_indent(src, mut pos, label)? {
+        let (ks, ke) = scan_name(src, mut pos, label)?
+        expect_char(src, mut pos, '=', label, "expected '='")?
+        let val_sp = scan_and_eval_value(src, mut pos, label, file_id, env, mut g, mut sc.tmp)?
+        expect_newline(src, mut pos, label)?
+        let kslice = src[ks..ke]
+        let kh = rapidhashv1(kslice)
+        let kspan = Span { buf: file_id, off: ks.to_u32(), len: (ke - ks).to_u32() }
+        g.edge_binds.push(Binding { hash: kh, name: kspan, val: val_sp })
+    }
+    let bind_len = g.edge_binds.len().to_u32() - bind_start
+
+    let eid_raw = g.edges.len().to_u32()
+    let out_start = g.edge_nodes.len().to_u32()
+    let out_exp: u32 = 0u32
+    let out_len: u32 = 0u32
+    let oi: u32 = 0u32
+    while oi < raw_out_tot {
+        let rp = sc.raw_paths[oi.to_u64()]
+        let nid = resolve_and_intern_path(src, rp, label, file_id, env, bind_start, bind_len, mut sc, mut g)?
+        let existing_gen = g.nodes[nid.raw.to_u64()].gen
+        if existing_gen != NONE_U32 {
+            let ps = span_to_str_lossy(g.pool, g.files, file_id, src, g.nodes[nid.raw.to_u64()].path)
+            if !opts.dupbuild_warn {
+                fail fail_msg("multiple rules generate '$ps'")
+            }
+            std.sys.Stdio.eprintln("bninja: warning: multiple rules generate '$ps'")
+        } else {
+            g.nodes[nid.raw.to_u64()].gen = eid_raw
+            g.edge_nodes.push(nid)
+            out_len += 1u32
+            if oi < raw_out_exp {
+                out_exp += 1u32
+            }
+        }
+        oi += 1u32
+    }
+
+    let in_start = g.edge_nodes.len().to_u32()
+    let ii: u32 = 0u32
+    while ii < in_len {
+        let rp = sc.raw_paths[(raw_out_tot + ii).to_u64()]
+        let nid = resolve_and_intern_path(src, rp, label, file_id, env, bind_start, bind_len, mut sc, mut g)?
+        g.nodes[nid.raw.to_u64()].has_use = true
+        g.edge_nodes.push(nid)
+        ii += 1u32
+    }
+
+    let eid = edge_id(eid_raw)
+    g.edges.push(Edge {
+        rule: rid,
+        pool: NO_POOL,
+        env,
+        out_start,
+        out_exp,
+        out_len,
+        in_start,
+        in_exp,
+        in_imp,
+        in_len,
+        bind_start,
+        bind_len,
+    })
+
+    // Resolve `pool` only when the edge has local bindings or the rule declares a pool.
+    let r_pool_idx = g.rules[rid.raw.to_u64()].pool_idx
+    if r_pool_idx != NONE_U32 || bind_len > 0u32 {
+        let ph = sc.pool_hash
+        sc.tmp.clear()
+        let has_pool = if r_pool_idx != NONE_U32 {
+            eval_edge_var_into(g, eid, file_id, src, b"pool"[..], ph, true, mut sc.tmp, 0u32)?
+        } else {
+            match edge_find_local_var(g, eid, file_id, src, b"pool"[..], ph) {
+                .Some(sp) => {
+                    push_span(mut sc.tmp, g.pool, g.files, file_id, src, sp)
+                    true
+                },
+                .None => false,
+            }
+        }
+        if has_pool && sc.tmp.len() > 0u64 {
+            match pool_find(g, file_id, src, sc.tmp) {
+                .Some(pid) => g.edges[eid_raw.to_u64()].pool = pid,
+                .None => {
+                    let pn = std.text.from_utf8_lossy(sc.tmp)
+                    fail fail_msg("unknown pool '$pn'")
+                },
+            }
+        }
+    }
+}
+
+enum ParseStop {
+    Done,
+    Include { next_pos: u64, path: str, new_scope: bool },
+}
+
+fn parse_buffer(
+    src: [u8],
+    start_pos: u64,
+    file_id: u32,
+    label: str,
+    env: EnvId,
+    opts: ParseOpts,
+    mut sc: ParseScratch,
+    mut g: Graph,
+) -> ParseStop needs { std.sys.Stdio } fails { NinjaErr } {
+    let n = src.len()
+    let pos = start_pos
+    while pos < n {
+        let c = src[pos]
+        if c == '\n' {
+            pos += 1u64
+            continue
+        }
+        if c == '\r' {
+            let _ = skip_newline(src, mut pos, label)?
+            continue
+        }
+        if c == '#' {
+            let _ = skip_comment(src, mut pos, label)?
+            continue
+        }
+        if c == ' ' {
+            let _ = skip_spaces(src, mut pos, label)?
+            if pos >= n {
+                break
+            }
+            if src[pos] == '#' {
+                let _ = skip_comment(src, mut pos, label)?
+                continue
+            }
+            if src[pos] == '\n' || src[pos] == '\r' {
+                let _ = skip_newline(src, mut pos, label)?
+                continue
+            }
+            fail scan_err(src, pos, label, "unexpected indent")
+        }
+        let (ks, ke) = scan_name(src, mut pos, label)?
+        let kw = src[ks..ke]
+        let klen = ke - ks
+        let first = kw[0u64]
+        if first == 'b' && klen == 5u64 && std.bytes.eq(kw, b"build"[..]) {
+            parse_edge(src, mut pos, file_id, label, env, opts, mut sc, mut g)?
+        } else if first == 'r' && klen == 4u64 && std.bytes.eq(kw, b"rule"[..]) {
+            parse_rule(src, mut pos, file_id, label, env, mut sc, mut g)?
+        } else if first == 'd' && klen == 7u64 && std.bytes.eq(kw, b"default"[..]) {
+            parse_default(src, mut pos, file_id, label, env, mut sc, mut g)?
+        } else if first == 'p' && klen == 4u64 && std.bytes.eq(kw, b"pool"[..]) {
+            parse_pool(src, mut pos, file_id, label, env, mut sc, mut g)?
+        } else if first == 'i' && klen == 7u64 && std.bytes.eq(kw, b"include"[..]) {
+            sc.raw_paths.clear()
+            scan_raw_paths(src, mut pos, label, mut sc.raw_paths)?
+            if sc.raw_paths.len() != 1u64 {
+                fail scan_err(src, pos, label, "expected include path")
+            }
+            expect_newline(src, mut pos, label)?
+            eval_raw_path_into(src, sc.raw_paths[0u64], label, file_id, env, 0u32, 0u32, g, mut sc.tmp)?
+            let inc_path = std.text.from_utf8_lossy(sc.tmp)
+            return ParseStop.Include { next_pos: pos, path: inc_path, new_scope: false }
+        } else if first == 's' && klen == 8u64 && std.bytes.eq(kw, b"subninja"[..]) {
+            sc.raw_paths.clear()
+            scan_raw_paths(src, mut pos, label, mut sc.raw_paths)?
+            if sc.raw_paths.len() != 1u64 {
+                fail scan_err(src, pos, label, "expected subninja path")
+            }
+            expect_newline(src, mut pos, label)?
+            eval_raw_path_into(src, sc.raw_paths[0u64], label, file_id, env, 0u32, 0u32, g, mut sc.tmp)?
+            let inc_path = std.text.from_utf8_lossy(sc.tmp)
+            return ParseStop.Include { next_pos: pos, path: inc_path, new_scope: true }
+        } else {
+            expect_char(src, mut pos, '=', label, "expected '='")?
+            let val_sp = scan_and_eval_value(src, mut pos, label, file_id, env, mut g, mut sc.tmp)?
+            expect_newline(src, mut pos, label)?
+            if first == 'n' && klen == 22u64 && std.bytes.eq(kw, b"ninja_required_version"[..]) {
+                sc.tmp2.clear()
+                push_span(mut sc.tmp2, g.pool, g.files, file_id, src, val_sp)
+                check_ninja_version(sc.tmp2)?
+            }
+            let kspan = Span { buf: file_id, off: ks.to_u32(), len: klen.to_u32() }
+            env_set_var(mut g, env, file_id, src, kw, kspan, val_sp)
+        }
+    }
+    ParseStop.Done
+}
+
+pub fn join_base(base_dir: str, rel: str) -> str {
+    if base_dir.len() == 0u64 || (rel.len() > 0u64 && rel.byte(0u64) == '/') {
+        rel
+    } else {
+        std.path.join(base_dir, rel)
+    }
+}
+
+fn parse_file_rec(
+    path: str,
+    env: EnvId,
+    opts: ParseOpts,
+    mut sc: ParseScratch,
+    mut g: Graph,
+    depth: u32,
+) needs { std.sys.Fs, std.sys.Stdio } fails { NinjaErr } {
+    if depth > 64u32 {
+        fail fail_msg("include recursion depth exceeded at '$path'")
+    }
+    let full = join_base(opts.base_dir, path)
+    let file_bytes = std.bytes.Bytes.with_capacity(4096u64)
+    std.sys.Fs.read_into(full, mut file_bytes) catch {
+        std.sys.IoError { kind, path: ep } => fail fail_msg(io_err_str("loading", ep, kind)),
+    }
+    if depth == 0u32 {
+        graph_reserve_for_bytes(mut g, file_bytes.len())
+    }
+    let slot_idx = g.files.len()
+    let file_id = (slot_idx + 1u64).to_u32()
+    g.files.push(std.bytes.Bytes.with_capacity(0u64))
+
+    let pos: u64 = 0u64
+    loop () {
+        let stop = parse_buffer(file_bytes, pos, file_id, path, env, opts, mut sc, mut g)?
+        match stop {
+            ParseStop.Done => {
+                g.files[slot_idx] = move file_bytes
+                return
+            },
+            ParseStop.Include { next_pos, path: inc_path, new_scope } => {
+                g.files[slot_idx] = move file_bytes
+                let child_env = if new_scope { env_new(mut g, env) } else { env }
+                parse_file_rec(inc_path, child_env, opts, mut sc, mut g, depth + 1u32)?
+                file_bytes = std.mem.replace(mut g.files[slot_idx], std.bytes.Bytes.with_capacity(0u64))
+                pos = next_pos
+                continue()
+            },
+        }
+    }
+}
+
+pub fn parse_manifest(path: str, opts: ParseOpts, mut g: Graph) needs { std.sys.Fs, std.sys.Stdio } fails { NinjaErr } {
+    let sc = parse_scratch_new()
+    parse_file_rec(path, ROOT_ENV, opts, mut sc, mut g, 0u32)?
+}

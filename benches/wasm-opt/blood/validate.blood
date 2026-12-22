@@ -1,0 +1,1222 @@
+/// Single-pass WebAssembly 1.0/2.0 bytecode validator (polymorphic operand stack)
+/// with optional fused call-edge collection for DCE.
+namespace bwasmopt
+
+/// Proof wrapper around a `Module` whose sections and all function bodies passed validation.
+/// Optimization and re-encoding entry points accept `ValidatedModule` rather than raw `Module`.
+pub struct ValidatedModule {
+    pub module: Module
+}
+
+/// Controls what auxiliary metadata decode_and_validate records alongside validation.
+@derive(Copy, Eq)
+@repr(u8)
+pub enum ValidateMode {
+    CheckOnly,
+    CollectSpans,
+    CollectDce,
+}
+
+@derive(Copy, Eq)
+@repr(u8)
+enum CtrlKind {
+    Fn,
+    Block,
+    Loop,
+    If,
+    Else,
+}
+
+@derive(Copy, Eq)
+struct CtrlFrame {
+    kind: CtrlKind
+    unreachable: bool
+    block_type: i32
+    height: u32
+}
+
+struct ValState {
+    vals: Vec<ValType>
+    ctrls: Vec<CtrlFrame>
+    locals: Vec<ValType>
+    tmp: Vec<ValType>
+    top_kind: CtrlKind
+    top_unreach: bool
+    top_bt: i32
+    top_height: u64
+}
+
+fn val_state_new() -> ValState {
+    ValState {
+        vals: Vec.with_capacity(64)
+        ctrls: Vec.with_capacity(32)
+        locals: Vec.with_capacity(64)
+        tmp: Vec.with_capacity(8)
+        top_kind: CtrlKind.Fn
+        top_unreach: false
+        top_bt: 0
+        top_height: 0
+    }
+}
+
+@inline(always)
+fn push_v(mut st: ValState, t: ValType) {
+    st.vals.push(t)
+}
+
+@inline(always)
+fn pop_v(mut st: ValState, at: u64) -> ValType fails { WasmError } {
+    let n: u64 = st.vals.len()
+    if n == st.top_height {
+        if st.top_unreach {
+            return ValType.Unknown
+        }
+        fail wasm_err("type mismatch: stack underflow", at)
+    }
+    let last: u64 = n - 1
+    let t: ValType = st.vals[last]
+    st.vals.truncate(last)
+    t
+}
+
+@inline(always)
+fn ctrl_is_loop(k: CtrlKind) -> bool {
+    match k {
+        CtrlKind.Loop => true,
+        _ => false,
+    }
+}
+
+@inline(always)
+fn ctrl_is_if(k: CtrlKind) -> bool {
+    match k {
+        CtrlKind.If => true,
+        _ => false,
+    }
+}
+
+@inline(always)
+fn pop_expect(mut st: ValState, expect: ValType, at: u64) -> ValType fails { WasmError } {
+    let actual: ValType = pop_v(mut st, at)?
+    let a: u8 = valtype_tag(actual)
+    let e: u8 = valtype_tag(expect)
+    if a == e || a == 0 {
+        return expect
+    }
+    if e == 0 {
+        return actual
+    }
+    fail wasm_err("type mismatch", at)
+}
+
+@inline(always)
+fn pop_expect_i32_3(mut st: ValState, at: u64) fails { WasmError } {
+    let _ = pop_expect(mut st, ValType.I32, at)?
+    let _ = pop_expect(mut st, ValType.I32, at)?
+    let _ = pop_expect(mut st, ValType.I32, at)?
+}
+
+@inline(always)
+fn unary_op(mut st: ValState, arg: ValType, ret: ValType, at: u64) fails { WasmError } {
+    let _ = pop_expect(mut st, arg, at)?
+    push_v(mut st, ret)
+}
+
+@inline(always)
+fn binary_op(mut st: ValState, arg: ValType, ret: ValType, at: u64) fails { WasmError } {
+    let _ = pop_expect(mut st, arg, at)?
+    let _ = pop_expect(mut st, arg, at)?
+    push_v(mut st, ret)
+}
+
+@inline(always)
+fn set_unreachable(mut st: ValState) {
+    st.vals.truncate(st.top_height)
+    st.top_unreach = true
+}
+
+fn pop_type_slice(mut st: ValState, type_vals: [ValType], off: u32, len: u32, at: u64) fails { WasmError } {
+    let i: u64 = len.to_u64()
+    let base: u64 = off.to_u64()
+    while i > 0 {
+        i -= 1
+        let _ = pop_expect(mut st, type_vals[base + i], at)?
+    }
+}
+
+fn push_type_slice(mut st: ValState, type_vals: [ValType], off: u32, len: u32) {
+    let base: u64 = off.to_u64()
+    for i in 0..len.to_u64() {
+        st.vals.push(type_vals[base + i])
+    }
+}
+
+@inline(always)
+fn apply_func_type(mut st: ValState, m: Module, tidx: u32, at: u64) fails { WasmError } {
+    let ft: FuncType = m.types[tidx.to_u64()]
+    if ft.param_len > 0 {
+        pop_type_slice(mut st, m.type_vals, ft.param_off, ft.param_len, at)?
+    }
+    if ft.result_len > 0 {
+        push_type_slice(mut st, m.type_vals, ft.result_off, ft.result_len)
+    }
+}
+
+fn push_ctrl_frame(mut st: ValState, kind: CtrlKind, bt: i32) {
+    let h: u64 = st.vals.len()
+    st.ctrls.push(CtrlFrame {
+        kind: st.top_kind
+        unreachable: st.top_unreach
+        block_type: st.top_bt
+        height: st.top_height.to_u32()
+    })
+    st.top_kind = kind
+    st.top_unreach = false
+    st.top_bt = bt
+    st.top_height = h
+}
+
+fn push_ctrl(mut st: ValState, kind: CtrlKind, bt: i32, m: Module, at: u64) fails { WasmError } {
+    if bt >= 0 {
+        let ft: FuncType = m.types[bt.to_u64()]
+        if ft.param_len > 0 {
+            pop_type_slice(mut st, m.type_vals, ft.param_off, ft.param_len, at)?
+        }
+        push_ctrl_frame(mut st, kind, bt)
+        if ft.param_len > 0 {
+            push_type_slice(mut st, m.type_vals, ft.param_off, ft.param_len)
+        }
+    } else {
+        push_ctrl_frame(mut st, kind, bt)
+    }
+}
+
+fn check_top_results(mut st: ValState, bt: i32, m: Module, at: u64) fails { WasmError } {
+    if bt != BLOCK_VOID {
+        if bt < 0 {
+            let _ = pop_expect(mut st, bt_to_valtype(bt), at)?
+        } else {
+            let ft: FuncType = m.types[bt.to_u64()]
+            if ft.result_len > 0 {
+                pop_type_slice(mut st, m.type_vals, ft.result_off, ft.result_len, at)?
+            }
+        }
+    }
+    if st.vals.len() != st.top_height {
+        fail wasm_err("type mismatch: leftover values on stack", at)
+    }
+}
+
+fn push_bt_results(mut st: ValState, bt: i32, m: Module) {
+    if bt == BLOCK_VOID {
+        return ()
+    }
+    if bt < 0 {
+        st.vals.push(bt_to_valtype(bt))
+        return ()
+    }
+    let ft: FuncType = m.types[bt.to_u64()]
+    if ft.result_len > 0 {
+        push_type_slice(mut st, m.type_vals, ft.result_off, ft.result_len)
+    }
+}
+
+fn pop_label_types(mut st: ValState, kind: CtrlKind, bt: i32, m: Module, at: u64) fails { WasmError } {
+    if ctrl_is_loop(kind) {
+        if bt >= 0 {
+            let ft: FuncType = m.types[bt.to_u64()]
+            if ft.param_len > 0 {
+                pop_type_slice(mut st, m.type_vals, ft.param_off, ft.param_len, at)?
+            }
+        }
+        return ()
+    }
+    if bt == BLOCK_VOID {
+        return ()
+    }
+    if bt < 0 {
+        let _ = pop_expect(mut st, bt_to_valtype(bt), at)?
+        return ()
+    }
+    let ft: FuncType = m.types[bt.to_u64()]
+    if ft.result_len > 0 {
+        pop_type_slice(mut st, m.type_vals, ft.result_off, ft.result_len, at)?
+    }
+}
+
+fn push_label_types(mut st: ValState, kind: CtrlKind, bt: i32, m: Module) {
+    if ctrl_is_loop(kind) {
+        if bt >= 0 {
+            let ft: FuncType = m.types[bt.to_u64()]
+            if ft.param_len > 0 {
+                push_type_slice(mut st, m.type_vals, ft.param_off, ft.param_len)
+            }
+        }
+        return ()
+    }
+    push_bt_results(mut st, bt, m)
+}
+
+fn label_arity(kind: CtrlKind, bt: i32, m: Module) -> u32 {
+    if ctrl_is_loop(kind) {
+        if bt >= 0 {
+            return m.types[bt.to_u64()].param_len
+        }
+        return 0
+    }
+    if bt == BLOCK_VOID {
+        return 0
+    }
+    if bt < 0 {
+        return 1
+    }
+    m.types[bt.to_u64()].result_len
+}
+
+fn get_label(st: ValState, depth: u32, at: u64) -> (CtrlKind, i32) fails { WasmError } {
+    if depth == 0 {
+        return (st.top_kind, st.top_bt)
+    }
+    let d: u64 = depth.to_u64()
+    let clen: u64 = st.ctrls.len()
+    if d > clen {
+        fail wasm_err("unknown label", at)
+    }
+    let f: CtrlFrame = st.ctrls[clen - d]
+    (f.kind, f.block_type)
+}
+
+/// Checks br_table target label against stack while preserving polymorphic types via `st.tmp`.
+fn check_br_table_target(
+    mut st: ValState,
+    kind: CtrlKind,
+    bt: i32,
+    expected_arity: u32,
+    m: Module,
+    at: u64,
+) fails { WasmError } {
+    let arity: u32 = label_arity(kind, bt, m)
+    if arity != expected_arity {
+        fail wasm_err("type mismatch in br_table", at)
+    }
+    if arity == 0 {
+        return ()
+    }
+    st.tmp.clear()
+    if ctrl_is_loop(kind) {
+        let ft: FuncType = m.types[bt.to_u64()]
+        let i: u64 = ft.param_len.to_u64()
+        let base: u64 = ft.param_off.to_u64()
+        while i > 0 {
+            i -= 1
+            let popped: ValType = pop_expect(mut st, m.type_vals[base + i], at)?
+            st.tmp.push(popped)
+        }
+    } else if bt < 0 {
+        let popped: ValType = pop_expect(mut st, bt_to_valtype(bt), at)?
+        st.tmp.push(popped)
+    } else {
+        let ft: FuncType = m.types[bt.to_u64()]
+        let i: u64 = ft.result_len.to_u64()
+        let base: u64 = ft.result_off.to_u64()
+        while i > 0 {
+            i -= 1
+            let popped: ValType = pop_expect(mut st, m.type_vals[base + i], at)?
+            st.tmp.push(popped)
+        }
+    }
+    let j: u64 = st.tmp.len()
+    while j > 0 {
+        j -= 1
+        st.vals.push(st.tmp[j])
+    }
+}
+
+@inline(always)
+fn check_mem_align(align: u32, max_align: u32, has_mem: bool, at: u64) fails { WasmError } {
+    if !has_mem {
+        fail wasm_err("unknown memory 0", at)
+    }
+    if align > max_align {
+        fail wasm_err("alignment must not be larger than natural", at)
+    }
+}
+
+@inline(always)
+fn check_memarg(data: [u8], mut pos: u64, end: u64, max_align: u32, has_mem: bool, at: u64) fails { WasmError } {
+    let align: u32 = read_u32(data, mut pos, end)?
+    let _offset: u32 = read_u32(data, mut pos, end)?
+    check_mem_align(align, max_align, has_mem, at)?
+}
+
+/// Packed descriptors for loads/stores 0x28..=0x3E: max_align (bits 0..1) | ty (bits 2..3) | is_store (bit 4).
+const MEM_TABLE: [u8; 23] = [
+    2, 7, 10, 15, 0, 0, 1, 1, 4, 4, 5, 5, 6, 6, 18, 23, 26, 31, 16, 17, 20, 21, 22,
+]
+
+/// Packed descriptors for numeric/conversion/sign-ext ops 0x45..=0xC4: arg (bits 0..1) | ret (bits 2..3) | is_bin (bit 4).
+const NUMERIC_TABLE: [u8; 128] = [
+     0, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,  1, 17, 17, 17, 17,
+    17, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19,
+    19, 19,  0,  0,  0, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16,  5,  5,  5, 21, 21, 21, 21, 21, 21, 21, 21, 21,
+    21, 21, 21, 21, 21, 21, 10, 10, 10, 10, 10, 10, 10, 26, 26, 26,
+    26, 26, 26, 26, 15, 15, 15, 15, 15, 15, 15, 31, 31, 31, 31, 31,
+    31, 31,  1,  2,  2,  3,  3,  4,  4,  6,  6,  7,  7,  8,  8,  9,
+     9, 11, 12, 12, 13, 13, 14,  2,  7,  8, 13,  0,  0,  5,  5,  5,
+]
+
+fn validate_fc(
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    mut st: ValState,
+    m: Module,
+    at: u64,
+) fails { WasmError } {
+    let sub: u32 = read_u32(data, mut pos, end)?
+    let (a, b) = read_fc_imm(data, mut pos, end, sub, at)?
+    match sub {
+        0 | 1 => unary_op(mut st, ValType.F32, ValType.I32, at)?,
+        2 | 3 => unary_op(mut st, ValType.F64, ValType.I32, at)?,
+        4 | 5 => unary_op(mut st, ValType.F32, ValType.I64, at)?,
+        6 | 7 => unary_op(mut st, ValType.F64, ValType.I64, at)?,
+        // memory.init dataidx 0x00
+        8 => {
+            if !m.has_datacount {
+                fail wasm_err("data count section required", at)
+            }
+            if a >= m.datacount {
+                fail wasm_err("unknown data segment", at)
+            }
+            if b != 0 || m.mems.len() == 0 {
+                fail wasm_err("unknown memory", at)
+            }
+            pop_expect_i32_3(mut st, at)?
+        },
+        // data.drop dataidx
+        9 => {
+            if !m.has_datacount {
+                fail wasm_err("data count section required", at)
+            }
+            if a >= m.datacount {
+                fail wasm_err("unknown data segment", at)
+            }
+        },
+        // memory.copy 0x00 0x00
+        10 => {
+            if a != 0 || b != 0 || m.mems.len() == 0 {
+                fail wasm_err("unknown memory", at)
+            }
+            pop_expect_i32_3(mut st, at)?
+        },
+        // memory.fill 0x00
+        11 => {
+            if a != 0 || m.mems.len() == 0 {
+                fail wasm_err("unknown memory", at)
+            }
+            pop_expect_i32_3(mut st, at)?
+        },
+        // table.init elemidx tableidx
+        12 => {
+            if a.to_u64() >= m.elem_types.len() {
+                fail wasm_err("unknown elem segment", at)
+            }
+            if b.to_u64() >= m.tables.len() {
+                fail wasm_err("unknown table", at)
+            }
+            if !valtype_eq(m.elem_types[a.to_u64()], m.tables[b.to_u64()].elem) {
+                fail wasm_err("table.init type mismatch", at)
+            }
+            pop_expect_i32_3(mut st, at)?
+        },
+        // elem.drop elemidx
+        13 => {
+            if a.to_u64() >= m.elem_types.len() {
+                fail wasm_err("unknown elem segment", at)
+            }
+        },
+        // table.copy dst src
+        14 => {
+            if a.to_u64() >= m.tables.len() || b.to_u64() >= m.tables.len() {
+                fail wasm_err("unknown table", at)
+            }
+            if !valtype_eq(m.tables[a.to_u64()].elem, m.tables[b.to_u64()].elem) {
+                fail wasm_err("table.copy type mismatch", at)
+            }
+            pop_expect_i32_3(mut st, at)?
+        },
+        // table.grow tableidx
+        15 => {
+            if a.to_u64() >= m.tables.len() {
+                fail wasm_err("unknown table", at)
+            }
+            let et: ValType = m.tables[a.to_u64()].elem
+            let _ = pop_expect(mut st, ValType.I32, at)?
+            let _ = pop_expect(mut st, et, at)?
+            push_v(mut st, ValType.I32)
+        },
+        // table.size tableidx
+        16 => {
+            if a.to_u64() >= m.tables.len() {
+                fail wasm_err("unknown table", at)
+            }
+            push_v(mut st, ValType.I32)
+        },
+        // table.fill tableidx
+        17 => {
+            if a.to_u64() >= m.tables.len() {
+                fail wasm_err("unknown table", at)
+            }
+            let et: ValType = m.tables[a.to_u64()].elem
+            let _ = pop_expect(mut st, ValType.I32, at)?
+            let _ = pop_expect(mut st, et, at)?
+            let _ = pop_expect(mut st, ValType.I32, at)?
+        },
+        _ => fail wasm_err("illegal 0xFC opcode", at),
+    }
+}
+
+@inline(always)
+fn check_lane(data: [u8], mut pos: u64, end: u64, limit: u8, at: u64) fails { WasmError } {
+    let l: u8 = read_byte(data, mut pos, end)?
+    if l >= limit {
+        fail wasm_err("invalid lane index", at)
+    }
+}
+
+@inline(always)
+fn lane_op_spec(idx: u8) -> (u8, ValType) {
+    match idx {
+        0 => (16, ValType.I32),
+        1 => (8, ValType.I32),
+        2 => (4, ValType.I32),
+        3 => (2, ValType.I64),
+        4 => (4, ValType.F32),
+        _ => (2, ValType.F64),
+    }
+}
+
+fn validate_fd(
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    mut st: ValState,
+    has_mem: bool,
+    at: u64,
+) fails { WasmError } {
+    let sub: u32 = read_u32(data, mut pos, end)?
+    if sub >= 256 {
+        fail wasm_err("illegal 0xFD SIMD opcode", at)
+    }
+    let kind: u8 = SIMD_TABLE[sub.to_u64()]
+    match kind {
+        0 => fail wasm_err("illegal 0xFD SIMD opcode", at),
+        1 => unary_op(mut st, ValType.V128, ValType.V128, at)?,
+        2 => binary_op(mut st, ValType.V128, ValType.V128, at)?,
+        3 => {
+            let _ = pop_expect(mut st, ValType.I32, at)?
+            let _ = pop_expect(mut st, ValType.V128, at)?
+            push_v(mut st, ValType.V128)
+        },
+        4 => unary_op(mut st, ValType.V128, ValType.I32, at)?,
+        5 => {
+            let _ = pop_expect(mut st, ValType.V128, at)?
+            let _ = pop_expect(mut st, ValType.V128, at)?
+            let _ = pop_expect(mut st, ValType.V128, at)?
+            push_v(mut st, ValType.V128)
+        },
+        6 => unary_op(mut st, ValType.I32, ValType.V128, at)?,
+        7 => unary_op(mut st, ValType.I64, ValType.V128, at)?,
+        8 => unary_op(mut st, ValType.F32, ValType.V128, at)?,
+        9 => unary_op(mut st, ValType.F64, ValType.V128, at)?,
+        k if k >= 10 && k <= 14 => {
+            check_memarg(data, mut pos, end, (k - 10).to_u32(), has_mem, at)?
+            unary_op(mut st, ValType.I32, ValType.V128, at)?
+        },
+        15 => {
+            check_memarg(data, mut pos, end, 4, has_mem, at)?
+            let _ = pop_expect(mut st, ValType.V128, at)?
+            let _ = pop_expect(mut st, ValType.I32, at)?
+        },
+        16 => {
+            skip_bytes(mut pos, end, 16)?
+            push_v(mut st, ValType.V128)
+        },
+        17 => {
+            for _i in 0..16u64 {
+                check_lane(data, mut pos, end, 32, at)?
+            }
+            binary_op(mut st, ValType.V128, ValType.V128, at)?
+        },
+        k if k >= 18 && k <= 23 => {
+            let (limit, ret) = lane_op_spec(k - 18)
+            check_lane(data, mut pos, end, limit, at)?
+            unary_op(mut st, ValType.V128, ret, at)?
+        },
+        k if k >= 24 && k <= 29 => {
+            let (limit, elem) = lane_op_spec(k - 24)
+            check_lane(data, mut pos, end, limit, at)?
+            let _ = pop_expect(mut st, elem, at)?
+            unary_op(mut st, ValType.V128, ValType.V128, at)?
+        },
+        k if k >= 30 && k <= 37 => {
+            let is_load: bool = k <= 33
+            let shift: u8 = if is_load { k - 30 } else { k - 34 }
+            let limit: u8 = 16u8 >> shift
+            check_memarg(data, mut pos, end, shift.to_u32(), has_mem, at)?
+            check_lane(data, mut pos, end, limit, at)?
+            let _ = pop_expect(mut st, ValType.V128, at)?
+            let _ = pop_expect(mut st, ValType.I32, at)?
+            if is_load {
+                push_v(mut st, ValType.V128)
+            }
+        },
+        _ => fail wasm_err("illegal 0xFD SIMD opcode", at),
+    }
+}
+
+@inline(always)
+fn validate_end(pos: u64, end: u64, mut st: ValState, m: Module, op_pos: u64) -> bool fails { WasmError } {
+    let bt: i32 = st.top_bt
+    let was_if: bool = ctrl_is_if(st.top_kind)
+    check_top_results(mut st, bt, m, op_pos)?
+    if was_if {
+        if bt >= 0 {
+            let bft: FuncType = m.types[bt.to_u64()]
+            if bft.param_len != bft.result_len {
+                fail wasm_err("type mismatch in if without else", op_pos)
+            }
+            let pb: u64 = bft.param_off.to_u64()
+            let rb: u64 = bft.result_off.to_u64()
+            for k in 0..bft.param_len.to_u64() {
+                if !valtype_eq(m.type_vals[pb + k], m.type_vals[rb + k]) {
+                    fail wasm_err("type mismatch in if without else", op_pos)
+                }
+            }
+        } else if bt != BLOCK_VOID {
+            fail wasm_err("type mismatch in if without else", op_pos)
+        }
+    }
+    let clen: u64 = st.ctrls.len()
+    if clen == 0 {
+        if pos != end {
+            fail wasm_err("trailing bytes after function end", pos)
+        }
+        return true
+    }
+    let prev: CtrlFrame = st.ctrls[clen - 1]
+    st.ctrls.truncate(clen - 1)
+    st.top_kind = prev.kind
+    st.top_unreach = prev.unreachable
+    st.top_bt = prev.block_type
+    st.top_height = prev.height.to_u64()
+    push_bt_results(mut st, bt, m)
+    false
+}
+
+fn validate_br_table(
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    mut st: ValState,
+    m: Module,
+    op_pos: u64,
+) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, end)?
+    if count > MAX_BR_TABLE || count.to_u64() >= end - pos {
+        fail wasm_err("invalid br_table length", op_pos)
+    }
+    let targets_pos: u64 = pos
+    for _ti in 0..count.to_u64() {
+        let _ = read_u32(data, mut pos, end)?
+    }
+    let def_depth: u32 = read_u32(data, mut pos, end)?
+    let _ = pop_expect(mut st, ValType.I32, op_pos)?
+    let (dk, dbt) = get_label(st, def_depth, op_pos)?
+    let arity: u32 = label_arity(dk, dbt, m)
+    let tpos: u64 = targets_pos
+    for _ti in 0..count.to_u64() {
+        let td: u32 = read_u32(data, mut tpos, end)?
+        let (tk, tbt) = get_label(st, td, op_pos)?
+        check_br_table_target(mut st, tk, tbt, arity, m, op_pos)?
+    }
+    pop_label_types(mut st, dk, dbt, m, op_pos)?
+    set_unreachable(mut st)
+}
+
+@inline(always)
+fn validate_control(
+    op: u8,
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    imm0: u32,
+    bt: i32,
+    mut st: ValState,
+    m: Module,
+    op_pos: u64,
+) -> bool fails { WasmError } {
+    match op {
+        0x00 => set_unreachable(mut st),
+        0x01 => {},
+        0x02 => push_ctrl(mut st, CtrlKind.Block, bt, m, op_pos)?,
+        0x03 => push_ctrl(mut st, CtrlKind.Loop, bt, m, op_pos)?,
+        0x04 => {
+            let _ = pop_expect(mut st, ValType.I32, op_pos)?
+            push_ctrl(mut st, CtrlKind.If, bt, m, op_pos)?
+        },
+        0x05 => {
+            if !ctrl_is_if(st.top_kind) {
+                fail wasm_err("else without matching if", op_pos)
+            }
+            let cur_bt: i32 = st.top_bt
+            check_top_results(mut st, cur_bt, m, op_pos)?
+            st.top_kind = CtrlKind.Else
+            st.top_unreach = false
+            if cur_bt >= 0 {
+                let bft: FuncType = m.types[cur_bt.to_u64()]
+                if bft.param_len > 0 {
+                    push_type_slice(mut st, m.type_vals, bft.param_off, bft.param_len)
+                }
+            }
+        },
+        0x0B => return validate_end(pos, end, mut st, m, op_pos)?,
+        0x0C => {
+            let (lk, lbt) = get_label(st, imm0, op_pos)?
+            pop_label_types(mut st, lk, lbt, m, op_pos)?
+            set_unreachable(mut st)
+        },
+        0x0D => {
+            let (lk, lbt) = get_label(st, imm0, op_pos)?
+            let _ = pop_expect(mut st, ValType.I32, op_pos)?
+            pop_label_types(mut st, lk, lbt, m, op_pos)?
+            push_label_types(mut st, lk, lbt, m)
+        },
+        0x0E => validate_br_table(data, mut pos, end, mut st, m, op_pos)?,
+        0x0F => {
+            let root_bt: i32 = if st.ctrls.len() == 0 { st.top_bt } else { st.ctrls[0].block_type }
+            pop_label_types(mut st, CtrlKind.Fn, root_bt, m, op_pos)?
+            set_unreachable(mut st)
+        },
+        _ => fail wasm_err("illegal opcode", op_pos),
+    }
+    false
+}
+
+@inline(always)
+fn validate_call(
+    op: u8,
+    imm0: u32,
+    imm1: u32,
+    mut st: ValState,
+    mut m: Module,
+    collect_edges: bool,
+    op_pos: u64,
+) fails { WasmError } {
+    if op == 0x10 {
+        if imm0.to_u64() >= m.funcs.len() {
+            fail wasm_err("unknown function in call", op_pos)
+        }
+        apply_func_type(mut st, m, m.funcs[imm0.to_u64()], op_pos)?
+        if collect_edges {
+            m.call_edges.push(imm0)
+        }
+        return ()
+    }
+    if imm0.to_u64() >= m.types.len() {
+        fail wasm_err("unknown type in call_indirect", op_pos)
+    }
+    if imm1.to_u64() >= m.tables.len() {
+        fail wasm_err("unknown table in call_indirect", op_pos)
+    }
+    if !valtype_eq(m.tables[imm1.to_u64()].elem, ValType.FuncRef) {
+        fail wasm_err("call_indirect table must have funcref type", op_pos)
+    }
+    let _ = pop_expect(mut st, ValType.I32, op_pos)?
+    apply_func_type(mut st, m, imm0, op_pos)?
+}
+
+@inline(always)
+fn validate_parametric(
+    op: u8,
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    mut st: ValState,
+    op_pos: u64,
+) fails { WasmError } {
+    match op {
+        0x1A => {
+            let _ = pop_v(mut st, op_pos)?
+        },
+        0x1B => {
+            let _ = pop_expect(mut st, ValType.I32, op_pos)?
+            let t1: ValType = pop_v(mut st, op_pos)?
+            let t2: ValType = pop_v(mut st, op_pos)?
+            let u1: bool = valtype_is_unknown(t1)
+            let u2: bool = valtype_is_unknown(t2)
+            if (!u1 && !is_numtype(t1)) || (!u2 && !is_numtype(t2)) {
+                fail wasm_err("type mismatch in select", op_pos)
+            }
+            if !u1 && !u2 && !valtype_eq(t1, t2) {
+                fail wasm_err("type mismatch in select", op_pos)
+            }
+            push_v(mut st, if u1 { t2 } else { t1 })
+        },
+        0x1C => {
+            let n: u32 = read_u32(data, mut pos, end)?
+            if n != 1 {
+                fail wasm_err("invalid select type vector length", op_pos)
+            }
+            let vt: ValType = read_valtype(data, mut pos, end, "invalid select value type")?
+            let _ = pop_expect(mut st, ValType.I32, op_pos)?
+            let _ = pop_expect(mut st, vt, op_pos)?
+            let _ = pop_expect(mut st, vt, op_pos)?
+            push_v(mut st, vt)
+        },
+        _ => fail wasm_err("illegal opcode", op_pos),
+    }
+}
+
+@inline(always)
+fn validate_variable(op: u8, idx: u32, num_locals: u64, mut st: ValState, m: Module, op_pos: u64) fails { WasmError } {
+    let i: u64 = idx.to_u64()
+    match op {
+        0x22 => {
+            if i >= num_locals {
+                fail wasm_err("unknown local", op_pos)
+            }
+            let lt: ValType = st.locals[i]
+            unary_op(mut st, lt, lt, op_pos)?
+        },
+        0x23 => {
+            if i >= m.globals.len() {
+                fail wasm_err("unknown global", op_pos)
+            }
+            push_v(mut st, m.globals[i].ty.val)
+        },
+        0x24 => {
+            if i >= m.globals.len() {
+                fail wasm_err("unknown global", op_pos)
+            }
+            let gt: GlobalType = m.globals[i].ty
+            if !gt.mutable {
+                fail wasm_err("global is immutable", op_pos)
+            }
+            let _ = pop_expect(mut st, gt.val, op_pos)?
+        },
+        0x25 => {
+            if i >= m.tables.len() {
+                fail wasm_err("unknown table", op_pos)
+            }
+            unary_op(mut st, ValType.I32, m.tables[i].elem, op_pos)?
+        },
+        0x26 => {
+            if i >= m.tables.len() {
+                fail wasm_err("unknown table", op_pos)
+            }
+            let _ = pop_expect(mut st, m.tables[i].elem, op_pos)?
+            let _ = pop_expect(mut st, ValType.I32, op_pos)?
+        },
+        _ => fail wasm_err("illegal opcode", op_pos),
+    }
+}
+
+@inline(always)
+fn validate_memory(op: u8, imm0: u32, mut st: ValState, has_mem: bool, op_pos: u64) fails { WasmError } {
+    if op <= 0x3E {
+        let desc: u8 = MEM_TABLE[(op - 0x28).to_u64()]
+        check_mem_align(imm0, (desc & 3).to_u32(), has_mem, op_pos)?
+        let ty: ValType = valtype_from_num_tag((desc >> 2) & 3)
+        if (desc & 16) != 0 {
+            let _ = pop_expect(mut st, ty, op_pos)?
+            let _ = pop_expect(mut st, ValType.I32, op_pos)?
+        } else {
+            let _ = pop_expect(mut st, ValType.I32, op_pos)?
+            push_v(mut st, ty)
+        }
+        return ()
+    }
+    if imm0 != 0 || !has_mem {
+        fail wasm_err("unknown memory or non-zero reserved byte", op_pos)
+    }
+    if op == 0x40 {
+        let _ = pop_expect(mut st, ValType.I32, op_pos)?
+    }
+    push_v(mut st, ValType.I32)
+}
+
+@inline(always)
+fn validate_const(op: u8, mut st: ValState) {
+    match op {
+        0x41 => push_v(mut st, ValType.I32),
+        0x42 => push_v(mut st, ValType.I64),
+        0x43 => push_v(mut st, ValType.F32),
+        _ => push_v(mut st, ValType.F64),
+    }
+}
+
+@cold
+fn validate_numeric_slow(desc: u8, mut st: ValState, op_pos: u64) fails { WasmError } {
+    let arg: ValType = valtype_from_num_tag(desc & 3)
+    let ret: ValType = valtype_from_num_tag((desc >> 2) & 3)
+    let _ = pop_expect(mut st, arg, op_pos)?
+    if (desc & 16) != 0 {
+        let _ = pop_expect(mut st, arg, op_pos)?
+    }
+    push_v(mut st, ret)
+}
+
+@inline(always)
+fn validate_numeric(op: u8, mut st: ValState, op_pos: u64) fails { WasmError } {
+    let desc: u8 = NUMERIC_TABLE[(op - 0x45).to_u64()]
+    let arg_tag: u8 = (desc & 3) + 1
+    let ret: ValType = valtype_from_num_tag((desc >> 2) & 3)
+    let n: u64 = st.vals.len()
+    let is_bin: bool = (desc & 16) != 0
+    let need: u64 = if is_bin { 2 } else { 1 }
+    if n < st.top_height + need {
+        validate_numeric_slow(desc, mut st, op_pos)?
+        return ()
+    }
+    let top: u8 = valtype_tag(st.vals[n - 1])
+    if top != arg_tag && top != 0 {
+        fail wasm_err("type mismatch", op_pos)
+    }
+    if is_bin {
+        let prev: u8 = valtype_tag(st.vals[n - 2])
+        if prev != arg_tag && prev != 0 {
+            fail wasm_err("type mismatch", op_pos)
+        }
+        st.vals[n - 2] = ret
+        st.vals.truncate(n - 1)
+    } else {
+        st.vals[n - 1] = ret
+    }
+}
+
+@inline(always)
+fn validate_ref(
+    op: u8,
+    imm0: u32,
+    pos: u64,
+    mut st: ValState,
+    mut m: Module,
+    collect_edges: bool,
+    op_pos: u64,
+) fails { WasmError } {
+    match op {
+        0xD0 => {
+            let rt: ValType = parse_reftype(imm0.to_u8(), pos - 1, "invalid ref.null type")?
+            push_v(mut st, rt)
+        },
+        0xD1 => {
+            let t: ValType = pop_v(mut st, op_pos)?
+            if !valtype_is_unknown(t) && !is_reftype(t) {
+                fail wasm_err("type mismatch in ref.is_null", op_pos)
+            }
+            push_v(mut st, ValType.I32)
+        },
+        0xD2 => {
+            if imm0.to_u64() >= m.funcs.len() {
+                fail wasm_err("unknown function in ref.func", op_pos)
+            }
+            if !m.declared_funcs[imm0.to_u64()] {
+                fail wasm_err("undeclared function reference", op_pos)
+            }
+            push_v(mut st, ValType.FuncRef)
+            if collect_edges {
+                m.call_edges.push(imm0)
+            }
+        },
+        _ => fail wasm_err("illegal opcode", op_pos),
+    }
+}
+
+@inline(always)
+fn decode_locals(
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    ft: FuncType,
+    type_vals: [ValType],
+    mut locals: Vec<ValType>,
+) fails { WasmError } {
+    let pbase: u64 = ft.param_off.to_u64()
+    for pi in 0..ft.param_len.to_u64() {
+        locals.push(type_vals[pbase + pi])
+    }
+    let decl_count: u32 = read_u32(data, mut pos, end)?
+    for _di in 0..decl_count.to_u64() {
+        let cnt: u64 = read_u32(data, mut pos, end)?.to_u64()
+        if cnt > MAX_LOCALS || locals.len() + cnt > MAX_LOCALS {
+            fail wasm_err("too many locals", pos)
+        }
+        let vt: ValType = read_valtype(data, mut pos, end, "invalid local value type")?
+        for _k in 0..cnt {
+            locals.push(vt)
+        }
+    }
+}
+
+fn validate_body(
+    data: [u8],
+    span: FuncBodySpan,
+    tidx: u32,
+    mut st: ValState,
+    mut m: Module,
+    collect_edges: bool,
+) -> u64 fails { WasmError } {
+    let pos: u64 = span.body_start
+    let end: u64 = span.end
+    let ft: FuncType = m.types[tidx.to_u64()]
+    let num_types: u32 = m.types.len().to_u32()
+    let has_mem: bool = m.mems.len() > 0
+
+    st.vals.clear()
+    st.ctrls.clear()
+    st.locals.clear()
+    st.top_kind = CtrlKind.Fn
+    st.top_unreach = false
+    st.top_bt = tidx.to_i32()
+    st.top_height = 0
+
+    decode_locals(data, mut pos, end, ft, m.type_vals, mut st.locals)?
+    let code_start: u64 = pos
+    let num_locals: u64 = st.locals.len()
+    let finished: bool = false
+
+    while pos < end {
+        let op_pos: u64 = pos
+        let op: u8 = data[pos]
+        pos += 1
+
+        match op {
+            0x20 => {
+                let lidx: u32 = read_u32(data, mut pos, end)?
+                if lidx.to_u64() >= num_locals {
+                    fail wasm_err("unknown local", op_pos)
+                }
+                push_v(mut st, st.locals[lidx.to_u64()])
+            },
+            0x21 => {
+                let lidx: u32 = read_u32(data, mut pos, end)?
+                if lidx.to_u64() >= num_locals {
+                    fail wasm_err("unknown local", op_pos)
+                }
+                let _ = pop_expect(mut st, st.locals[lidx.to_u64()], op_pos)?
+            },
+            0x22 | 0x23 | 0x24 | 0x25 | 0x26 => {
+                let idx: u32 = read_u32(data, mut pos, end)?
+                validate_variable(op, idx, num_locals, mut st, m, op_pos)?
+            },
+            0x41 => {
+                let _ = read_i32(data, mut pos, end)?
+                push_v(mut st, ValType.I32)
+            },
+            0x42 => {
+                let _ = read_i64(data, mut pos, end)?
+                push_v(mut st, ValType.I64)
+            },
+            0x43 | 0x44 => {
+                skip_op_immediate(data, op, mut pos, end)?
+                validate_const(op, mut st)
+            },
+            0x01 => {},
+            0x00 | 0x05 | 0x0B | 0x0E | 0x0F => {
+                if validate_control(op, data, mut pos, end, 0, 0, mut st, m, op_pos)? {
+                    finished = true
+                    break
+                }
+            },
+            0x02 | 0x03 | 0x04 => {
+                let bt: i32 = read_blocktype(data, mut pos, end, num_types)?
+                let _ = validate_control(op, data, mut pos, end, 0, bt, mut st, m, op_pos)?
+            },
+            0x0C | 0x0D => {
+                let depth: u32 = read_u32(data, mut pos, end)?
+                let _ = validate_control(op, data, mut pos, end, depth, 0, mut st, m, op_pos)?
+            },
+            0x10 => {
+                let fidx: u32 = read_u32(data, mut pos, end)?
+                validate_call(op, fidx, 0, mut st, mut m, collect_edges, op_pos)?
+            },
+            0x11 => {
+                let cti: u32 = read_u32(data, mut pos, end)?
+                let tbidx: u32 = read_u32(data, mut pos, end)?
+                validate_call(op, cti, tbidx, mut st, mut m, collect_edges, op_pos)?
+            },
+            0x1A | 0x1B | 0x1C => {
+                validate_parametric(op, data, mut pos, end, mut st, op_pos)?
+            },
+            0x3F | 0x40 => {
+                let z: u32 = read_byte(data, mut pos, end)?.to_u32()
+                validate_memory(op, z, mut st, has_mem, op_pos)?
+            },
+            0xD0 => {
+                let rt: u32 = read_byte(data, mut pos, end)?.to_u32()
+                validate_ref(op, rt, pos, mut st, mut m, collect_edges, op_pos)?
+            },
+            0xD1 => {
+                validate_ref(op, 0, pos, mut st, mut m, collect_edges, op_pos)?
+            },
+            0xD2 => {
+                let fidx: u32 = read_u32(data, mut pos, end)?
+                validate_ref(op, fidx, pos, mut st, mut m, collect_edges, op_pos)?
+            },
+            0xFC => validate_fc(data, mut pos, end, mut st, m, op_pos)?,
+            0xFD => validate_fd(data, mut pos, end, mut st, has_mem, op_pos)?,
+            x if x >= 0x45 && x <= 0xC4 => validate_numeric(x, mut st, op_pos)?,
+            x if x >= 0x28 && x <= 0x3E => {
+                let align: u32 = read_u32(data, mut pos, end)?
+                let _offset: u32 = read_u32(data, mut pos, end)?
+                validate_memory(x, align, mut st, has_mem, op_pos)?
+            },
+            _ => fail wasm_err("illegal opcode", op_pos),
+        }
+    }
+
+    if !finished || st.ctrls.len() != 0 || pos != end {
+        fail wasm_err("function body must end with END opcode", end)
+    }
+    code_start
+}
+
+/// Validates all defined function bodies in `m`. When `collect_edges` is true, appends
+/// referenced function indices (`call`, `ref.func`) into `m.call_edges` and records each body's
+/// `code_start`, `edge_off`, and `edge_len`.
+pub fn validate_code(data: [u8], mut m: Module, collect_edges: bool) fails { WasmError } {
+    let st: ValState = val_state_new()
+    let num_bodies: u64 = m.bodies.len()
+    let imp_funcs: u64 = m.import_func_count.to_u64()
+
+    for bi in 0..num_bodies {
+        let span: FuncBodySpan = m.bodies[bi]
+        let tidx: u32 = m.funcs[imp_funcs + bi]
+        let edge_off: u32 = m.call_edges.len().to_u32()
+        let code_start: u64 = validate_body(data, span, tidx, mut st, mut m, collect_edges)?
+        if collect_edges {
+            let edge_len: u32 = m.call_edges.len().to_u32() - edge_off
+            m.bodies[bi] = FuncBodySpan {
+                body_start: span.body_start
+                code_start
+                end: span.end
+                edge_off
+                edge_len
+            }
+        }
+    }
+}
+
+/// Decodes and validates a complete WebAssembly binary, returning a `ValidatedModule`.
+pub fn decode_and_validate(data: [u8], mode: ValidateMode) -> ValidatedModule fails { WasmError } {
+    let record_roots: bool = match mode { ValidateMode.CollectDce => true, _ => false }
+    let collect_edges: bool = match mode { ValidateMode.CheckOnly => false, _ => true }
+    let m: Module = module_new()
+    decode_module(data, mut m, record_roots)?
+    validate_code(data, mut m, collect_edges)?
+    ValidatedModule { module: move m }
+}
+
+/// Builds a minimal Wasm module with two tables (`0: funcref`, `1: externref`), one caller-supplied
+/// element segment payload, and a function executing `table.init elem_idx table_idx`.
+priv fn make_table_init_module(elem_payload: [u8], elem_idx: u8, table_idx: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let header: [u8; 8] = [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]
+    for i in 0u64..8u64 {
+        out.push(header[i])
+    }
+    // Type section: [() -> ()]
+    let ty_sec: [u8; 6] = [0x01, 0x04, 0x01, 0x60, 0x00, 0x00]
+    for i in 0u64..6u64 {
+        out.push(ty_sec[i])
+    }
+    // Function section: [type 0]
+    let fn_sec: [u8; 4] = [0x03, 0x02, 0x01, 0x00]
+    for i in 0u64..4u64 {
+        out.push(fn_sec[i])
+    }
+    // Table section: table 0 = funcref (min 1), table 1 = externref (min 1)
+    let tbl_sec: [u8; 9] = [0x04, 0x07, 0x02, 0x70, 0x00, 0x01, 0x6F, 0x00, 0x01]
+    for i in 0u64..9u64 {
+        out.push(tbl_sec[i])
+    }
+    // Element section
+    out.push(0x09)
+    out.push(elem_payload.len().to_u8())
+    for i in 0u64..elem_payload.len() {
+        out.push(elem_payload[i])
+    }
+    // Code section: i32.const 0; i32.const 0; i32.const 0; table.init elem_idx table_idx; end
+    let code_sec: [u8; 16] = [
+        0x0A, 0x0E, 0x01, 0x0C, 0x00,
+        0x41, 0x00, 0x41, 0x00, 0x41, 0x00,
+        0xFC, 0x0C, elem_idx, table_idx,
+        0x0B,
+    ]
+    for i in 0u64..16u64 {
+        out.push(code_sec[i])
+    }
+    out
+}
+
+priv fn assert_valid_wasm(data: [u8]) {
+    try {
+        let _ = decode_and_validate(data, ValidateMode.CheckOnly)?
+    } catch {
+        WasmError { .. } => assert(false),
+    }
+}
+
+priv fn assert_invalid_wasm(data: [u8], expected_msg: str) {
+    let rejected: bool = false
+    try {
+        let _ = decode_and_validate(data, ValidateMode.CheckOnly)?
+    } catch {
+        WasmError { msg, .. } => {
+            assert(msg == expected_msg)
+            rejected = true
+        },
+    }
+    assert(rejected)
+}
+
+test "table.init checks element segment and table reftype match" {
+    // 1 segment: passive funcref exprs (flags=5, reftype=0x70, len=0)
+    let passive_func: [u8; 4] = [0x01, 0x05, 0x70, 0x00]
+    // 1 segment: passive funcref indices (flags=1, elemkind=0x00, len=0)
+    let passive_func_idx: [u8; 4] = [0x01, 0x01, 0x00, 0x00]
+    // 1 segment: passive externref exprs (flags=5, reftype=0x6F, len=0)
+    let passive_ext: [u8; 4] = [0x01, 0x05, 0x6F, 0x00]
+    // 1 segment: active funcref on table 0 (flags=0, offset=i32.const 0; end, len=0)
+    let active_func: [u8; 6] = [0x01, 0x00, 0x41, 0x00, 0x0B, 0x00]
+    // 1 segment: declarative externref exprs (flags=7, reftype=0x6F, len=0)
+    let decl_ext: [u8; 4] = [0x01, 0x07, 0x6F, 0x00]
+
+    // Matching reference types succeed (table 0 = funcref, table 1 = externref).
+    let ok1: Vec<u8> = make_table_init_module(passive_func, 0, 0)
+    assert_valid_wasm(ok1)
+    let ok2: Vec<u8> = make_table_init_module(passive_func_idx, 0, 0)
+    assert_valid_wasm(ok2)
+    let ok3: Vec<u8> = make_table_init_module(passive_ext, 0, 1)
+    assert_valid_wasm(ok3)
+    let ok4: Vec<u8> = make_table_init_module(active_func, 0, 0)
+    assert_valid_wasm(ok4)
+
+    // Mismatched reference types are rejected across passive, active, and declarative segments.
+    let bad1: Vec<u8> = make_table_init_module(passive_ext, 0, 0)
+    assert_invalid_wasm(bad1, "table.init type mismatch")
+    let bad2: Vec<u8> = make_table_init_module(passive_func, 0, 1)
+    assert_invalid_wasm(bad2, "table.init type mismatch")
+    let bad3: Vec<u8> = make_table_init_module(active_func, 0, 1)
+    assert_invalid_wasm(bad3, "table.init type mismatch")
+    let bad4: Vec<u8> = make_table_init_module(decl_ext, 0, 0)
+    assert_invalid_wasm(bad4, "table.init type mismatch")
+
+    // Out-of-bounds segment or table indices are still rejected.
+    let oob_elem: Vec<u8> = make_table_init_module(passive_func, 1, 0)
+    assert_invalid_wasm(oob_elem, "unknown elem segment")
+    let oob_tbl: Vec<u8> = make_table_init_module(passive_func, 0, 2)
+    assert_invalid_wasm(oob_tbl, "unknown table")
+}

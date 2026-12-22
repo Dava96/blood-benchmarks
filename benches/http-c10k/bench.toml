@@ -1,0 +1,361 @@
+[benchmark]
+name = "http-c10k"
+title = "10k-100k concurrent HTTP/1.1 & WebSocket client/server arena (overlap-barrier verified)"
+category = "concurrency-networking"
+tier = "idiomatic-safe"
+rival_tiers = ["idiomatic-safe", "unchecked"]
+unsafe_allowed = false
+external_wrapper = true
+blood_repo_dep = true
+blood_repo = "anomalyco/blood"
+blood_repo_ref = "eb253428cc8e7a235a23489dd9d0a4cc4226c110"
+blood_commit = "eb253428cc8e7a235a23489dd9d0a4cc4226c110"
+blood_tag = "v0.0.15"
+blood_tag_commit = "853fdf48fd"
+blood_version = "0.0.15"
+cpu_target = "x86-64-v3"
+parity_mode = "barrier-verified-peak-open+64bit-completion-set-checksum"
+parity_description = "exact 64-bit completion-set checksum (after per-request HTTP 200 ok / per-frame WS byte-exact echo verification)"
+receipt = "../../results/v0.0.15/http-c10k.json"
+status = "directional-tcp-interleaved"
+status_reason = "Every suite started at load_1m <= 0.42 without flock (--lock-file omitted in this run; dedicated idle host, default lock added in run.sh for future runs) in symmetric ABBA order, while active multi-core loopback client+server traffic raises load_1m above 0.5 during samples and the custom peer-pair harness (harness.py) is not bbench. Recorded under results/v0.0.15/http-c10k.json with all binaries built natively on one host."
+locked = false
+max_load_gate = 0.42
+order = "ABBA"
+scope_caveat = true
+scope_summary = "Blood, C (c-epoll), and Rust mio (rust-mio, rust-mio-thin, rust-mio-ovf) are direct multiplexed poll/epoll state-machine reactors using flat arrays, shard-local scratch read buffers, and release-on-drain idle buffers. Rust tokio (rust-tokio, rust-tokio-thin, rust-tokio-ovf) spawns one async future task per connection, and Go (go-goroutine, go-nethttp) spawns one goroutine per connection (with full stdlib net/http framing for go-nethttp HTTP paths). Keep direct-reactor safe rows, per-task/per-goroutine runtime rows, and the unchecked C ceiling row in separate comparison groups; do not mix them into one headline geomean."
+headline_workload = "srv-http-barrier-100k"
+headline_blood_variant = "blood-release-thin"
+headline_rival = "rust-mio-ovf"
+build_notes = "benches/http-c10k/BUILD.md"
+description = "Thin pinned wrapper around anomalyco/blood bench/concurrency-arena at eb253428cc8e7a235a23489dd9d0a4cc4226c110 (includes PR #8296, #8329, #9199, #9235, and #9262). Measures 10k and 100k simultaneous HTTP/1.1 (barrier, active keep-alive) and RFC 6455 WebSocket connections across 8 workloads (5 server, 3 client) against a neutral c-epoll peer driver."
+
+[source]
+repo = "https://github.com/anomalyco/blood"
+subpath = "bench/concurrency-arena"
+commit = "eb253428cc8e7a235a23489dd9d0a4cc4226c110"
+entry = "bench.conc.main"
+visibility = "private"
+transitive_pkg_deps = ["bsqlite", "http", "schedule", "tls", "tlsio", "verify"]
+non_comment_unsafe_tokens_blood = 0
+non_comment_unsafe_tokens_rust_mio = 0
+non_comment_unsafe_tokens_rust_tokio = 0
+included_prs = [
+    "PR #8296 (823aeaf7b23): release drained WsClient rx/tx buffers in pkg/http/ws_client.blood",
+    "PR #8329 (b03a69e80eb): reuse shard-local 512-byte scratch rx buffer in bench/concurrency-arena/src/http_arena.blood",
+    "PR #9199 (eabab234755): Linux SOCK_NONBLOCK connect, single-slice send(2) in send_vectored2, and 512-event epoll batch",
+    "PR #9235 (792f3d06ced): PoolTasks client shard startup barrier, bounded poll drain, packed arena structs (32/48/120 B), zero-alloc GET classifier, and compact WsClient (96 B inline) with zero-copy receive and scratch send",
+    "PR #9262 (eb253428cc8): lossless bsqlite open_memory keep_main commit optimizations (shared pin with workflows-10k)",
+]
+notes = "Source and std/pkg are not duplicated into blood-benchmarks (AGENTS.md rule 10). Private repository access is required while pre-alpha; pass --blood-repo PATH or BLOOD_REPO=PATH to run.sh (run.sh fails if HEAD differs from the pinned commit unless --allow-unpinned is set)."
+
+[fairness]
+neutral_peer_driver = "c-epoll"
+neutral_peer_note = "For all srv-* workloads, c-epoll acts as the neutral client driver. For all cli-* workloads, c-epoll acts as the neutral server driver. When c-epoll itself is under test, it runs against itself."
+reactor_subtier_safe = ["blood-release", "blood-release-thin", "blood-core-thin", "rust-mio", "rust-mio-thin", "rust-mio-ovf"]
+per_task_subtier_safe = ["rust-tokio", "rust-tokio-thin", "rust-tokio-ovf", "go-goroutine", "go-nethttp"]
+unchecked_subtier = ["c-epoll"]
+architecture_note = "Direct multiplexed poll/epoll state-machine reactors (flat arrays, shard-local scratch rx buffers, freeing idle buffers) trade high-level async ergonomics for minimal per-connection overhead. Tokio (per-task futures) and Go (per-connection goroutines) represent higher-level concurrency runtimes and are reported separately."
+scratch_buffer_note = "rust-mio uses a 4096-byte scratch rx buffer per shard vs 512 bytes in Blood (http_arena.blood) and Go (sync.Pool)."
+rust_lto_note = "Default Rust release arms (rust-mio, rust-mio-ovf, rust-tokio, rust-tokio-ovf) use lto = false and codegen-units = 16 from Cargo.toml; rust-mio-thin and rust-tokio-thin enable CARGO_PROFILE_RELEASE_LTO=thin and CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 for LTO parity."
+go_gomaxprocs_note = "Go runs with default GOMAXPROCS (runtime CPU count), pinned to 2 cores at 10k (0-1 server, 2-3 client) and 4 cores at 100k (0-3 server, 4-7 client) via taskset."
+go_ws_note = "go/main.go delegates both --driver goroutine and --driver nethttp to the same runWSServer/runWSClient helpers because Go stdlib ships no WebSocket package; go-nethttp differs from go-goroutine only on HTTP workloads."
+
+[environment]
+cpu_target = "x86-64-v3"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, 31.33 GiB RAM, Linux 6.12.115 x86_64)"
+kernel = "6.12.115"
+glibc = "2.39-0ubuntu8.9"
+ram_kib = 32855972
+ulimit_n = 262144
+somaxconn = 4096
+perf_event_paranoid = 1
+pmu_counters = "not collected by harness (perf_event_paranoid=1)"
+pinning_10k = "server 0-1, client 2-3"
+pinning_100k = "server 0-3, client 4-7"
+cross_vm_build = false
+blood_version = "blood 0.0.15 (#c7556dd3, store vintage #94b1ac13)"
+blood_compiler_sha256 = "88cbe154072bd998ff0b2293efc207c0aa6b3b161e80fbb6893abae294a0fe98"
+blood_build_flags = ["--release (LLVM -O3)", "--release --lto=thin"]
+clang_version = "Ubuntu clang version 18.1.3 (1ubuntu1)"
+rustc_version = "rustc 1.100.1 (20ddd0171 2026-11-25)"
+cargo_version = "cargo 1.100.1 (3acc79c0c 2026-11-05)"
+go_version = "go1.27.3"
+libsqlite3_version = "3.45.1-1ubuntu2.9"
+rust_lockfiles_committed = true
+rust_mio_crates = ["mio 1.2.6", "socket2 0.6.7", "libc 0.2.192"]
+rust_tokio_crates = ["tokio 1.55.0", "tokio-macros 2.7.2", "mio 1.2.6", "socket2 0.6.7", "libc 0.2.192", "pin-project-lite 0.2.19"]
+zmm_instructions_blood = 0
+zmm_instructions_c = 0
+zmm_instructions_rust = 0
+zmm_instructions_go_runtime = 496
+go_zmm_note = "Go 1.27.3 embeds 496 CPUID-gated %zmm instructions in its runtime even with GOAMD64=v3; AVX-512 is disabled at runtime via GODEBUG=cpu.avx512f=off,cpu.avx512bw=off,cpu.avx512vl=off,cpu.avx512cd=off,cpu.avx512dq=off (Go 1.27.3 rejects the umbrella cpu.avx512=off flag)."
+blood_env = "BLOOD_STD_STORE=0 BLOOD_CPU=x86-64-v3 LC_ALL=C"
+blood_overflow_checks = true
+c_flags = "-O3 -march=x86-64-v3 -flto=thin -pthread -Wall -Wextra -std=c11"
+rust_flags = "-C target-cpu=x86-64-v3"
+rust_flags_thin = "CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64-v3'"
+rust_flags_ovf = "-C target-cpu=x86-64-v3 -C overflow-checks=yes"
+go_build_env = "GOAMD64=v3"
+go_run_env = "GODEBUG=cpu.avx512f=off,cpu.avx512bw=off,cpu.avx512vl=off,cpu.avx512cd=off,cpu.avx512dq=off"
+required_ulimit_nofile = 262144
+required_somaxconn = 4096
+nf_conntrack_note = "When Linux nf_conntrack is active (default nf_conntrack_max=262144), back-to-back 10k or 100k loopback bursts within 120 s leave TIME_WAIT entries that exhaust the table and silently drop loopback SYNs. run.sh temporarily raises net.netfilter.nf_conntrack_max to 4194304 (restored in its EXIT trap without exec) when privileged/sudo -n is available, and harness.py waits for nf_conntrack_count headroom before each sample (and < 2,600,000 before each 100k round)."
+loopback_sharding = "127.0.0.1..127.0.0.N (2 shards for 10k workloads, 8 shards for 100k workloads) to avoid ephemeral port exhaustion per loopback tuple."
+
+[build.blood]
+wrapper = "blood/README.md"
+entry = "bench.conc.main"
+source = "anomalyco/blood@eb253428cc8e7a235a23489dd9d0a4cc4226c110:bench/concurrency-arena"
+variants = [
+    { name = "blood-release", binary = "blood-c10k-rel", flags = ["--release"] },
+    { name = "blood-release-thin", binary = "blood-c10k-thin", flags = ["--release", "--lto=thin"] },
+]
+
+[rivals.blood-release]
+language = "Blood"
+tier = "idiomatic-safe"
+subtier = "direct-reactor"
+unsafe = false
+overflow_checks = true
+zmm_instructions = 0
+binary = "blood-c10k-rel"
+client_driver = "poll"
+flags = "BLOOD_STD_STORE=0 BLOOD_CPU=x86-64-v3 LC_ALL=C blood --frozen build --release bench.conc.main"
+note = "Direct sharded std.sys.Poll state-machine reactor (flat arrays, backlog 4096, shard-local scratch rx/tx buffers, 512-event Linux epoll batch per PR #9199, packed connection structs and compact 96 B inline WsClient per PR #9235)."
+
+[rivals.blood-release-thin]
+language = "Blood"
+tier = "idiomatic-safe"
+subtier = "direct-reactor"
+unsafe = false
+overflow_checks = true
+zmm_instructions = 0
+binary = "blood-c10k-thin"
+client_driver = "poll"
+flags = "BLOOD_STD_STORE=0 BLOOD_CPU=x86-64-v3 LC_ALL=C blood --frozen build --release --lto=thin bench.conc.main"
+note = "Same source as blood-release compiled with --lto=thin."
+
+[rivals.blood-core-thin]
+language = "Blood"
+tier = "idiomatic-safe"
+subtier = "direct-reactor-core"
+unsafe = false
+overflow_checks = true
+zmm_instructions = 0
+binary = "blood-c10k-thin"
+client_driver = "core"
+flags = "BLOOD_STD_STORE=0 BLOOD_CPU=x86-64-v3 LC_ALL=C blood --frozen build --release --lto=thin bench.conc.main"
+note = "Same binary as blood-release-thin invoked with --driver core on cli-http-barrier-10k only (HTTP barrier/reconnect client driver comparison)."
+
+[rivals.c-epoll]
+language = "C11"
+tier = "unchecked"
+subtier = "direct-reactor"
+unsafe = true
+overflow_checks = false
+zmm_instructions = 0
+dir = "c-epoll"
+binary = "c-epoll"
+flags = "clang -O3 -march=x86-64-v3 -flto=thin -pthread -Wall -Wextra -std=c11"
+note = "Unchecked bare-metal epoll state-machine reactor (flat arrays, backlog 4096, scratch rx buffer, frees drained buffers). Also acts as the neutral peer driver for all workloads."
+
+[rivals.rust-mio]
+language = "Rust"
+tier = "idiomatic-safe"
+subtier = "direct-reactor"
+unsafe = false
+overflow_checks = false
+zmm_instructions = 0
+dir = "rust-mio"
+binary = "rust-mio-c10k"
+crates = ["mio 1.2.6 (os-poll, net)", "socket2 0.6.7", "libc 0.2.192"]
+flags = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+note = "#![forbid(unsafe_code)]. Low-level direct mio::Poll state-machine reactor (flat arrays, 4096 B scratch rx buffer, Vec::new() release on drain, socket2 0.6.7 listener with backlog 4096). Default release profile (opt-level=3, lto=false, codegen-units=16, overflow checks off)."
+
+[rivals.rust-mio-thin]
+language = "Rust"
+tier = "idiomatic-safe"
+subtier = "direct-reactor"
+unsafe = false
+overflow_checks = false
+zmm_instructions = 0
+dir = "rust-mio"
+binary = "rust-mio-thin"
+crates = ["mio 1.2.6 (os-poll, net)", "socket2 0.6.7", "libc 0.2.192"]
+flags = "CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+note = "Same source and lockfile as rust-mio built with ThinLTO and codegen-units=1 for LTO parity."
+
+[rivals.rust-mio-ovf]
+language = "Rust"
+tier = "idiomatic-safe"
+subtier = "direct-reactor"
+unsafe = false
+overflow_checks = true
+zmm_instructions = 0
+dir = "rust-mio"
+binary = "rust-mio-c10k-ovf"
+crates = ["mio 1.2.6 (os-poll, net)", "socket2 0.6.7", "libc 0.2.192"]
+flags = "RUSTFLAGS='-C target-cpu=x86-64-v3 -C overflow-checks=yes' cargo build --release --locked"
+note = "Same source and lockfile as rust-mio with integer overflow checks enabled to match Blood's default checked arithmetic (opt-level=3, lto=false, codegen-units=16)."
+
+[rivals.rust-tokio]
+language = "Rust"
+tier = "idiomatic-safe"
+subtier = "per-task-async"
+unsafe = false
+overflow_checks = false
+zmm_instructions = 0
+dir = "rust-tokio"
+binary = "rust-tokio-c10k"
+crates = ["tokio 1.55.0 (rt-multi-thread, net, io-util, sync, time, macros)", "tokio-macros 2.7.2", "mio 1.2.6", "socket2 0.6.7"]
+flags = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+note = "#![forbid(unsafe_code)]. Per-connection spawned async future tasks on Tokio rt-multi-thread (worker_threads = shards, backlog 4096, releases drained rx buffers to Vec::new()). Default release profile (opt-level=3, lto=false, codegen-units=16, overflow checks off)."
+
+[rivals.rust-tokio-thin]
+language = "Rust"
+tier = "idiomatic-safe"
+subtier = "per-task-async"
+unsafe = false
+overflow_checks = false
+zmm_instructions = 0
+dir = "rust-tokio"
+binary = "rust-tokio-thin"
+crates = ["tokio 1.55.0 (rt-multi-thread, net, io-util, sync, time, macros)", "tokio-macros 2.7.2", "mio 1.2.6", "socket2 0.6.7"]
+flags = "CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+note = "Same source and lockfile as rust-tokio built with ThinLTO and codegen-units=1 for LTO parity."
+
+[rivals.rust-tokio-ovf]
+language = "Rust"
+tier = "idiomatic-safe"
+subtier = "per-task-async"
+unsafe = false
+overflow_checks = true
+zmm_instructions = 0
+dir = "rust-tokio"
+binary = "rust-tokio-c10k-ovf"
+crates = ["tokio 1.55.0 (rt-multi-thread, net, io-util, sync, time, macros)", "tokio-macros 2.7.2", "mio 1.2.6", "socket2 0.6.7"]
+flags = "RUSTFLAGS='-C target-cpu=x86-64-v3 -C overflow-checks=yes' cargo build --release --locked"
+note = "Same source and lockfile as rust-tokio with integer overflow checks enabled to match Blood's default checked arithmetic (opt-level=3, lto=false, codegen-units=16)."
+
+[rivals.go-goroutine]
+language = "Go"
+tier = "idiomatic-safe"
+subtier = "per-goroutine"
+unsafe = false
+overflow_checks = false
+dir = "go"
+binary = "go-c10k"
+driver = "goroutine"
+flags = "GOAMD64=v3 go build -trimpath -ldflags='-s -w'"
+run_env = "GODEBUG=cpu.avx512f=off,cpu.avx512bw=off,cpu.avx512vl=off,cpu.avx512cd=off,cpu.avx512dq=off"
+note = "Per-connection goroutines over raw net.Conn with sync.Pool 512 B buffers and net.ListenConfig{} default backlog. Runs with default GOMAXPROCS, pinned via taskset to 2 cores (10k) or 4 cores (100k)."
+
+[rivals.go-nethttp]
+language = "Go"
+tier = "idiomatic-safe"
+subtier = "per-goroutine-stdlib-http"
+unsafe = false
+overflow_checks = false
+dir = "go"
+binary = "go-c10k"
+driver = "nethttp"
+flags = "GOAMD64=v3 go build -trimpath -ldflags='-s -w'"
+run_env = "GODEBUG=cpu.avx512f=off,cpu.avx512bw=off,cpu.avx512vl=off,cpu.avx512cd=off,cpu.avx512dq=off"
+note = "Go stdlib net/http server on the 3 srv-http-* workloads (omitted on WebSocket workloads where it shares go-goroutine's implementation, and omitted on client workloads). Runs with default GOMAXPROCS, pinned via taskset."
+
+[[workloads]]
+name = "srv-http-barrier-10k"
+role_under_test = "server"
+peer = "c-epoll"
+protocol = "http"
+mode = "barrier"
+target = 10000
+rounds = 1
+shards = 2
+timeout_ms = 30000
+description = "10,000 simultaneous HTTP/1.1 connections held open at server barrier until peak_open == 10,000, then replied and closed."
+
+[[workloads]]
+name = "srv-http-active-10kx3"
+role_under_test = "server"
+peer = "c-epoll"
+protocol = "http"
+mode = "active"
+target = 10000
+rounds = 3
+shards = 2
+timeout_ms = 30000
+description = "10,000 simultaneous HTTP/1.1 connections held at barrier, then 3 sequential keep-alive requests per connection (30,000 total)."
+
+[[workloads]]
+name = "srv-ws-10kx2"
+role_under_test = "server"
+peer = "c-epoll"
+protocol = "ws"
+mode = "echo"
+target = 10000
+rounds = 2
+shards = 2
+timeout_ms = 30000
+description = "10,000 simultaneous RFC 6455 WebSocket upgrades held open at barrier, then 2 verified echoed text frames per connection (20,000 frames)."
+
+[[workloads]]
+name = "cli-http-barrier-10k"
+role_under_test = "client"
+peer = "c-epoll"
+protocol = "http"
+mode = "barrier"
+target = 10000
+rounds = 1
+shards = 2
+timeout_ms = 30000
+description = "10,000 simultaneous HTTP/1.1 client connections against neutral c-epoll barrier server (includes extra blood-core-thin arm with --driver core)."
+
+[[workloads]]
+name = "srv-http-barrier-100k"
+role_under_test = "server"
+peer = "c-epoll"
+protocol = "http"
+mode = "barrier"
+target = 100000
+rounds = 1
+shards = 8
+timeout_ms = 60000
+description = "100,000 simultaneous HTTP/1.1 connections held open at server barrier across 8 loopback shards."
+
+[[workloads]]
+name = "srv-ws-100kx1"
+role_under_test = "server"
+peer = "c-epoll"
+protocol = "ws"
+mode = "echo"
+target = 100000
+rounds = 1
+shards = 8
+timeout_ms = 60000
+description = "100,000 simultaneous RFC 6455 WebSocket upgrades held open at barrier, then 1 verified echoed text frame per connection across 8 loopback shards."
+
+[[workloads]]
+name = "cli-http-barrier-100k"
+role_under_test = "client"
+peer = "c-epoll"
+protocol = "http"
+mode = "barrier"
+target = 100000
+rounds = 1
+shards = 8
+timeout_ms = 60000
+description = "100,000 simultaneous HTTP/1.1 client connections against neutral c-epoll barrier server across 8 loopback shards."
+
+[[workloads]]
+name = "cli-ws-100kx1"
+role_under_test = "client"
+peer = "c-epoll"
+protocol = "ws"
+mode = "echo"
+target = 100000
+rounds = 1
+shards = 8
+timeout_ms = 60000
+description = "100,000 simultaneous RFC 6455 WebSocket client connections against neutral c-epoll echo server across 8 loopback shards (1 verified frame each)."

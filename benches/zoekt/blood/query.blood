@@ -1,0 +1,717 @@
+/// Zoekt-compatible query lexer, parser, AST, case resolution, expansion, and trigram planner.
+namespace bzoekt
+
+pub enum QueryError {
+    Parse { msg: str },
+    Regex { msg: str },
+}
+
+pub fn query_error_msg(err: QueryError) -> str {
+    match err {
+        QueryError.Parse { msg } => "query parse error: $msg",
+        QueryError.Regex { msg } => "query regex error: $msg",
+    }
+}
+
+pub const FIELD_BOTH: u8 = 0u8
+pub const FIELD_CONTENT: u8 = 1u8
+pub const FIELD_FILE: u8 = 2u8
+pub const FIELD_REPO: u8 = 3u8
+
+pub const CASE_AUTO: u8 = 0u8
+pub const CASE_YES: u8 = 1u8
+pub const CASE_NO: u8 = 2u8
+
+const TOK_LPAREN: u8 = 0u8
+const TOK_RPAREN: u8 = 1u8
+const TOK_OR: u8 = 2u8
+const TOK_AND: u8 = 3u8
+const TOK_NOT: u8 = 4u8
+const TOK_ATOM: u8 = 5u8
+const TOK_CASE: u8 = 6u8
+const TOK_LANG: u8 = 7u8
+
+struct Token {
+    kind: u8,
+    field: u8,
+    case_mode: u8,
+    quoted: bool,
+    text: str,
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn read_quoted(s: str, mut pos: u64, quote: u8) -> str fails { QueryError } {
+    pos += 1u64
+    let buf = std.bytes.Bytes.new()
+    while pos < s.len() {
+        let b = s.byte(pos)
+        pos += 1u64
+        if b == quote {
+            return buf.to_str() catch { _ => fail QueryError.Parse { msg: "invalid UTF-8 in quoted literal" } }
+        }
+        if b == 92u8 { // '\'
+            if pos >= s.len() {
+                fail QueryError.Parse { msg: "trailing backslash in quoted literal" }
+            }
+            let e = s.byte(pos)
+            pos += 1u64
+            if e == 110u8 { buf.push_byte(10u8) }
+            else if e == 114u8 { buf.push_byte(13u8) }
+            else if e == 116u8 { buf.push_byte(9u8) }
+            else { buf.push_byte(e) }
+        } else {
+            buf.push_byte(b)
+        }
+    }
+    fail QueryError.Parse { msg: "unterminated quoted string" }
+}
+
+priv fn read_slash_regex(s: str, mut pos: u64) -> Option<str> {
+    let i = pos + 1u64
+    let buf = std.bytes.Bytes.new()
+    let in_class = false
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 92u8 && i + 1u64 < s.len() {
+            let e = s.byte(i + 1u64)
+            if e == 47u8 {
+                buf.push_byte(47u8)
+            } else {
+                buf.push_byte(92u8)
+                buf.push_byte(e)
+            }
+            i += 2u64
+            continue()
+        }
+        if b == 91u8 { in_class = true }
+        else if b == 93u8 { in_class = false }
+        else if b == 47u8 && !in_class {
+            let next_i = i + 1u64
+            if next_i == s.len() || is_space(s.byte(next_i)) || s.byte(next_i) == 41u8 {
+                let text = buf.to_str() catch { std.Malformed { .. } => return .None }
+                pos = next_i
+                return .Some(text)
+            }
+            return .None
+        }
+        buf.push_byte(b)
+        i += 1u64
+    }
+    .None
+}
+
+priv fn read_bare_word(s: str, mut pos: u64) -> str {
+    let start = pos
+    let in_class = false
+    let paren_depth: u32 = 0u32
+    while pos < s.len() {
+        let b = s.byte(pos)
+        if b == 92u8 && pos + 1u64 < s.len() {
+            pos += 2u64
+            continue()
+        }
+        if b == 91u8 {
+            in_class = true
+            pos += 1u64
+            continue()
+        }
+        if b == 93u8 {
+            in_class = false
+            pos += 1u64
+            continue()
+        }
+        if !in_class {
+            if is_space(b) {
+                break
+            }
+            if b == 40u8 {
+                paren_depth += 1u32
+            } else if b == 41u8 {
+                if paren_depth == 0u32 {
+                    break
+                }
+                paren_depth -= 1u32
+            }
+        }
+        pos += 1u64
+    }
+    s[start..pos].clone()
+}
+
+priv fn match_prefix(s: str, p: str) -> bool {
+    if s.len() < p.len() { return false }
+    for i: u64 in 0..p.len() {
+        if fold_ascii(s.byte(i)) != p.byte(i) { return false }
+    }
+    true
+}
+
+priv fn tokenize(input: str) -> Vec<Token> fails { QueryError } {
+    let toks: Vec<Token> = Vec.new()
+    let pos: u64 = 0u64
+    let n = input.len()
+    while pos < n {
+        let b = input.byte(pos)
+        if is_space(b) {
+            pos += 1u64
+            continue()
+        }
+        if b == 40u8 { // '('
+            toks.push(Token { kind: TOK_LPAREN, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: "" })
+            pos += 1u64
+            continue()
+        }
+        if b == 41u8 { // ')'
+            toks.push(Token { kind: TOK_RPAREN, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: "" })
+            pos += 1u64
+            continue()
+        }
+        if b == 45u8 && pos + 1u64 < n && !is_space(input.byte(pos + 1u64)) { // '-' prefix negation
+            toks.push(Token { kind: TOK_NOT, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: "" })
+            pos += 1u64
+            continue()
+        }
+        if b == 34u8 { // '"'
+            let q = read_quoted(input, mut pos, 34u8)?
+            toks.push(Token { kind: TOK_ATOM, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: true, text: move q })
+            continue()
+        }
+        if b == 47u8 { // '/' slash-delimited regex
+            let rx_opt = read_slash_regex(input, mut pos)
+            match rx_opt {
+                .Some(rx_text) => {
+                    toks.push(Token { kind: TOK_ATOM, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: move rx_text })
+                    continue()
+                },
+                .None => (),
+            }
+        }
+        let w = read_bare_word(input, mut pos)
+        if w.len() == 0u64 {
+            pos += 1u64
+            continue()
+        }
+        if w == "OR" || w == "or" {
+            toks.push(Token { kind: TOK_OR, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: "" })
+            continue()
+        }
+        if w == "AND" {
+            toks.push(Token { kind: TOK_AND, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: "" })
+            continue()
+        }
+        if match_prefix(w, "case:") {
+            let val = w[5..w.len()].clone()
+            let cm = if slice_eq_icase_str(val, "yes") || slice_eq_icase_str(val, "true") || val == "1" {
+                CASE_YES
+            } else if slice_eq_icase_str(val, "no") || slice_eq_icase_str(val, "false") || val == "0" {
+                CASE_NO
+            } else if slice_eq_icase_str(val, "auto") {
+                CASE_AUTO
+            } else {
+                fail QueryError.Parse { msg: "invalid case mode '$val' (expected yes, no, auto)" }
+            }
+            toks.push(Token { kind: TOK_CASE, field: FIELD_BOTH, case_mode: cm, quoted: false, text: "" })
+            continue()
+        }
+        if match_prefix(w, "lang:") || match_prefix(w, "language:") {
+            let off: u64 = if match_prefix(w, "language:") { 9u64 } else { 5u64 }
+            let val = w[off..w.len()].clone()
+            toks.push(Token { kind: TOK_LANG, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: move val })
+            continue()
+        }
+        if match_prefix(w, "file:") || match_prefix(w, "f:") {
+            let off: u64 = if match_prefix(w, "file:") { 5u64 } else { 2u64 }
+            let val = strip_quotes_if_any(w[off..w.len()].clone())
+            let was_q = w.len() > off + 1u64 && w.byte(off) == 34u8 && w.byte(w.len() - 1u64) == 34u8
+            toks.push(Token { kind: TOK_ATOM, field: FIELD_FILE, case_mode: CASE_AUTO, quoted: was_q, text: move val })
+            continue()
+        }
+        if match_prefix(w, "repo:") || match_prefix(w, "r:") {
+            let off: u64 = if match_prefix(w, "repo:") { 5u64 } else { 2u64 }
+            let val = strip_quotes_if_any(w[off..w.len()].clone())
+            let was_q = w.len() > off + 1u64 && w.byte(off) == 34u8 && w.byte(w.len() - 1u64) == 34u8
+            toks.push(Token { kind: TOK_ATOM, field: FIELD_REPO, case_mode: CASE_AUTO, quoted: was_q, text: move val })
+            continue()
+        }
+        if match_prefix(w, "content:") || match_prefix(w, "c:") {
+            let off: u64 = if match_prefix(w, "content:") { 8u64 } else { 2u64 }
+            let val = strip_quotes_if_any(w[off..w.len()].clone())
+            let was_q = w.len() > off + 1u64 && w.byte(off) == 34u8 && w.byte(w.len() - 1u64) == 34u8
+            toks.push(Token { kind: TOK_ATOM, field: FIELD_CONTENT, case_mode: CASE_AUTO, quoted: was_q, text: move val })
+            continue()
+        }
+        if match_prefix(w, "regex:") || match_prefix(w, "re:") {
+            let off: u64 = if match_prefix(w, "regex:") { 6u64 } else { 3u64 }
+            let val = strip_quotes_if_any(w[off..w.len()].clone())
+            toks.push(Token { kind: TOK_ATOM, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: move val })
+            continue()
+        }
+        toks.push(Token { kind: TOK_ATOM, field: FIELD_BOTH, case_mode: CASE_AUTO, quoted: false, text: move w })
+    }
+    toks
+}
+
+priv fn strip_quotes_if_any(s: str) -> str {
+    if s.len() >= 2u64 && s.byte(0u64) == 34u8 && s.byte(s.len() - 1u64) == 34u8 {
+        return s[1..(s.len() - 1u64)].clone()
+    }
+    s.clone()
+}
+
+// ---------------------------------------------------------------------------
+// Raw & Compiled Query AST
+// ---------------------------------------------------------------------------
+
+pub const Q_CONST_TRUE: u8 = 0u8
+pub const Q_CONST_FALSE: u8 = 1u8
+pub const Q_ATOM: u8 = 2u8
+pub const Q_LANG: u8 = 3u8
+pub const Q_NOT: u8 = 4u8
+pub const Q_AND: u8 = 5u8
+pub const Q_OR: u8 = 6u8
+
+@derive(Copy, Eq)
+pub struct QNode {
+    kind: u8,
+    a: u32, // atom_id / lang_tag / child_id / kids_off
+    b: u32, // kids_len for AND/OR
+}
+
+struct RawAtom {
+    field: u8,
+    quoted: bool,
+    text: str,
+}
+
+pub enum AtomKind {
+    Substr {
+        raw: Vec<u8>,
+        lower: Vec<u8>,
+        case_sens: bool,
+        trigrams: Vec<u32>,
+    },
+    Regex {
+        rx: CompiledRegex,
+    },
+}
+
+pub struct CompiledAtom {
+    field: u8, // FIELD_CONTENT, FIELD_FILE, or FIELD_REPO
+    kind: AtomKind,
+}
+
+pub struct CompiledQuery {
+    nodes: Vec<QNode>,
+    kids: Vec<u32>,
+    atoms: Vec<CompiledAtom>,
+    root: u32,
+    /// Indices of positive atoms (not under `NOT`) for line extraction.
+    positive_atoms: Vec<u32>,
+    /// Indices of `FIELD_REPO` atoms directly at top-level (for whole-shard skipping).
+    top_repo_atoms: Vec<u32>,
+}
+
+const MAX_QUERY_DEPTH: u32 = 64u32
+
+struct QParser {
+    toks: Vec<Token>,
+    pos: u64,
+    depth: u32,
+    in_not: u32,
+    case_mode: u8,
+    nodes: Vec<QNode>,
+    kids: Vec<u32>,
+    raw_atoms: Vec<RawAtom>,
+}
+
+priv fn qp_push(mut p: QParser, n: QNode) -> u32 {
+    let id = p.nodes.len().to_u32()
+    p.nodes.push(n)
+    id
+}
+
+priv fn qp_parse_unary(mut p: QParser) -> u32 fails { QueryError } {
+    if p.pos >= p.toks.len() {
+        fail QueryError.Parse { msg: "unexpected end of query" }
+    }
+    let tk = p.toks[p.pos].kind
+    if tk == TOK_NOT {
+        if p.depth >= MAX_QUERY_DEPTH {
+            fail QueryError.Parse { msg: "query nesting exceeds maximum depth" }
+        }
+        p.pos += 1u64
+        if p.pos >= p.toks.len() {
+            fail QueryError.Parse { msg: "expected expression after '-'" }
+        }
+        if p.toks[p.pos].kind == TOK_CASE {
+            fail QueryError.Parse { msg: "cannot negate 'case:' modifier" }
+        }
+        p.depth += 1u32
+        p.in_not += 1u32
+        let sub = qp_parse_unary(mut p)?
+        p.in_not -= 1u32
+        p.depth -= 1u32
+        return qp_push(mut p, QNode { kind: Q_NOT, a: sub, b: 0u32 })
+    }
+    if tk == TOK_LPAREN {
+        if p.depth >= MAX_QUERY_DEPTH {
+            fail QueryError.Parse { msg: "query nesting exceeds maximum depth" }
+        }
+        p.pos += 1u64
+        if p.pos < p.toks.len() && p.toks[p.pos].kind == TOK_RPAREN {
+            fail QueryError.Parse { msg: "empty parentheses '()'" }
+        }
+        p.depth += 1u32
+        let inner = qp_parse_or(mut p)?
+        p.depth -= 1u32
+        if p.pos >= p.toks.len() || p.toks[p.pos].kind != TOK_RPAREN {
+            fail QueryError.Parse { msg: "missing closing ')'" }
+        }
+        p.pos += 1u64
+        return inner
+    }
+    if tk == TOK_CASE {
+        if p.in_not > 0u32 {
+            fail QueryError.Parse { msg: "cannot negate 'case:' modifier" }
+        }
+        p.case_mode = p.toks[p.pos].case_mode
+        p.pos += 1u64
+        return qp_push(mut p, QNode { kind: Q_CONST_TRUE, a: 0u32, b: 0u32 })
+    }
+    if tk == TOK_LANG {
+        let tag = parse_lang_name(p.toks[p.pos].text)
+        p.pos += 1u64
+        if tag == 255u8 {
+            return qp_push(mut p, QNode { kind: Q_CONST_FALSE, a: 0u32, b: 0u32 })
+        }
+        return qp_push(mut p, QNode { kind: Q_LANG, a: tag.to_u32(), b: 0u32 })
+    }
+    if tk == TOK_ATOM {
+        let field = p.toks[p.pos].field
+        let quoted = p.toks[p.pos].quoted
+        let text = p.toks[p.pos].text.clone()
+        p.pos += 1u64
+        let aid = p.raw_atoms.len().to_u32()
+        p.raw_atoms.push(RawAtom { field, quoted, text: move text })
+        return qp_push(mut p, QNode { kind: Q_ATOM, a: aid, b: 0u32 })
+    }
+    fail QueryError.Parse { msg: "unexpected token in query" }
+}
+
+priv fn qp_parse_and(mut p: QParser) -> u32 fails { QueryError } {
+    let items: Vec<u32> = Vec.new()
+    let saw_term = false
+    let pending_and = false
+    while p.pos < p.toks.len() {
+        let tk = p.toks[p.pos].kind
+        if tk == TOK_RPAREN || tk == TOK_OR {
+            break
+        }
+        if tk == TOK_AND {
+            if !saw_term || pending_and {
+                fail QueryError.Parse { msg: "unexpected AND operator" }
+            }
+            pending_and = true
+            p.pos += 1u64
+            continue()
+        }
+        let u = qp_parse_unary(mut p)?
+        saw_term = true
+        pending_and = false
+        let uk = p.nodes[u.to_u64()].kind
+        if uk != Q_CONST_TRUE {
+            items.push(u)
+        }
+    }
+    if pending_and {
+        fail QueryError.Parse { msg: "expected expression after AND" }
+    }
+    if !saw_term {
+        fail QueryError.Parse { msg: "expected expression" }
+    }
+    if items.is_empty() {
+        return qp_push(mut p, QNode { kind: Q_CONST_TRUE, a: 0u32, b: 0u32 })
+    }
+    if items.len() == 1u64 {
+        return items[0u64]
+    }
+    let off = p.kids.len().to_u32()
+    for i: u64 in 0..items.len() {
+        p.kids.push(items[i])
+    }
+    qp_push(mut p, QNode { kind: Q_AND, a: off, b: items.len().to_u32() })
+}
+
+priv fn qp_parse_or(mut p: QParser) -> u32 fails { QueryError } {
+    let branches: Vec<u32> = Vec.new()
+    branches.push(qp_parse_and(mut p)?)
+    while p.pos < p.toks.len() && p.toks[p.pos].kind == TOK_OR {
+        p.pos += 1u64
+        if p.pos >= p.toks.len() {
+            fail QueryError.Parse { msg: "expected expression after OR" }
+        }
+        branches.push(qp_parse_and(mut p)?)
+    }
+    if branches.len() == 1u64 {
+        return branches[0u64]
+    }
+    let off = p.kids.len().to_u32()
+    for i: u64 in 0..branches.len() {
+        p.kids.push(branches[i])
+    }
+    qp_push(mut p, QNode { kind: Q_OR, a: off, b: branches.len().to_u32() })
+}
+
+priv fn extract_unique_trigrams(lower: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new()
+    if lower.len < 3u64 {
+        return out
+    }
+    let limit = lower.len - 2u64
+    let i: u64 = 0u64
+    while i < limit && out.len() < 32u64 {
+        let t = (lower[i].to_u32() << 16u32) | (lower[i + 1u64].to_u32() << 8u32) | lower[i + 2u64].to_u32()
+        let dup = false
+        for j: u64 in 0..out.len() {
+            if out[j] == t { dup = true; break }
+        }
+        if !dup {
+            out.push(t)
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn compile_atom_one(raw: str, quoted: bool, case_mode: u8, field: u8, mut atoms: Vec<CompiledAtom>) -> u32 fails { QueryError } {
+    if quoted {
+        let cs = if case_mode == CASE_YES {
+            true
+        } else if case_mode == CASE_NO {
+            false
+        } else {
+            has_ascii_upper_str(raw)
+        }
+        let raw_b = std.bytes.of_str(raw)
+        let low_b = lower_ascii_str_vec(raw)
+        let tris = extract_unique_trigrams(low_b.view_of())
+        let id = atoms.len().to_u32()
+        atoms.push(CompiledAtom {
+            field,
+            kind: AtomKind.Substr { raw: move raw_b, lower: move low_b, case_sens: cs, trigrams: move tris },
+        })
+        return id
+    }
+    let cs = if case_mode == CASE_YES {
+        true
+    } else if case_mode == CASE_NO {
+        false
+    } else {
+        has_ascii_upper_regex(raw)
+    }
+    let compiled = compile_pattern(raw, cs) catch {
+        err => fail QueryError.Regex { msg: regex_error_msg(err) },
+    }
+    let id = atoms.len().to_u32()
+    match compiled {
+        CompiledPattern.Literal { raw: rb, lower: lb, case_sens } => {
+            let tris = extract_unique_trigrams(lb.view_of())
+            atoms.push(CompiledAtom {
+                field,
+                kind: AtomKind.Substr { raw: move rb, lower: move lb, case_sens, trigrams: move tris },
+            })
+        },
+        CompiledPattern.Regex { rx } => {
+            atoms.push(CompiledAtom {
+                field,
+                kind: AtomKind.Regex { rx: move rx },
+            })
+        },
+    }
+    id
+}
+
+priv fn lower_ascii_str_vec(s: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(s.len())
+    for i: u64 in 0..s.len() {
+        out.push(fold_ascii(s.byte(i)))
+    }
+    out
+}
+
+priv fn lower_tree(
+    src_nodes: [QNode],
+    src_kids: [u32],
+    raw_atoms: [RawAtom],
+    id: u32,
+    case_mode: u8,
+    mut dst_nodes: Vec<QNode>,
+    mut dst_kids: Vec<u32>,
+    mut atoms: Vec<CompiledAtom>,
+) -> u32 fails { QueryError } {
+    let n = src_nodes[id.to_u64()]
+    if n.kind == Q_CONST_TRUE || n.kind == Q_CONST_FALSE || n.kind == Q_LANG {
+        let nid = dst_nodes.len().to_u32()
+        dst_nodes.push(n)
+        return nid
+    }
+    if n.kind == Q_NOT {
+        let sub = lower_tree(src_nodes, src_kids, raw_atoms, n.a, case_mode, mut dst_nodes, mut dst_kids, mut atoms)?
+        let sk = dst_nodes[sub.to_u64()].kind
+        if sk == Q_CONST_TRUE {
+            let nid = dst_nodes.len().to_u32()
+            dst_nodes.push(QNode { kind: Q_CONST_FALSE, a: 0u32, b: 0u32 })
+            return nid
+        }
+        if sk == Q_CONST_FALSE {
+            let nid = dst_nodes.len().to_u32()
+            dst_nodes.push(QNode { kind: Q_CONST_TRUE, a: 0u32, b: 0u32 })
+            return nid
+        }
+        let nid = dst_nodes.len().to_u32()
+        dst_nodes.push(QNode { kind: Q_NOT, a: sub, b: 0u32 })
+        return nid
+    }
+    if n.kind == Q_ATOM {
+        let ra_idx = n.a.to_u64()
+        let field = raw_atoms[ra_idx].field
+        let quoted = raw_atoms[ra_idx].quoted
+        let text = raw_atoms[ra_idx].text.clone()
+        if field == FIELD_BOTH {
+            // Expand `pat` into `OR(file:pat, content:pat)` matching Zoekt's ExpandFileContent.
+            let fa = compile_atom_one(text, quoted, case_mode, FIELD_FILE, mut atoms)?
+            let ca = compile_atom_one(text, quoted, case_mode, FIELD_CONTENT, mut atoms)?
+            let fn_id = dst_nodes.len().to_u32()
+            dst_nodes.push(QNode { kind: Q_ATOM, a: fa, b: 0u32 })
+            let cn_id = dst_nodes.len().to_u32()
+            dst_nodes.push(QNode { kind: Q_ATOM, a: ca, b: 0u32 })
+            let off = dst_kids.len().to_u32()
+            dst_kids.push(fn_id)
+            dst_kids.push(cn_id)
+            let nid = dst_nodes.len().to_u32()
+            dst_nodes.push(QNode { kind: Q_OR, a: off, b: 2u32 })
+            return nid
+        }
+        let aid = compile_atom_one(text, quoted, case_mode, field, mut atoms)?
+        let nid = dst_nodes.len().to_u32()
+        dst_nodes.push(QNode { kind: Q_ATOM, a: aid, b: 0u32 })
+        return nid
+    }
+    if n.kind == Q_AND || n.kind == Q_OR {
+        let items: Vec<u32> = Vec.new()
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = src_kids[n.a.to_u64() + i]
+            let lowered = lower_tree(src_nodes, src_kids, raw_atoms, kid, case_mode, mut dst_nodes, mut dst_kids, mut atoms)?
+            let lk = dst_nodes[lowered.to_u64()].kind
+            if n.kind == Q_AND {
+                if lk == Q_CONST_FALSE {
+                    let nid = dst_nodes.len().to_u32()
+                    dst_nodes.push(QNode { kind: Q_CONST_FALSE, a: 0u32, b: 0u32 })
+                    return nid
+                }
+                if lk != Q_CONST_TRUE {
+                    items.push(lowered)
+                }
+            } else {
+                if lk == Q_CONST_TRUE {
+                    let nid = dst_nodes.len().to_u32()
+                    dst_nodes.push(QNode { kind: Q_CONST_TRUE, a: 0u32, b: 0u32 })
+                    return nid
+                }
+                if lk != Q_CONST_FALSE {
+                    items.push(lowered)
+                }
+            }
+        }
+        if items.is_empty() {
+            let k = if n.kind == Q_AND { Q_CONST_TRUE } else { Q_CONST_FALSE }
+            let nid = dst_nodes.len().to_u32()
+            dst_nodes.push(QNode { kind: k, a: 0u32, b: 0u32 })
+            return nid
+        }
+        if items.len() == 1u64 {
+            return items[0u64]
+        }
+        let off = dst_kids.len().to_u32()
+        for i: u64 in 0..items.len() {
+            dst_kids.push(items[i])
+        }
+        let nid = dst_nodes.len().to_u32()
+        dst_nodes.push(QNode { kind: n.kind, a: off, b: items.len().to_u32() })
+        return nid
+    }
+    let nid = dst_nodes.len().to_u32()
+    dst_nodes.push(QNode { kind: Q_CONST_FALSE, a: 0u32, b: 0u32 })
+    nid
+}
+
+priv fn collect_positive(nodes: [QNode], kids: [u32], id: u32, mut pos_atoms: Vec<u32>) {
+    let n = nodes[id.to_u64()]
+    if n.kind == Q_NOT || n.kind == Q_CONST_TRUE || n.kind == Q_CONST_FALSE || n.kind == Q_LANG {
+        return ()
+    }
+    if n.kind == Q_ATOM {
+        pos_atoms.push(n.a)
+        return ()
+    }
+    if n.kind == Q_AND || n.kind == Q_OR {
+        for i: u64 in 0..n.b.to_u64() {
+            collect_positive(nodes, kids, kids[n.a.to_u64() + i], mut pos_atoms)
+        }
+    }
+}
+
+priv fn collect_top_repos(nodes: [QNode], kids: [u32], atoms: [CompiledAtom], id: u32, mut out: Vec<u32>) {
+    let n = nodes[id.to_u64()]
+    if n.kind == Q_ATOM {
+        if atoms[n.a.to_u64()].field == FIELD_REPO {
+            out.push(n.a)
+        }
+        return ()
+    }
+    if n.kind == Q_AND {
+        for i: u64 in 0..n.b.to_u64() {
+            collect_top_repos(nodes, kids, atoms, kids[n.a.to_u64() + i], mut out)
+        }
+    }
+}
+
+pub fn parse_query(input: str) -> CompiledQuery fails { QueryError } {
+    let toks = tokenize(input)?
+    if toks.is_empty() {
+        fail QueryError.Parse { msg: "empty query" }
+    }
+    let p = QParser {
+        toks: move toks,
+        pos: 0u64,
+        depth: 0u32,
+        in_not: 0u32,
+        case_mode: CASE_AUTO,
+        nodes: Vec.new(),
+        kids: Vec.new(),
+        raw_atoms: Vec.new(),
+    }
+    let raw_root = qp_parse_or(mut p)?
+    if p.pos < p.toks.len() {
+        fail QueryError.Parse { msg: "unexpected ')' or trailing token" }
+    }
+    let nodes: Vec<QNode> = Vec.new()
+    let kids: Vec<u32> = Vec.new()
+    let atoms: Vec<CompiledAtom> = Vec.new()
+    let root = lower_tree(p.nodes.view_of(), p.kids.view_of(), p.raw_atoms.view_of(), raw_root, p.case_mode, mut nodes, mut kids, mut atoms)?
+    let positive_atoms: Vec<u32> = Vec.new()
+    collect_positive(nodes.view_of(), kids.view_of(), root, mut positive_atoms)
+    let top_repo_atoms: Vec<u32> = Vec.new()
+    collect_top_repos(nodes.view_of(), kids.view_of(), atoms.view_of(), root, mut top_repo_atoms)
+    CompiledQuery {
+        nodes: move nodes,
+        kids: move kids,
+        atoms: move atoms,
+        root,
+        positive_atoms: move positive_atoms,
+        top_repo_atoms: move top_repo_atoms,
+    }
+}

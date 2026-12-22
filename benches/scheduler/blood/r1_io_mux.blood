@@ -1,0 +1,116 @@
+namespace bench.sched;
+
+// One main-thread poller keeps all N loopback pairs live. Allow 2*N + 64
+// open files so the listener, poller and runtime also have descriptors.
+const R1_LISTENER: u64 = std.u64.MAX - 1
+
+linear struct SocketPair {
+    tx: std.os.Fd,
+    rx: std.os.Fd,
+    input: std.bytes.Bytes,
+}
+
+fn r1_close(move pairs: Vec<SocketPair>) needs { std.sys.Net } {
+    for pair in move pairs {
+        let SocketPair { tx, rx, .. } = move pair
+        std.sys.Net.close_quiet(move tx)
+        std.sys.Net.close_quiet(move rx)
+    }
+}
+
+fn r1_wait(mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>) needs { std.sys.Poll } fails { std.sys.IoError } {
+    while std.sys.Poll.wait(mut poll, mut events, .Some(5_000_000_000))? == 0 {
+        if !poll.was_interrupted() { fail std.sys.io(.TimedOut, "poll") }
+    }
+}
+
+fn r1_pair(listener: std.os.Fd, port: u16, i: u64, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>) -> SocketPair
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let started = std.sys.Net.connect_start(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f00_0001), port))?
+    let (tx, pending): (std.os.Fd, bool) = match move started {
+        .Connected { fd } => (move fd, false),
+        .InProgress { fd } => (move fd, true),
+    }
+    errdefer std.sys.Net.close_quiet(move tx)
+    let token = std.sys.Token { raw: i }
+    if pending {
+        std.sys.Poll.register_fd(mut poll, tx.borrow(), token, std.sys.Interest.of(.Writable))?
+    }
+    let connected = !pending
+    let ready = false
+    while !connected || !ready {
+        r1_wait(mut poll, mut events)?
+        for ev in events {
+            if ev.token.raw == R1_LISTENER { ready = true }
+            if ev.token.raw == i && !connected {
+                std.sys.Net.connect_finish(tx)?
+                std.sys.Poll.deregister_fd(mut poll, tx.borrow())?
+                connected = true
+            }
+        }
+    }
+    let rx = std.sys.Net.accept_nonblocking(listener)?
+    errdefer std.sys.Net.close_quiet(move rx)
+    std.sys.Poll.register_fd(mut poll, rx.borrow(), token, std.sys.Interest.of(.Readable))?
+    SocketPair { tx: move tx, rx: move rx, input: std.bytes.Bytes.with_capacity(8) }
+}
+
+// TCP may split a token. Leave partial bytes in this pair until the next
+// level-triggered read event and never count an incomplete token.
+fn r1_read(mut pair: SocketPair) -> Option<u64> needs { std.sys.Net } fails { std.sys.IoError } {
+    let left = 8 - pair.input.len()
+    let n = std.sys.Net.recv_upto(pair.rx, mut pair.input, left) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return .None,
+        _ => ?,
+    }
+    if n == 0 { fail std.sys.io(.UnexpectedEof, "recv") }
+    if n < left { return .None }
+    let reader = std.bytes.Reader.new(pair.input.view_of())
+    let token = reader.u64_le() ?? 0
+    pair.input.clear()
+    .Some(token)
+}
+
+fn r1_io_mux(n: u64, rounds: u64) -> Metrics needs { std.sys.Poll, std.sys.Net, CpuClock } fails { std.sys.IoError } {
+    if std.os.windows() { fail std.sys.io_of(std.os.ENOSYS, "r1") }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f00_0001), 0), std.sys.ListenOptions { backlog: 16 })?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let port = std.sys.Net.local_port(listener)?
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let pairs: Vec<SocketPair> = Vec.with_capacity(n)
+    defer r1_close(move pairs)
+    std.sys.Poll.register_fd(mut poll, listener.borrow(), std.sys.Token { raw: R1_LISTENER }, std.sys.Interest.of(.Readable))?
+    for i in 0..n {
+        let pair = r1_pair(listener, port, i, mut poll, mut events)?
+        pairs.push_linear(move pair)
+    }
+    std.sys.Poll.deregister_fd(mut poll, listener.borrow())?
+
+    let total = Tally {}
+    let bytes: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    let mark = Mark.begin()
+    for r in 0..rounds {
+        let base = r * n + 1
+        for i in 0..n {
+            std.bytes.store_u64_le_slice(mut bytes, 0, base + i)
+            std.sys.Net.send(pairs[i].tx, bytes)?
+        }
+        let received: u64 = 0
+        while received < n {
+            r1_wait(mut poll, mut events)?
+            for ev in events {
+                let i = ev.token.raw
+                if i >= n || ev.error { fail std.sys.io(.Invalid, "poll event") }
+                if r1_read(mut pairs[i])? is .Some(token) {
+                    if token != base + i { fail std.sys.io(.Invalid, "token") }
+                    total.add(token)
+                    received += 1
+                }
+            }
+        }
+    }
+    mark.finish(n * rounds, total.checksum())
+}

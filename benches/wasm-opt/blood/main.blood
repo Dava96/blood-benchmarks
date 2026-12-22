@@ -1,0 +1,203 @@
+/// `bwasmopt` CLI: validate, strip, or optimize WebAssembly binaries.
+namespace bwasmopt
+
+@derive(Copy, Eq)
+@repr(u8)
+enum Mode {
+    Auto,
+    Validate,
+    Strip,
+    StripValidate,
+    Opt,
+}
+
+pub fn validate_bytes(data: [u8]) fails { WasmError } {
+    let _ = decode_and_validate(data, ValidateMode.CheckOnly)?
+}
+
+pub fn optimize_bytes(data: [u8], cfg: OptConfig) -> std.bytes.Bytes fails { WasmError } {
+    let vmode: ValidateMode = if cfg.dce {
+        ValidateMode.CollectDce
+    } else if cfg.strip_nop || cfg.fold_const || cfg.fold_drop {
+        ValidateMode.CollectSpans
+    } else {
+        ValidateMode.CheckOnly
+    }
+    let vm: ValidatedModule = decode_and_validate(data, vmode)?
+    let plan: DcePlan = compute_dce(vm, cfg.dce)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len())
+    encode_module(data, vm, plan, cfg, mut out)?
+    out
+}
+
+fn write_file_fast(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Truncate)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+fn print_usage() needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage: bwasmopt validate <in.wasm>")
+    std.sys.Stdio.eprintln("       bwasmopt strip [--validate] <in.wasm> -o <out.wasm>")
+    std.sys.Stdio.eprintln("       bwasmopt [opt|-O1|-O2|-O3|-Os|-Oz] [--no-dce] [--no-fold] [--no-nop] [--keep-custom] <in.wasm> -o <out.wasm>")
+    std.sys.Stdio.eprintln("")
+    std.sys.Stdio.eprintln("note: -O1, -O2, -O3, -Os, and -Oz all alias the Wave 0 core pass pipeline")
+    std.sys.Stdio.eprintln("      (strip custom sections, unreachable-function DCE, nop removal, i32.const folding/drop).")
+    std.sys.Stdio.eprintln("      opt and `strip --validate` always validate the full module before rewriting.")
+}
+
+fn report_wasm_err(msg: str, at: u64) needs { std.sys.Stdio } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64)
+    b.push_str("error: ")
+    b.push_str(msg)
+    b.push_str(" (at offset ")
+    b.push_u64(at)
+    b.push_str(")")
+    std.sys.Stdio.eprintln(b.to_str() ?? msg)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args: Vec<str> = std.os.args()
+        if args.len() == 0 {
+            print_usage()
+            return 2
+        }
+
+        let mode: Mode = Mode.Auto
+        let cfg: OptConfig = opt_config_o2()
+        let has_in: bool = false
+        let in_idx: u64 = 0
+        let has_out: bool = false
+        let out_idx: u64 = 0
+
+        let i: u64 = 0
+        while i < args.len() {
+            let a: str = args[i]
+            if a == "-h" || a == "--help" {
+                print_usage()
+                return 0
+            } else if a == "--version" || a == "-V" {
+                std.sys.Stdio.eprintln("bwasmopt 0.1.0")
+                return 0
+            } else if a == "validate" || a == "--validate" {
+                mode = match mode {
+                    Mode.Auto => Mode.Validate,
+                    Mode.Strip => Mode.StripValidate,
+                    _ => mode,
+                }
+            } else if a == "strip" || a == "--strip" {
+                if mode == Mode.Opt {
+                    std.sys.Stdio.eprintln("error: cannot combine strip with opt/-O flags")
+                    return 2
+                }
+                mode = match mode {
+                    Mode.Validate | Mode.StripValidate => Mode.StripValidate,
+                    _ => Mode.Strip,
+                }
+                cfg = opt_config_strip()
+            } else if a == "opt" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz" {
+                if mode == Mode.Strip || mode == Mode.StripValidate {
+                    std.sys.Stdio.eprintln("error: cannot combine strip with opt/-O flags")
+                    return 2
+                }
+                mode = Mode.Opt
+            } else if a == "--no-dce" {
+                cfg.dce = false
+            } else if a == "--no-fold" {
+                cfg.fold_const = false
+                cfg.fold_drop = false
+            } else if a == "--no-nop" {
+                cfg.strip_nop = false
+            } else if a == "--keep-custom" {
+                cfg.strip_custom = false
+            } else if a == "-o" || a == "--output" {
+                i += 1
+                if i >= args.len() {
+                    std.sys.Stdio.eprintln("error: missing argument for -o")
+                    return 2
+                }
+                has_out = true
+                out_idx = i
+            } else if a.starts_with("-") {
+                std.sys.Stdio.eprintln("error: unknown option: $a")
+                return 2
+            } else if !has_in {
+                has_in = true
+                in_idx = i
+            } else {
+                std.sys.Stdio.eprintln("error: unexpected positional argument: $a")
+                return 2
+            }
+            i += 1
+        }
+
+        if !has_in {
+            print_usage()
+            return 2
+        }
+        if mode == Mode.Auto {
+            mode = if has_out { Mode.Opt } else { Mode.Validate }
+        }
+
+        let in_path: str = args[in_idx]
+        let data: Vec<u8> = try { std.sys.Fs.read(in_path)? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: failed to read input file")
+                return 2
+            },
+        }
+
+        if mode == Mode.Validate {
+            return try {
+                validate_bytes(data)?
+                0
+            } catch {
+                WasmError { msg, at } => {
+                    report_wasm_err(msg, at)
+                    1
+                },
+            }
+        }
+
+        if !has_out {
+            std.sys.Stdio.eprintln("error: missing -o <out.wasm>")
+            return 2
+        }
+
+        let out: std.bytes.Bytes = try {
+            if mode == Mode.Strip {
+                strip_bytes_fast(data)?
+            } else {
+                optimize_bytes(data, cfg)?
+            }
+        } catch {
+            WasmError { msg, at } => {
+                report_wasm_err(msg, at)
+                return 1
+            },
+        }
+
+        try {
+            write_file_fast(args[out_idx], out)?
+            0
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: failed to write output file")
+                2
+            },
+        }
+    }
+}
+
+/// Pure zero-host self-check entry for `--target wasm32` compilation smoke test.
+pub fn wasm_self_check() -> u8 {
+    let sample: [u8; 8] = b"\x00asm\x01\x00\x00\x00"
+    let cfg: OptConfig = opt_config_o2()
+    try {
+        let out: std.bytes.Bytes = optimize_bytes(sample, cfg)?
+        if out.len() == 8 { 0 } else { 1 }
+    } catch {
+        WasmError { .. } => 1,
+    }
+}

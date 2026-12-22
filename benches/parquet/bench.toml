@@ -1,0 +1,130 @@
+[benchmark]
+name = "parquet"
+title = "Apache Parquet columnar reader (bparquet)"
+category = "columnar-storage"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+ffi_allowed = false
+description = "Self-contained, zero-unsafe, zero-FFI Apache Parquet 1.0/2.0 columnar reader in Blood 0.0.12 (TCompactProtocol, UNCOMPRESSED/SNAPPY/ZSTD/GZIP, PLAIN/PLAIN_DICTIONARY/RLE_DICTIONARY/DELTA_BINARY_PACKED, definition-level null bitmaps, bounded-memory DoS hardening, sound row-group min/max statistics pruning with TYPE_DEFINED_ORDER/unsigned/NaN guards, SWAR bit-packed dictionary equality pushdown for bw=1,2,4,5,7 with duplicate-dict fallback, and late-materialized selection-bitset aggregation), benchmarked head-to-head against upgraded safe Rust arrow-rs (parquet 54.3.1, #![forbid(unsafe_code)]) and DuckDB 1.5.5 (1T)."
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_compiler_sha256 = "bd5cb66b7e101581b4f991ec1015257593346caaf5bab3ca82c5dba7c9f4b99e"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+c_compiler = "Ubuntu clang version 18.1.3 (1ubuntu1)"
+rustc_version = "rustc 1.100.1 (20ddd0171 2026-11-25)"
+rustflags = "-C target-cpu=x86-64-v3"
+rust_parquet_version = "54.3.1"
+rust_arrow_version = "54.3.1"
+rust_bytes_version = "1.12.2"
+rust_snap_version = "1.1.2"
+rust_zstd_sys_version = "2.2.0+zstd.1.6.0"
+rust_zmm_instructions = 52
+rust_zmm_note = "All 52 %zmm instructions are in crc32fast::specialized::pclmulqdq::calculate_avx512 (runtime-dispatched AVX-512 CRC32 used only for GZIP/CRC)."
+duckdb_version = "v1.5.5 (Variegata) d8cdaa33fd"
+duckdb_zmm_instructions = 0
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux 6.12.115 x86_64, AVX-512 capable)"
+locale = "C"
+pmu_counters = "available (perf_event_paranoid=1; instructions:u, cycles:u, branch-misses:u, IPC)"
+pinning = "taskset -c 2"
+allocators = "Blood default zero-RC 24B buffers (libc.so.6) vs Rust glibc 2.39 malloc (plus GLIBC_TUNABLES tuned row) vs DuckDB BufferManager/glibc 2.39"
+
+[build.blood_release]
+package_dir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db ../.blood-db build --release bparquet.main -o ../out/bparquet-rel"
+binary = "out/bparquet-rel"
+flags = "--release"
+
+[build.blood_thinlto]
+package_dir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db ../.blood-db build --release --lto=thin bparquet.main -o ../out/bparquet-thin"
+binary = "out/bparquet-thin"
+flags = "--release --lto=thin"
+
+[rivals.rust_arrow_rs]
+language = "Rust"
+dir = "rust"
+crate = "parquet 54.3.1 + arrow-{array,arith,ord,select,schema} 54.3.1 + bytes 1.12.2"
+build = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release"
+binary = "rust/target/release/rparquet"
+
+[rivals.duckdb_1t]
+language = "C++"
+version = "v1.5.5 (Variegata) d8cdaa33fd"
+threads = 1
+flags = "SET threads=1; -noheader -csv -f queries/<query>.sql"
+
+[corpus]
+generator = "DuckDB v1.5.5 deterministic SQL (queries/generate.sql)"
+rows = 10000000
+row_groups = 10
+uncompressed_bytes = 274356482
+uncompressed_sha256 = "872a33ed33c243ef1a1de1c9b6c8171081eba00ab9b95df31232a822fe296a17"
+snappy_bytes = 145861180
+snappy_sha256 = "fe8a032ac72a2491c42dd9a889193d744d579959d6a88efa891fce7beaf6bfc5"
+zstd_bytes = 36508908
+zstd_sha256 = "be47edd153ec769e00ff59e22cdf7056d4b9c912e568a6de405a898f9add9291"
+
+[[workload]]
+name = "sum_uncompressed"
+file = "data/trips_uncompressed.parquet"
+args = ["sum", "--col", "amount_cents", "data/trips_uncompressed.parquet"]
+expected_blake3 = "83bbc799ba8eae13ffc6183771f41b56a9d324d09c86ae54fc85b0653b6d94e9"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "sum_snappy"
+file = "data/trips_snappy.parquet"
+args = ["sum", "--col", "amount_cents", "data/trips_snappy.parquet"]
+expected_blake3 = "83bbc799ba8eae13ffc6183771f41b56a9d324d09c86ae54fc85b0653b6d94e9"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "sum_zstd"
+file = "data/trips_zstd.parquet"
+args = ["sum", "--col", "amount_cents", "data/trips_zstd.parquet"]
+expected_blake3 = "83bbc799ba8eae13ffc6183771f41b56a9d324d09c86ae54fc85b0653b6d94e9"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "filter_agg_snappy"
+file = "data/trips_snappy.parquet"
+args = ["filter-sum", "--query", "q1", "data/trips_snappy.parquet"]
+expected_blake3 = "c79930ab9cdaf46b288e0864fea32e2b3fa3a1e8b76c8ddf575e93f6aab4e85e"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "filter_agg_zstd"
+file = "data/trips_zstd.parquet"
+args = ["filter-sum", "--query", "q1", "data/trips_zstd.parquet"]
+expected_blake3 = "c79930ab9cdaf46b288e0864fea32e2b3fa3a1e8b76c8ddf575e93f6aab4e85e"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "info"
+file = "data/trips_snappy.parquet"
+args = ["info", "data/trips_snappy.parquet"]
+expected_blake3 = "b41c30d67a1d64c4ca5f7bf9b6fb8fa2c2faa83315f88f046e14a79cee7c705c"
+runs = 10
+warmup = 3
+order = "abba"
+
+[bbench]
+receipt = "../../results/v0.0.12/parquet.json"
+flags = ["--hw", "--max-load", "4.0", "--lock", "--order", "abba", "--runs", "10", "--warmup", "3"]
+pin = "taskset -c 2"

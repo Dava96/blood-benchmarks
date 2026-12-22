@@ -1,0 +1,386 @@
+/// Unit and integration tests for `bsvg`.
+namespace bsvg
+
+fn expect(cond: bool, msg: str) fails { std.Malformed } {
+    if !cond {
+        fail std.Malformed { at: msg.len() }
+    }
+}
+
+fn approx(a: f64, b: f64, eps: f64) -> bool {
+    std.f64.abs(a - b) <= eps
+}
+
+priv fn px_at(c: Canvas, x: u64, y: u64) -> u32 {
+    std.bytes.load_u32_le(c.pixels, (y * c.width + x) << 2)
+}
+
+priv fn render_svg_test(data: [u8], req_w: u64, req_h: u64, bg_premul: u32) -> Canvas fails { std.Malformed } {
+    let ctx = svg_context_new()
+    let vp = match probe_svg_viewport(data, req_w, req_h, mut ctx.attrs) {
+        .Ok(v) => v
+        .Err(_) => fail std.Malformed { at: 1 }
+    }
+    let canvas = match canvas_try_new(vp.width, vp.height) {
+        .Ok(c) => c
+        .Err(_) => fail std.Malformed { at: 2 }
+    }
+    render_svg_into(data, vp, bg_premul, bg_premul != 0, mut canvas, mut ctx)
+    canvas
+}
+
+test "named color table is strictly sorted and complete" {
+    for i in 1..NAMED_NAMES.len() {
+        let prev = NAMED_NAMES[i - 1]
+        let curr = NAMED_NAMES[i]
+        let cmp = span_cmp_ascii_lower(prev, Span { start: 0, end: prev.len() }, curr)
+        expect(cmp < 0, "table unsorted")?
+    }
+    let s1 = "CornflowerBlue"
+    let c1 = parse_color(s1, Span { start: 0, end: s1.len() })
+    assert(c1 == .Some(rgba(0x64, 0x95, 0xED, 255)))
+    let s2 = "#f0a"
+    let c2 = parse_color(s2, Span { start: 0, end: s2.len() })
+    assert(c2 == .Some(rgba(0xFF, 0x00, 0xAA, 255)))
+    let s3 = "rgb(100%, 50%, 0%)"
+    let c3 = parse_color(s3, Span { start: 0, end: s3.len() })
+    assert(c3 == .Some(rgba(255, 128, 0, 255)))
+    let s4 = "none"
+    assert(parse_paint(s4, Span { start: 0, end: s4.len() }) == .Some(.None))
+    let s5 = "currentColor"
+    assert(parse_paint(s5, Span { start: 0, end: s5.len() }) == .Some(.CurrentColor))
+}
+
+test "xml scanner skips pi, doctype, comments and parses entities" {
+    let doc = "<?xml version=\"1.0\"?><!DOCTYPE svg PUBLIC \"x\" \"y\"><!-- hi --><svg a=\"1 &amp; &#65; &#x42;\"><g/></svg>"
+    let cur = xml_cursor_new()
+    let attrs: Vec<XmlAttr> = []
+    let t1 = xml_next(doc, mut cur, mut attrs)
+    expect(t1 is .Open { .. }, "svg open")?
+    expect(attrs.len() == 1, "one attr")?
+    let dec: Vec<u8> = []
+    decode_entities_into(doc, attrs[0].val, mut dec)
+    expect(span_eq(dec.view_of(), Span { start: 0, end: dec.len() }, "1 & A B"), "entity decode")?
+    let t2 = xml_next(doc, mut cur, mut attrs)
+    match t2 {
+        .Open { name, self_close, raw_start: _, raw_end: _ } => {
+            expect(span_eq(doc, name, "g") && self_close, "g self close")?
+        }
+        .Close { .. } => expect(false, "expected open")?
+        .Eof => expect(false, "expected open")?
+    }
+    let t3 = xml_next(doc, mut cur, mut attrs)
+    expect(t3 is .Close { .. }, "svg close")?
+    let t4 = xml_next(doc, mut cur, mut attrs)
+    expect(t4 is .Eof, "eof")?
+}
+
+test "path d parser handles compact numbers, implicit commands, and arc flags" {
+    let d = "M10-20.5.5-1h5v-3a5 5 0 0110 0c1 2 3 4 5 6s2 1 4 0q1 2 3 0t2 0z"
+    let p = path_buf_new(32)
+    parse_path_d(d, Span { start: 0, end: d.len() }, mut p)
+    expect(p.cmds.len() >= 10, "parsed commands")?
+    match p.cmds[0] {
+        .Move { x, y } => expect(approx(x, 10.0, 1e-9) && approx(y, -20.5, 1e-9), "move")?
+        .Line { .. } => expect(false, "expected move")?
+        .Quad { .. } => expect(false, "expected move")?
+        .Cubic { .. } => expect(false, "expected move")?
+        .Close => expect(false, "expected move")?
+    }
+    let d2 = "M0 0a5 5 0 0110 0"
+    parse_path_d(d2, Span { start: 0, end: d2.len() }, mut p)
+    expect(p.cmds.len() == 3, "semicircle = move + 2 cubics")?
+    match p.cmds[2] {
+        .Cubic { c1x: _, c1y: _, c2x: _, c2y: _, x, y } => {
+            expect(approx(x, 10.0, 1e-6) && approx(y, 0.0, 1e-6), "arc end")?
+        }
+        .Move { .. } => expect(false, "expected cubic")?
+        .Line { .. } => expect(false, "expected cubic")?
+        .Quad { .. } => expect(false, "expected cubic")?
+        .Close => expect(false, "expected cubic")?
+    }
+}
+
+test "transforms compose and invert accurately" {
+    let s = "translate(10, 20) rotate(90) scale(2, 3)"
+    let tf = parse_transform(s, Span { start: 0, end: s.len() })
+    let q = tf.apply(1.0, 0.0)
+    expect(approx(q.x, 10.0, 1e-9) && approx(q.y, 22.0, 1e-9), "apply")?
+    let .Some(inv) = tf.invert() else { expect(false, "invertible")?; return }
+    let back = inv.apply(q.x, q.y)
+    expect(approx(back.x, 1.0, 1e-9) && approx(back.y, 0.0, 1e-9), "roundtrip")?
+}
+
+test "rasterizer exact winding nonzero vs evenodd and clipping" {
+    let svg = "<svg width=\"16\" height=\"16\"><path d=\"M2 2H14V14H2ZM5 5H11V11H5Z\" fill=\"#ff0000\" fill-rule=\"evenodd\"/></svg>"
+    let c = render_svg_test(svg, 0, 0, 0)?
+    expect(px_at(c, 3, 3) == 0xFF00_00FF, "ring filled")?
+    expect(px_at(c, 8, 8) == 0, "hole empty")?
+    expect(px_at(c, 0, 0) == 0, "outside empty")?
+
+    let svg_nz = "<svg width=\"16\" height=\"16\"><path d=\"M2 2H14V14H2ZM5 5H11V11H5Z\" fill=\"#00ff00\" fill-rule=\"nonzero\"/></svg>"
+    let c_nz = render_svg_test(svg_nz, 0, 0, 0)?
+    expect(px_at(c_nz, 8, 8) == 0xFF00_FF00, "nonzero filled")?
+
+    let svg_clip = "<svg width=\"8\" height=\"8\"><rect x=\"-10\" y=\"-10\" width=\"30\" height=\"30\" fill=\"#0000ff\"/></svg>"
+    let c_clip = render_svg_test(svg_clip, 0, 0, 0)?
+    expect(px_at(c_clip, 0, 0) == 0xFFFF_0000 && px_at(c_clip, 7, 7) == 0xFFFF_0000, "clipped fill")?
+}
+
+test "linear gradient, inline style, display/visibility, and use href" {
+    let svg = "<svg width=\"10\" height=\"2\" viewBox=\"0 0 10 2\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#000\"/><stop offset=\"1\" stop-color=\"#fff\"/></linearGradient><rect id=\"r\" width=\"10\" height=\"2\" style=\"fill:url(#g)\"/></defs><use href=\"#r\" x=\"0\" y=\"0\"/><g display=\"none\"><rect width=\"10\" height=\"2\" fill=\"red\" visibility=\"visible\"/></g><g visibility=\"hidden\"><rect width=\"10\" height=\"2\" fill=\"blue\"/></g></svg>"
+    let c = render_svg_test(svg, 0, 0, 0)?
+    let left_r = px_at(c, 0, 0) & 0xFF
+    let right_r = px_at(c, 9, 0) & 0xFF
+    expect(left_r < 30 && right_r > 225, "gradient ramp")?
+}
+
+test "png encoder emits valid signature and IHDR/IDAT/IEND round-trip" {
+    let svg = "<svg width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"#123456\"/></svg>"
+    let c = render_svg_test(svg, 0, 0, 0)?
+    let png1 = match encode_png(c, 1, true) {
+        .Ok(b) => b
+        .Err(_) => { expect(false, "png1 encode")?; [] }
+    }
+    expect(png1.len() > 40, "png1 non-empty")?
+    expect(png1[0] == 137 && png1[1] == 80 && png1[2] == 78 && png1[3] == 71, "png sig")?
+    let png0 = match encode_png(c, 0, false) {
+        .Ok(b) => b
+        .Err(_) => { expect(false, "png0 encode")?; [] }
+    }
+    expect(png0.len() > 40, "png0 valid")?
+    let pos: u64 = 8 + 12 + 13
+    let idat_len = (png1[pos].to_u64() << 24) | (png1[pos + 1].to_u64() << 16) | (png1[pos + 2].to_u64() << 8) | png1[pos + 3].to_u64()
+    let idat = png1[pos + 8..pos + 8 + idat_len]
+    let iscratch = std.compress.deflate.InflateScratch.new()
+    let inflated: Vec<u8> = []
+    let opts = std.compress.deflate.Options.default()
+    let _ = try {
+        std.compress.deflate.inflate_zlib_with_scratch_into(idat, opts, mut iscratch, mut inflated)?
+    } catch {
+        std.compress.deflate.Error.Malformed => { expect(false, "inflate")?; 0u64 }
+        std.compress.deflate.Error.Truncated => { expect(false, "inflate")?; 0u64 }
+        std.compress.deflate.Error.OutputTooLarge => { expect(false, "inflate")?; 0u64 }
+        std.compress.deflate.Error.ChecksumMismatch => { expect(false, "inflate")?; 0u64 }
+        std.compress.deflate.Error.BlockLimit => { expect(false, "inflate")?; 0u64 }
+        std.compress.deflate.Error.UnsupportedDictionary => { expect(false, "inflate")?; 0u64 }
+    }
+    expect(inflated.len() == 4 * (1 + 4 * 4), "raw len")?
+}
+
+test "stroke caps, joins, and group opacity composite accurately" {
+    let svg = "<svg width=\"20\" height=\"20\"><g opacity=\"0.5\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" fill=\"#ff0000\"/><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" fill=\"#ff0000\"/></g><line x1=\"4\" y1=\"10\" x2=\"16\" y2=\"10\" stroke=\"#00ff00\" stroke-width=\"4\" stroke-linecap=\"square\"/></svg>"
+    let c = render_svg_test(svg, 0, 0, 0)?
+    // Group opacity composites overlapping rects together -> alpha ~128, not 192
+    let ga = (px_at(c, 0, 0) >> 24) & 0xFF
+    assert(ga >= 126 && ga <= 130)
+    // Square cap extends from x=4 to x=2
+    let cap_px = px_at(c, 3, 10)
+    assert(((cap_px >> 8) & 0xFF) == 255)
+}
+
+test "use cycle detection and root/mutual recursion terminate cleanly" {
+    // Self-closing <use> pointing to itself.
+    let self_use = "<svg width=\"8\" height=\"8\"><use id=\"u\" href=\"#u\"/><rect width=\"4\" height=\"4\" fill=\"#00ff00\"/></svg>"
+    let c1 = render_svg_test(self_use, 0, 0, 0)?
+    expect(px_at(c1, 1, 1) == 0xFF00_FF00, "self use")?
+
+    // Ancestor cycle with exponential-looking fan-out: must skip immediately, not 2^16.
+    let cyc = "<svg width=\"8\" height=\"8\"><g id=\"a\"><rect width=\"2\" height=\"2\" fill=\"#ff0000\"/><use href=\"#a\"/><use href=\"#a\"/></g></svg>"
+    let ctx = svg_context_new()
+    let vp = match probe_svg_viewport(cyc, 0, 0, mut ctx.attrs) {
+        .Ok(v) => v
+        .Err(_) => fail std.Malformed { at: 10 }
+    }
+    let c2 = match canvas_try_new(vp.width, vp.height) {
+        .Ok(c) => c
+        .Err(_) => fail std.Malformed { at: 11 }
+    }
+    render_svg_into(cyc, vp, 0, false, mut c2, mut ctx)
+    expect(ctx.stats.fills == 1, "cycle draws rect once")?
+    expect(ctx.visit_count < 16, "cycle bounded visits")?
+
+    // Mutual cycle a -> b -> a and root self-cycle.
+    let mutual = "<svg id=\"root\" width=\"8\" height=\"8\"><g id=\"a\"><use href=\"#b\"/></g><g id=\"b\"><use href=\"#a\"/></g><use href=\"#root\"/><rect x=\"4\" y=\"4\" width=\"2\" height=\"2\" fill=\"#0000ff\"/></svg>"
+    let c3 = render_svg_test(mutual, 0, 0, 0)?
+    expect(px_at(c3, 4, 4) == 0xFFFF_0000, "mutual cycle")?
+
+    // Non-cyclic diamond DAG (same target referenced twice) still renders both instances.
+    let diamond = "<svg width=\"8\" height=\"4\"><defs><rect id=\"d\" width=\"2\" height=\"2\" fill=\"#ff00ff\"/></defs><use href=\"#d\" x=\"0\"/><use href=\"#d\" x=\"4\"/></svg>"
+    let c4 = render_svg_test(diamond, 0, 0, 0)?
+    expect(px_at(c4, 0, 0) == 0xFFFF_00FF && px_at(c4, 4, 0) == 0xFFFF_00FF, "diamond renders both")?
+
+    // Exponential acyclic DAG (4^11 = 4.19M > MAX_ELEMENT_VISITS, depth 11 <= 16) stops at visit budget.
+    let bomb = std.bytes.Bytes.with_capacity(2048)
+    bomb.push_str("<svg width=\"4\" height=\"4\"><defs><g id=\"g0\"/>")
+    for k in 1..12 {
+        let p = k - 1
+        bomb.push_str("<g id=\"g${k}\"><use href=\"#g${p}\"/><use href=\"#g${p}\"/><use href=\"#g${p}\"/><use href=\"#g${p}\"/></g>")
+    }
+    bomb.push_str("</defs><use href=\"#g11\"/></svg>")
+    let bomb_vec = std.bytes.Bytes.into_vec(move bomb)
+    render_svg_into(bomb_vec.view_of(), vp, 0, false, mut c2, mut ctx)
+    expect(ctx.visit_count == MAX_ELEMENT_VISITS, "fan-out capped at budget")?
+}
+
+test "non-finite floats, leading-zero mantissa, and UTF-8 surrogates" {
+    // Overflowing exponents must be rejected as None.
+    let s_inf = "1e400"
+    expect(parse_f64_at(s_inf, 0, s_inf.len()) is .None, "1e400 rejected")?
+    let s_ninf = "-1e999"
+    expect(parse_f64_at(s_ninf, 0, s_ninf.len()) is .None, "-1e999 rejected")?
+
+    // Leading zeros must not consume the 18-digit mantissa budget.
+    let s_lz = "0.0000000000000000000125"
+    match parse_f64_at(s_lz, 0, s_lz.len()) {
+        .Some(pr) => expect(approx(pr.0, 1.25e-20, 1e-26), "leading zero frac")?
+        .None => expect(false, "leading zero frac some")?
+    }
+    let s_li = "000000000000000000000042.5"
+    match parse_f64_at(s_li, 0, s_li.len()) {
+        .Some(pr) => expect(approx(pr.0, 42.5, 1e-9), "leading zero int")?
+        .None => expect(false, "leading zero int some")?
+    }
+
+    // clamp_f64 returns lo on NaN.
+    let nan = 0.0 / 0.0
+    expect(clamp_f64(nan, 3.0, 10.0) == 3.0, "clamp nan -> lo")?
+
+    // Non-finite / overflowing transforms fall back to identity.
+    let t_bad1 = "translate(1, 1e400)"
+    let tf1 = parse_transform(t_bad1, Span { start: 0, end: t_bad1.len() })
+    expect(tf1.is_finite() && approx(tf1.e, 0.0, 1e-9), "bad translate -> id")?
+    let t_bad2 = "scale(1e200) scale(1e200)"
+    let tf2 = parse_transform(t_bad2, Span { start: 0, end: t_bad2.len() })
+    expect(tf2.is_finite() && approx(tf2.a, 1.0, 1e-9), "overflow scale -> id")?
+
+    // Huge/degenerate arcs and non-finite paths render safely without crashing.
+    let arc_svg = "<svg width=\"16\" height=\"16\"><path d=\"M0 0A1e200 1e200 0 1 1 10 10M0 0A1e400 5 0 0 1 10 0\" stroke=\"#fff\" fill=\"none\"/><path d=\"M-0.000001 0L0.000001 16L8 16L8 0Z\" fill=\"#00ff00\"/></svg>"
+    let ca = render_svg_test(arc_svg, 0, 0, 0)?
+    expect(px_at(ca, 4, 8) == 0xFF00_FF00, "huge arc and tiny neg-x edge")?
+
+    // Surrogate code points must not be emitted as invalid UTF-8.
+    let ent = "a&#xD800;b&#57343;c&#x41;"
+    let dec: Vec<u8> = []
+    decode_entities_into(ent, Span { start: 0, end: ent.len() }, mut dec)
+    // Invalid surrogates stay un-decoded as literal ASCII, valid &#x41; becomes 'A'.
+    expect(span_eq(dec.view_of(), Span { start: 0, end: dec.len() }, "a&#xD800;b&#57343;cA"), "surrogate rejected")?
+}
+
+test "canvas dimension limits and multi-IDAT chunking" {
+    let attrs: Vec<XmlAttr> = []
+    let huge_vb = "<svg viewBox=\"0 0 100000 100000\"/>"
+    expect(probe_svg_viewport(huge_vb, 0, 0, mut attrs) is .Err(_), "huge viewBox rejected")?
+    expect(probe_svg_viewport(huge_vb, 16, 16, mut attrs) is .Ok(_), "huge viewBox with explicit small size ok")?
+
+    let huge_wh = "<svg width=\"1e300\" height=\"1e300\"/>"
+    expect(probe_svg_viewport(huge_wh, 0, 0, mut attrs) is .Err(_), "1e300 size rejected")?
+
+    let small = "<svg width=\"4\" height=\"4\"/>"
+    // 20000x20000 RGBA = 1.6 GiB > 256 MiB cap even though each side <= 32768.
+    expect(probe_svg_viewport(small, 20000, 20000, mut attrs) is .Err(_), "over 256 MiB rejected")?
+    expect(canvas_try_new(0, 10) is .Err(_), "zero dim rejected")?
+
+    // Multi-IDAT: 600x600 stored PNG has ~1.44 MiB payload -> >= 2 IDAT chunks, each <= 1 MiB.
+    let big = match canvas_try_new(600, 600) {
+        .Ok(c) => c
+        .Err(_) => fail std.Malformed { at: 20 }
+    }
+    let png = match encode_png(big, 0, false) {
+        .Ok(b) => b
+        .Err(_) => fail std.Malformed { at: 21 }
+    }
+    let pos: u64 = 8
+    let idat_count: u64 = 0
+    while pos + 12 <= png.len() {
+        let clen = (png[pos].to_u64() << 24) | (png[pos + 1].to_u64() << 16) | (png[pos + 2].to_u64() << 8) | png[pos + 3].to_u64()
+        let is_idat = png[pos + 4] == 73 && png[pos + 5] == 68 && png[pos + 6] == 65 && png[pos + 7] == 84
+        if is_idat {
+            expect(clen <= 1024 * 1024, "idat chunk <= 1 MiB")?
+            idat_count += 1
+        }
+        pos += 12 + clen
+    }
+    expect(idat_count >= 2, "at least 2 idat chunks")?
+
+    // canvas_to_rgba8 reuses caller buffer cleanly across repeated calls.
+    let tiny = render_svg_test("<svg width=\"2\" height=\"1\"><rect width=\"1\" height=\"1\" fill=\"#ff0000\" fill-opacity=\"0.5\"/><rect x=\"1\" width=\"1\" height=\"1\" fill=\"#00ff00\"/></svg>", 0, 0, 0)?
+    let out: Vec<u8> = Vec.with_capacity_u8(64)
+    out.push(0xAA)
+    canvas_to_rgba8(tiny, mut out)
+    expect(out.len() == 8 && out[0] >= 253 && out[3] >= 126 && out[5] == 255, "rgba8 reuse first")?
+    canvas_to_rgba8(tiny, mut out)
+    expect(out.len() == 8 && out[0] >= 253 && out[5] == 255, "rgba8 reuse second")?
+}
+
+test "implicit moveto after Z and cubic flattener cap drain" {
+    // Parse-level: second subpath after Z starts at (2, 2) without explicit M.
+    let svg = "<svg width=\"20\" height=\"20\"><path d=\"M2 2L8 2L8 8Z L2 14L8 14Z\" fill=\"#ff0000\"/></svg>"
+    let c = render_svg_test(svg, 0, 0, 0)?
+    expect(px_at(c, 5, 4) == 0xFF00_00FF, "first triangle after M")?
+    expect(px_at(c, 4, 12) == 0xFF00_00FF, "second triangle after Z L")?
+
+    // Stroke-level: line after Z still strokes from (2, 2) to (2, 16).
+    let svg_s = "<svg width=\"20\" height=\"20\"><path d=\"M2 2L6 2L6 6Z L2 16\" fill=\"none\" stroke=\"#00ff00\" stroke-width=\"2\"/></svg>"
+    let cs = render_svg_test(svg_s, 0, 0, 0)?
+    expect(px_at(cs, 2, 12) == 0xFF00_FF00, "stroke after Z L")?
+
+    // Direct PathBuf (without parse_path_d): Close followed directly by Line.
+    let p = path_buf_new(16)
+    p.move_to(2.0, 2.0)
+    p.line_to(8.0, 2.0)
+    p.line_to(8.0, 8.0)
+    p.close()
+    p.line_to(2.0, 14.0)
+    p.line_to(8.0, 14.0)
+    p.close()
+    let cd = match canvas_try_new(20, 20) {
+        .Ok(cv) => cv
+        .Err(_) => fail std.Malformed { at: 30 }
+    }
+    let sc = raster_scratch_new(20, 20)
+    raster_fill_solid(mut cd, p, tf_identity(), .NonZero, 0xFF00_00FF, mut sc)
+    expect(px_at(cd, 4, 12) == 0xFF00_00FF, "direct PathBuf Z L fill")?
+
+    // Extreme cubic exceeding 4096 subdivisions (vertical oscillation in x in [4,8]) must drain
+    // remaining chords so the contour stays closed and never streaks coverage to the right edge.
+    let huge_c = "<svg width=\"32\" height=\"32\"><path d=\"M4 4C4 -1e10 4 1e10 4 28L8 28L8 4Z\" fill=\"#ff0000\"/></svg>"
+    let cc = render_svg_test(huge_c, 0, 0, 0)?
+    expect(px_at(cc, 24, 16) == 0, "capped cubic must not streak right")?
+    expect(px_at(cc, 6, 16) == 0xFF00_00FF, "capped cubic interior filled")?
+    let nf = path_buf_new(8)
+    nf.move_to(0.0, 0.0)
+    nf.line_to(1e308, 10.0)
+    nf.line_to(0.0, 10.0)
+    nf.close()
+    let cnf = match canvas_try_new(16, 16) {
+        .Ok(cv) => cv
+        .Err(_) => fail std.Malformed { at: 31 }
+    }
+    raster_fill_solid(mut cnf, nf, tf_scale(1e10, 1.0), .NonZero, 0xFF00_00FF, mut sc)
+    expect(px_at(cnf, 1, 5) == 0, "non-finite transformed path skipped")?
+}
+
+test "truncated XML and unclosed opacity groups terminate cleanly" {
+    let cases = [
+        "<svg width=\"8\" height=\"8\"><g opacity=\"0.5\"><rect width=\"4\" height=\"4\" fill=\"#ff0000\"",
+        "<svg width=\"8\" height=\"8\"><g opacity=\"0.5\"><rect width=\"4\" height=\"4\" fill=\"#ff0000\"/></g",
+        "<svg width=\"8\" height=\"8\"><!-- unclosed comment",
+        "<svg width=\"8\" height=\"8\"><path d=\"M0 0 L",
+        "<svg width=\"8\" height=\"8\"><",
+    ]
+    let ctx = svg_context_new()
+    for doc in cases {
+        let vp = match probe_svg_viewport(doc, 8, 8, mut ctx.attrs) {
+            .Ok(v) => v
+            .Err(_) => fail std.Malformed { at: 40 }
+        }
+        let c = match canvas_try_new(vp.width, vp.height) {
+            .Ok(cv) => cv
+            .Err(_) => fail std.Malformed { at: 41 }
+        }
+        render_svg_into(doc, vp, 0, false, mut c, mut ctx)
+        expect(ctx.layers.len() == 0, "layers unwound")?
+        expect(ctx.ancestor_starts.len() == 0, "ancestors unwound")?
+    }
+}

@@ -1,0 +1,117 @@
+[benchmark]
+name = "compile-time"
+title = "Cross-Language Compile-Time & Workflow Suite — Blood vs Rust, C, Go"
+category = "tooling"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+blood_version = "0.0.17"
+cpu_target = "x86-64-v3"
+status = "on-disk"
+description = "Self-contained cross-language compile-time, incremental edit, peak compile RSS, binary size, and single-core runtime suite comparing zero-unsafe Blood against Rust (rustc and cargo), C (clang), and Go across 5 matched workloads (hello, sieve, mandelbrot, nbody, heapsort) and 7 isolated-cache workflows."
+
+[scope]
+role = "per-release cross-language source of truth"
+companion = "anomalyco/blood:bench/compiler-perf (fast Blood-vs-Blood per-PR regression ratchet)"
+optional_omitted_rivals = ["silk", "rattle"]
+notes = "Optional silk and rattle rivals are intentionally omitted so this suite depends only on standard publicly available toolchains (blood, rustc/cargo, clang, go)."
+
+[rivals.rustc]
+language = "rust"
+dev_flags = ["--edition=2024"]
+release_flags = ["--edition=2024", "-O", "-C", "target-cpu=x86-64-v3"]
+check_flags = ["--edition=2024", "--emit=metadata"]
+supports_warm = false
+
+[rivals.cargo]
+language = "rust"
+dev_flags = ["build", "--quiet", "--offline"]
+release_flags = ["build", "--quiet", "--offline", "--release"]
+check_flags = ["check", "--quiet", "--offline"]
+release_rustflags = "-C target-cpu=x86-64-v3"
+supports_warm = true
+
+[rivals.clang]
+language = "c"
+dev_flags = ["-O0", "-lm"]
+release_flags = ["-O3", "-march=x86-64-v3", "-lm"]
+check_flags = ["-fsyntax-only"]
+supports_warm = false
+
+[rivals.go]
+language = "go"
+release_flags = ["build"]
+release_env = { GOAMD64 = "v3" }
+supports_warm = true
+notes = "Go has no separate dev-vs-release compile mode or standalone type-check-only flag without codegen."
+
+[runner]
+command = "sh benches/compile-time/run.sh"
+script = "benches/compile-time/run.py"
+default_compile_runs = 3
+default_runtime_runs = 5
+default_core = 2
+schema = "blood-compile-time.v1"
+cache_isolation = ["--db", "BLOOD_CACHE_DIR", "BLOOD_OBJ_CACHE", "CARGO_TARGET_DIR", "GOCACHE", "GOPATH", "GOMODCACHE", "HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]
+
+[[workflow]]
+name = "cold-dev"
+description = "Clean-cache dev/debug build (blood --dev, cargo build, rustc, clang -O0)."
+
+[[workflow]]
+name = "cold-release"
+description = "Clean-cache optimized build (blood --release, cargo build --release, rustc -O, clang -O3, go build)."
+
+[[workflow]]
+name = "check"
+description = "Clean-cache front-end check (blood check, cargo check, rustc --emit=metadata, clang -fsyntax-only)."
+
+[[workflow]]
+name = "warm-noop"
+description = "Unchanged rebuild with warm caches (blood-dev, blood-release, cargo-dev, cargo-release, go)."
+
+[[workflow]]
+name = "warm-comment-edit"
+description = "Warm rebuild after appending a 1-line `// bench-edit-<N>` comment to the staged source."
+
+[[workflow]]
+name = "warm-semantic-edit"
+description = "Warm rebuild after a 1-line string literal change on hello, verifying the executed binary output updates."
+
+[[workflow]]
+name = "warm-check-build-lint"
+description = "Blood-only warm inner-loop hook running `blood check` -> `blood build --dev` -> `blood lint` sequentially (large multi-package workspace variant in benches/compile-scale/)."
+
+[[workload]]
+name = "hello"
+golden_stdout = "hello"
+description = "Minimal compile-time and binary-size probe."
+
+[[workload]]
+name = "sieve"
+golden_stdout = "664579 3203324994356"
+description = "Byte-array Sieve of Eratosthenes up to 10,000,000 (count and sum)."
+
+[[workload]]
+name = "mandelbrot"
+golden_stdout = "1588053 18172482385931557598"
+description = "2000x2000 Mandelbrot set, max_iter=50 (inside count and FNV-1a-64 checksum)."
+
+[[workload]]
+name = "nbody"
+golden_stdout = "-169075164 -169083134"
+description = "5-body orbital simulation, 5,000,000 steps, dt=0.01 (rounded initial and final energy)."
+
+[[workload]]
+name = "heapsort"
+golden_stdout = "14304028541628899468"
+description = "Deterministic xorshift64 (seed 0x9e3779b97f4a7c15), 500,000 u64 values, iterative heapsort + FNV-1a-64 checksum."
+
+[caveats]
+items = [
+  "Pending first locked receipt under results/; no numbers are published yet.",
+  "Single-file drivers (clang, rustc) have no persistent incremental build cache and are omitted from warm-* workflows.",
+  "Target-CPU tuning flags (-march=x86-64-v3, -C target-cpu=x86-64-v3, GOAMD64=v3) are applied on x86_64 hosts to match BLOOD_CPU=x86-64-v3.",
+  "Peak compile RSS requires GNU /usr/bin/time (-q -f %M); it is recorded as null when unavailable.",
+  "These 5 programs are tiny single-file workloads (under 160 LOC each); large multi-package workspace warm-check-build-lint tracking lives under benches/compile-scale/ and fast Blood-vs-Blood per-PR tracking stays in anomalyco/blood:bench/compiler-perf/.",
+]

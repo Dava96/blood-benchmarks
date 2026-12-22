@@ -1,0 +1,358 @@
+{
+  "schema": "blood-benchmarks.summary.v1",
+  "track": "clbg-kernels",
+  "date": "2026-12-19",
+  "environment": {
+    "os": "Linux x86_64",
+    "cpu": "AMD EPYC 9554P 64-Core Processor",
+    "vcpus": 8,
+    "target": "x86-64-v3",
+    "blood_compiler": "blood 0.0.12 (#c289a641, store vintage #6d46aeab)",
+    "c_compiler": "Ubuntu clang version 23.1.6",
+    "harness": "bbench 0.1.0",
+    "runs": 8,
+    "warmup": 3,
+    "order": "ABBA",
+    "max_load": 2,
+    "hw_pmu": "unavailable (perf_event_paranoid=4)",
+    "unsafe_in_blood": 0
+  },
+  "geomean_ratio_blood_over_c": 1.1253,
+  "parity_all_ok": true,
+  "perf_pass_notes": {
+    "nbody": "Switched AoS [Body; 5] with struct copies to SoA [f64; 5] (matched in C) and `for j in (i + 1)..5` with `@inline fn advance`. Blood improved from 388.16 ms to 190.77 ms (2.03x faster), enabling 8x vsqrtpd (0 vsqrtsd, 0 FMA, 0 %zmm). Primary C rival is clang -O3 SoA (172.58 ms, 60 FMA, parity-passing); under strict -ffp-contract=off, C SoA is 403.76 ms (C AoS was 280.03 ms in baseline).",
+    "binary_trees": "Switched `enum Tree { Leaf, Node { left: Box<Tree>, right: Box<Tree> } }` (689.29 ms, 64 B/alloc via buf_regrow_u8_val, 28,845 minor faults, 81.20 ms sys) to direct recursive `enum Tree { Empty, Node { left: Tree, right: Tree } }` allocating one Node per leaf (`2^(d+1)-1` nodes, exact 1:1 with C malloc count — verified 674,478 at N=12). Blood improved to 376.85 ms (1.83x faster, 48 B/alloc, 4,161 minor faults, 11.35 ms sys). Root cause of Box slowdown: Blood 0.0.12's 64-byte slab keeps SLAB_KEEP=256 slabs (4 MiB) before madvise(MADV_DONTNEED), so a 131,070-node depth-16 tree (~8 MiB) thrashed refaults on every drop. Remaining 1.66x gap vs C (226.34 ms) reflects 48 B recursive-enum cell + atomic RC header vs C's 16 B raw malloc struct (17.50 vs 10.07 MiB peak RSS).",
+    "mandelbrot": "clang-23 -O3 with default FMA contraction flipped boundary pixel bits at N=200 and N=4000; -ffp-contract=off matches Blood 0.0.12 and the canonical CLBG formula byte-for-bit (SHA-256 d7c903ec07c9bbbb7747b58cd1f174d7ba88b61ad172fb306288bd0fe9140a07)."
+  },
+  "kernels": [
+    {
+      "kernel": "nbody",
+      "n": 5000000,
+      "tier": "strict-1to1-soa",
+      "receipt": "results/v0.0.12/clbg-nbody.json",
+      "source_blood": "benches/clbg-kernels/nbody/main.blood",
+      "source_c": "benches/clbg-kernels/nbody/c/main.c",
+      "c_flags": "clang-23 -O3 -march=x86-64-v3 -lm",
+      "parity": {
+        "ok": true,
+        "stdout_bytes": 26,
+        "stdout_blake3": "6e2b65d532e877804dd4282afd64de1d186a041720ab66e7aed42ce582431b48",
+        "stdout_sha256": "a209785651d3f855b56ffcac6bce1eda49dff67124f34418aedd4ddb91c384c8",
+        "scrub_pass": true,
+        "scrub_n": 1000
+      },
+      "host_load_1m": 0.57,
+      "blood_best_variant": "blood-thin",
+      "blood_best_median_ms": 190.774,
+      "rival_best_variant": "c-o3",
+      "rival_best_median_ms": 172.583,
+      "ratio_blood_over_c": 1.1054,
+      "variants": {
+        "blood-release": {
+          "median_ms": 203.227,
+          "mad_ms": 11.358,
+          "ci95_low_ms": 187.169,
+          "ci95_high_ms": 211.351,
+          "cv_pct": 5.93,
+          "peak_rss_mib": 1.54,
+          "minor_faults": 64,
+          "stripped_bytes": 105712,
+          "parity_ok": true,
+          "stdout_blake3": "6e2b65d532e877804dd4282afd64de1d186a041720ab66e7aed42ce582431b48"
+        },
+        "blood-thin": {
+          "median_ms": 190.774,
+          "mad_ms": 4.581,
+          "ci95_low_ms": 186.265,
+          "ci95_high_ms": 197.571,
+          "cv_pct": 2.86,
+          "peak_rss_mib": 1.53,
+          "minor_faults": 64,
+          "stripped_bytes": 99704,
+          "parity_ok": true,
+          "stdout_blake3": "6e2b65d532e877804dd4282afd64de1d186a041720ab66e7aed42ce582431b48"
+        },
+        "c-o3": {
+          "median_ms": 172.583,
+          "mad_ms": 2.333,
+          "ci95_low_ms": 170.606,
+          "ci95_high_ms": 177.811,
+          "cv_pct": 1.98,
+          "peak_rss_mib": 2.14,
+          "minor_faults": 75,
+          "stripped_bytes": 14604,
+          "parity_ok": true,
+          "stdout_blake3": "6e2b65d532e877804dd4282afd64de1d186a041720ab66e7aed42ce582431b48"
+        },
+        "c-o3-nofma": {
+          "median_ms": 403.765,
+          "mad_ms": 12.453,
+          "ci95_low_ms": 390.67,
+          "ci95_high_ms": 414.328,
+          "cv_pct": 2.94,
+          "peak_rss_mib": 2.18,
+          "minor_faults": 74,
+          "stripped_bytes": 14604,
+          "parity_ok": true,
+          "stdout_blake3": "6e2b65d532e877804dd4282afd64de1d186a041720ab66e7aed42ce582431b48"
+        }
+      }
+    },
+    {
+      "kernel": "spectral-norm",
+      "n": 2500,
+      "tier": "strict-1to1",
+      "receipt": "results/v0.0.12/clbg-spectral-norm.json",
+      "source_blood": "benches/clbg-kernels/spectral-norm/main.blood",
+      "source_c": "benches/clbg-kernels/spectral-norm/c/main.c",
+      "c_flags": "clang-23 -O3 -march=x86-64-v3 -lm",
+      "parity": {
+        "ok": true,
+        "stdout_bytes": 12,
+        "stdout_blake3": "7d181b0fc3d4f77601ded1d47d2d6011906eabc493f561e24041d3de59af53b5",
+        "stdout_sha256": "f9d5b5e3eb7657cf1bbba4cc856651864df9cd9fd9a6be9b9bc5fcbb67150deb",
+        "scrub_pass": true,
+        "scrub_n": 100
+      },
+      "host_load_1m": 0.64,
+      "blood_best_variant": "blood-release",
+      "blood_best_median_ms": 327.925,
+      "rival_best_variant": "c-o3",
+      "rival_best_median_ms": 323.386,
+      "ratio_blood_over_c": 1.014,
+      "variants": {
+        "blood-release": {
+          "median_ms": 327.925,
+          "mad_ms": 12.741,
+          "ci95_low_ms": 318.351,
+          "ci95_high_ms": 405.073,
+          "cv_pct": 13.94,
+          "peak_rss_mib": 1.59,
+          "minor_faults": 73,
+          "stripped_bytes": 103584,
+          "parity_ok": true,
+          "stdout_blake3": "7d181b0fc3d4f77601ded1d47d2d6011906eabc493f561e24041d3de59af53b5"
+        },
+        "blood-thin": {
+          "median_ms": 357.699,
+          "mad_ms": 40.245,
+          "ci95_low_ms": 315.321,
+          "ci95_high_ms": 409.794,
+          "cv_pct": 14.61,
+          "peak_rss_mib": 1.59,
+          "minor_faults": 73,
+          "stripped_bytes": 97624,
+          "parity_ok": true,
+          "stdout_blake3": "7d181b0fc3d4f77601ded1d47d2d6011906eabc493f561e24041d3de59af53b5"
+        },
+        "c-o3": {
+          "median_ms": 323.386,
+          "mad_ms": 10.938,
+          "ci95_low_ms": 311.035,
+          "ci95_high_ms": 340.794,
+          "cv_pct": 5.15,
+          "peak_rss_mib": 2.19,
+          "minor_faults": 89,
+          "stripped_bytes": 14629,
+          "parity_ok": true,
+          "stdout_blake3": "7d181b0fc3d4f77601ded1d47d2d6011906eabc493f561e24041d3de59af53b5"
+        },
+        "c-o3-nofma": {
+          "median_ms": 333.165,
+          "mad_ms": 1.89,
+          "ci95_low_ms": 331.518,
+          "ci95_high_ms": 339.775,
+          "cv_pct": 1.4,
+          "peak_rss_mib": 2.25,
+          "minor_faults": 89,
+          "stripped_bytes": 14629,
+          "parity_ok": true,
+          "stdout_blake3": "7d181b0fc3d4f77601ded1d47d2d6011906eabc493f561e24041d3de59af53b5"
+        }
+      }
+    },
+    {
+      "kernel": "fannkuch-redux",
+      "n": 10,
+      "tier": "strict-1to1",
+      "receipt": "results/v0.0.12/clbg-fannkuch-redux.json",
+      "source_blood": "benches/clbg-kernels/fannkuch-redux/main.blood",
+      "source_c": "benches/clbg-kernels/fannkuch-redux/c/main.c",
+      "c_flags": "clang-23 -O3 -march=x86-64-v3 -lm",
+      "parity": {
+        "ok": true,
+        "stdout_bytes": 27,
+        "stdout_blake3": "ebe7cc6dd937c76d9bc03ec6a62cceaa62ff546082cf260edf6915bd71f7c19e",
+        "stdout_sha256": "26f4debed9b9f8db7609e17f35756a3f72c1d85d40977a4377a1ef34ffc4d4c8",
+        "scrub_pass": true,
+        "scrub_n": 7
+      },
+      "host_load_1m": 0.74,
+      "blood_best_variant": "blood-release",
+      "blood_best_median_ms": 213.889,
+      "rival_best_variant": "c-o3",
+      "rival_best_median_ms": 221.377,
+      "ratio_blood_over_c": 0.9662,
+      "variants": {
+        "blood-release": {
+          "median_ms": 213.889,
+          "mad_ms": 7.31,
+          "ci95_low_ms": 205.521,
+          "ci95_high_ms": 222.121,
+          "cv_pct": 4.21,
+          "peak_rss_mib": 1.59,
+          "minor_faults": 67,
+          "stripped_bytes": 99280,
+          "parity_ok": true,
+          "stdout_blake3": "ebe7cc6dd937c76d9bc03ec6a62cceaa62ff546082cf260edf6915bd71f7c19e"
+        },
+        "blood-thin": {
+          "median_ms": 218.17,
+          "mad_ms": 8.146,
+          "ci95_low_ms": 208.306,
+          "ci95_high_ms": 225.685,
+          "cv_pct": 3.97,
+          "peak_rss_mib": 1.59,
+          "minor_faults": 67,
+          "stripped_bytes": 95032,
+          "parity_ok": true,
+          "stdout_blake3": "ebe7cc6dd937c76d9bc03ec6a62cceaa62ff546082cf260edf6915bd71f7c19e"
+        },
+        "c-o3": {
+          "median_ms": 221.377,
+          "mad_ms": 3.685,
+          "ci95_low_ms": 218.141,
+          "ci95_high_ms": 228.379,
+          "cv_pct": 2.51,
+          "peak_rss_mib": 2.19,
+          "minor_faults": 75,
+          "stripped_bytes": 14634,
+          "parity_ok": true,
+          "stdout_blake3": "ebe7cc6dd937c76d9bc03ec6a62cceaa62ff546082cf260edf6915bd71f7c19e"
+        }
+      }
+    },
+    {
+      "kernel": "mandelbrot",
+      "n": 4000,
+      "tier": "strict-1to1-ieee754",
+      "receipt": "results/v0.0.12/clbg-mandelbrot.json",
+      "source_blood": "benches/clbg-kernels/mandelbrot/main.blood",
+      "source_c": "benches/clbg-kernels/mandelbrot/c/main.c",
+      "c_flags": "clang-23 -O3 -march=x86-64-v3 -ffp-contract=off -lm",
+      "parity": {
+        "ok": true,
+        "stdout_bytes": 2000013,
+        "stdout_blake3": "ca49bd69624f0bb049dd554060b383f82b47b7c7f550f747cc8df97d6894a4cc",
+        "stdout_sha256": "d7c903ec07c9bbbb7747b58cd1f174d7ba88b61ad172fb306288bd0fe9140a07",
+        "scrub_pass": true,
+        "scrub_n": 200
+      },
+      "host_load_1m": 0.76,
+      "blood_best_variant": "blood-thin",
+      "blood_best_median_ms": 980.581,
+      "rival_best_variant": "c-o3-nofma",
+      "rival_best_median_ms": 979.757,
+      "ratio_blood_over_c": 1.0008,
+      "variants": {
+        "blood-release": {
+          "median_ms": 1000.933,
+          "mad_ms": 8.751,
+          "ci95_low_ms": 989.491,
+          "ci95_high_ms": 1008.369,
+          "cv_pct": 1.41,
+          "peak_rss_mib": 3.5,
+          "minor_faults": 547,
+          "stripped_bytes": 98888,
+          "parity_ok": true,
+          "stdout_blake3": "ca49bd69624f0bb049dd554060b383f82b47b7c7f550f747cc8df97d6894a4cc"
+        },
+        "blood-thin": {
+          "median_ms": 980.581,
+          "mad_ms": 3.925,
+          "ci95_low_ms": 977.687,
+          "ci95_high_ms": 1023.702,
+          "cv_pct": 2.72,
+          "peak_rss_mib": 3.49,
+          "minor_faults": 547,
+          "stripped_bytes": 95352,
+          "parity_ok": true,
+          "stdout_blake3": "ca49bd69624f0bb049dd554060b383f82b47b7c7f550f747cc8df97d6894a4cc"
+        },
+        "c-o3-nofma": {
+          "median_ms": 979.757,
+          "mad_ms": 4.188,
+          "ci95_low_ms": 974.49,
+          "ci95_high_ms": 986.499,
+          "cv_pct": 0.64,
+          "peak_rss_mib": 3.88,
+          "minor_faults": 564,
+          "stripped_bytes": 14619,
+          "parity_ok": true,
+          "stdout_blake3": "ca49bd69624f0bb049dd554060b383f82b47b7c7f550f747cc8df97d6894a4cc"
+        }
+      }
+    },
+    {
+      "kernel": "binary-trees",
+      "n": 16,
+      "tier": "strict-1to1-per-node-alloc",
+      "receipt": "results/v0.0.12/clbg-binary-trees.json",
+      "source_blood": "benches/clbg-kernels/binary-trees/main.blood",
+      "source_c": "benches/clbg-kernels/binary-trees/c/main.c",
+      "c_flags": "clang-23 -O3 -march=x86-64-v3 -lm",
+      "parity": {
+        "ok": true,
+        "stdout_bytes": 357,
+        "stdout_blake3": "31120cd97c47685b441f0830cb86c19a7af0e6183ebaa97f9a50e88dbc767347",
+        "stdout_sha256": "3b9e63e2b3523d282d08c35b889a2343c0ee7a24a2540ce6a41bc58f782cd7ff",
+        "scrub_pass": true,
+        "scrub_n": 10
+      },
+      "host_load_1m": 0.88,
+      "blood_best_variant": "blood-thin",
+      "blood_best_median_ms": 376.854,
+      "rival_best_variant": "c-o3",
+      "rival_best_median_ms": 226.338,
+      "ratio_blood_over_c": 1.665,
+      "variants": {
+        "blood-release": {
+          "median_ms": 382.792,
+          "mad_ms": 9.553,
+          "ci95_low_ms": 376.179,
+          "ci95_high_ms": 399.649,
+          "cv_pct": 14.19,
+          "peak_rss_mib": 17.47,
+          "minor_faults": 4161,
+          "stripped_bytes": 106080,
+          "parity_ok": true,
+          "stdout_blake3": "31120cd97c47685b441f0830cb86c19a7af0e6183ebaa97f9a50e88dbc767347"
+        },
+        "blood-thin": {
+          "median_ms": 376.854,
+          "mad_ms": 26.541,
+          "ci95_low_ms": 352.07,
+          "ci95_high_ms": 425.135,
+          "cv_pct": 12.62,
+          "peak_rss_mib": 17.5,
+          "minor_faults": 4161,
+          "stripped_bytes": 102472,
+          "parity_ok": true,
+          "stdout_blake3": "31120cd97c47685b441f0830cb86c19a7af0e6183ebaa97f9a50e88dbc767347"
+        },
+        "c-o3": {
+          "median_ms": 226.338,
+          "mad_ms": 7.024,
+          "ci95_low_ms": 219.119,
+          "ci95_high_ms": 238.761,
+          "cv_pct": 10.55,
+          "peak_rss_mib": 10.07,
+          "minor_faults": 2123,
+          "stripped_bytes": 14618,
+          "parity_ok": true,
+          "stdout_blake3": "31120cd97c47685b441f0830cb86c19a7af0e6183ebaa97f9a50e88dbc767347"
+        }
+      }
+    }
+  ]
+}

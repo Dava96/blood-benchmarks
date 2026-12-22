@@ -1,0 +1,80 @@
+/// Benchmark driver for `pkg/brotli` (decode-only; RFC 7932).
+/// Modes: `d_reuse`, `d_fresh`
+/// Usage: `brotlibench MODE ITERS COMP_DIR FILE...`
+namespace brotlibench
+
+@overflow(wrap)
+fn fnv1a_bytes(h0: u64, xs: [u8]) -> u64 {
+    let h: u64 = h0
+    let i: u64 = 0u64
+    while i < xs.len() {
+        h ^= xs[i].to_u64()
+        h *= 1099511628211u64
+        i += 1u64
+    }
+    h
+}
+
+fn hex_u64(v: u64) -> str {
+    let digits: [u8] = b"0123456789abcdef"
+    let out: Vec<u8> = Vec.with_capacity_u8(16u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        out.push(digits[(v >> ((15u64 - i) * 4u64)) & 15u64])
+        i += 1u64
+    }
+    try { std.text.from_utf8(out)? } catch { _ => "0000000000000000" }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 4u64 {
+        std.sys.Stdio.eprintln("usage: brotlibench MODE ITERS COMP_DIR FILE...")
+        return 1u8
+    }
+    let mode = args[0]
+    let iters = try { std.num.parse_u64(args[1])? } catch { _ => return 1u8 }
+    let cdir = args[2]
+    let sizes: Vec<u64> = []
+    let comp: Vec<Vec<u8>> = []
+    let raw_total: u64 = 0u64
+    let max_in: u64 = 0u64
+    for i: u64 in 3u64..args.len() {
+        let orig: Vec<u8> = try { std.sys.Fs.read(args[i])? } catch { _ => return 2u8 }
+        let n: u64 = orig.len()
+        sizes.push(n)
+        raw_total += n
+        if n > max_in { max_in = n }
+        let idx: u64 = i - 3u64
+        let cb: Vec<u8> = try { std.sys.Fs.read("${cdir}/in${idx}.br")? } catch { _ => return 2u8 }
+        comp.push(cb)
+    }
+    let out: Vec<u8> = Vec.filled<u8>(max_in + 65_536u64, 1u8)
+    let digest: u64 = 14695981039346656037u64
+    let out_total: u64 = 0u64
+    for it: u64 in 0u64..iters {
+        out_total = 0u64
+        for i: u64 in 0u64..comp.len() {
+            let want: u64 = sizes[i]
+            if mode == "d_reuse" {
+                out.clear()
+                let w: u64 = try { brotli.decompress_into(comp[i].view_of(), mut out, want)? } catch { _ => return 6u8 }
+                if w != want { return 7u8 }
+                out_total += w
+                if it == 0u64 { digest = fnv1a_bytes(digest, out.view_of()) }
+            } else {
+                let dv: Vec<u8> = try { brotli.decompress(comp[i].view_of(), want)? } catch { _ => return 6u8 }
+                if dv.len() != want { return 7u8 }
+                out_total += dv.len()
+                if it == 0u64 { digest = fnv1a_bytes(digest, dv.view_of()) }
+            }
+        }
+    }
+    let line: str = "ok in=${raw_total} out=${out_total} fnv=${hex_u64(digest)}\n"
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { run() }
+}

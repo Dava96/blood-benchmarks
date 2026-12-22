@@ -1,0 +1,236 @@
+/// Core PDF error types, safety limits, and compact `Copy` object arena.
+namespace bpdf
+
+pub const MAX_FILE_SIZE: u64 = 536_870_912
+pub const MAX_XREF_SIZE: u64 = 2_000_000
+pub const MAX_XREF_CHAIN: u64 = 128
+pub const MAX_DEPTH: u64 = 64
+pub const MAX_PAREN_DEPTH: u64 = 256
+pub const MAX_OBJSTM_SIZE: u64 = 67_108_864
+pub const MAX_OBJSTM_N: u64 = 500_000
+pub const MAX_STREAM_DECODE: u64 = 134_217_728
+pub const MAX_DOC_TEXT_DECODE: u64 = 268_435_456
+pub const MAX_DOC_TEXT_OUTPUT: u64 = 268_435_456
+pub const MAX_PREALLOC: u64 = 16_777_216
+pub const MAX_PAGES: u64 = 1_000_000
+pub const MAX_DEFLATE_BLOCKS: u64 = 1_000_000
+
+@derive(Eq, Show)
+pub enum PdfError {
+    Io { msg: str },
+    InvalidHeader,
+    MissingStartXref,
+    InvalidXref { at: u64 },
+    InvalidTrailer,
+    InvalidObject { obj_num: u64, at: u64 },
+    InvalidStream { obj_num: u64 },
+    UnexpectedEof { at: u64 },
+    DepthLimitExceeded,
+    CycleDetected { obj_num: u64 },
+    ObjectNotFound { obj_num: u64 },
+    BadDecompress { msg: str },
+    Unsupported { what: str },
+    InvalidPageTree { msg: str },
+    InvalidPageRange { msg: str },
+    LimitExceeded { what: str },
+    Syntax { at: u64, msg: str },
+}
+
+pub fn format_pdf_error(e: PdfError) -> str {
+    match e {
+        .Io { msg } => "I/O error: $msg",
+        .InvalidHeader => "invalid PDF header",
+        .MissingStartXref => "missing or invalid startxref/EOF marker",
+        .InvalidXref { at } => "invalid cross-reference table or stream at byte $at",
+        .InvalidTrailer => "invalid or incomplete PDF trailer",
+        .InvalidObject { obj_num, at } => "invalid indirect object $obj_num at byte $at",
+        .InvalidStream { obj_num } => "invalid stream in object $obj_num",
+        .UnexpectedEof { at } => "unexpected end of input at byte $at",
+        .DepthLimitExceeded => "maximum nesting depth exceeded",
+        .CycleDetected { obj_num } => "reference cycle detected at object $obj_num",
+        .ObjectNotFound { obj_num } => "object $obj_num not found",
+        .BadDecompress { msg } => "decompression failed: $msg",
+        .Unsupported { what } => "unsupported PDF feature: $what",
+        .InvalidPageTree { msg } => "invalid page tree: $msg",
+        .InvalidPageRange { msg } => "invalid page range: $msg",
+        .LimitExceeded { what } => "safety limit exceeded: $what",
+        .Syntax { at, msg } => "syntax error at byte $at: $msg",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SpanSrc {
+    Main,
+    Pool,
+    ObjStm,
+}
+
+@derive(Copy, Eq, Show)
+pub struct ByteSpan {
+    pub src: SpanSrc,
+    pub start: u64,
+    pub len: u64,
+}
+
+
+@derive(Copy, Eq, Hash, Ord, Show)
+pub struct ObjId {
+    pub idx: u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct DictEntry {
+    pub key: ByteSpan,
+    pub val: ObjId,
+}
+
+@derive(Copy, Eq, Show)
+pub enum PdfObj {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Real(ByteSpan),
+    Str(ByteSpan),
+    Name(ByteSpan),
+    Array { start: u32, len: u32 },
+    Dict { start: u32, len: u32 },
+    Ref { num: u32, gen: u16 },
+    Stream { dict: ObjId, data_src: SpanSrc, data_start: u64, data_len: u64 },
+}
+
+pub struct ObjArena {
+    pub objs: Vec<PdfObj>,
+    pub items: Vec<ObjId>,
+    pub entries: Vec<DictEntry>,
+    pub pool: std.bytes.Bytes,
+    pub tmp_items: Vec<ObjId>,
+    pub tmp_entries: Vec<DictEntry>,
+}
+
+pub fn ObjArena.new() -> ObjArena {
+    ObjArena {
+        objs: Vec.with_capacity(64),
+        items: Vec.with_capacity(64),
+        entries: Vec.with_capacity(64),
+        pool: std.bytes.Bytes.new(),
+        tmp_items: Vec.with_capacity(32),
+        tmp_entries: Vec.with_capacity(32),
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct ArenaMark {
+    pub objs: u64,
+    pub items: u64,
+    pub entries: u64,
+    pub pool: u64,
+}
+
+pub fn arena_mark(a: ObjArena) -> ArenaMark {
+    ArenaMark {
+        objs: a.objs.len(),
+        items: a.items.len(),
+        entries: a.entries.len(),
+        pool: a.pool.len(),
+    }
+}
+
+pub fn arena_restore(mut a: ObjArena, m: ArenaMark) {
+    a.objs.truncate(m.objs)
+    a.items.truncate(m.items)
+    a.entries.truncate(m.entries)
+    a.pool.truncate(m.pool)
+}
+
+@inline
+pub fn arena_push(mut a: ObjArena, obj: PdfObj) -> ObjId fails { PdfError } {
+    let idx = a.objs.len()
+    if idx >= 0x7FFF_FFFF {
+        fail .LimitExceeded { what: "arena object count" }
+    }
+    a.objs.push(obj)
+    ObjId { idx: idx.to_u32() }
+}
+
+@inline
+pub fn arena_get(a: ObjArena, id: ObjId) -> PdfObj {
+    a.objs[id.idx.to_u64()]
+}
+
+@inline
+pub fn span_eq(main: [u8], pool: [u8], objstm: [u8], s: ByteSpan, lit: [u8]) -> bool {
+    if s.len != lit.len() { return false }
+    let end = s.start + s.len
+    match s.src {
+        .Main => {
+            if end > main.len() { return false }
+            std.bytes.eq(main[s.start..end], lit)
+        },
+        .Pool => {
+            if end > pool.len() { return false }
+            std.bytes.eq(pool[s.start..end], lit)
+        },
+        .ObjStm => {
+            if end > objstm.len() { return false }
+            std.bytes.eq(objstm[s.start..end], lit)
+        },
+    }
+}
+
+@inline
+pub fn push_span(mut out: std.bytes.Bytes, main: [u8], pool: [u8], objstm: [u8], s: ByteSpan) {
+    let end = s.start + s.len
+    match s.src {
+        .Main => if end <= main.len() { out.push_bytes(main[s.start..end]) },
+        .Pool => if end <= pool.len() { out.push_bytes(pool[s.start..end]) },
+        .ObjStm => if end <= objstm.len() { out.push_bytes(objstm[s.start..end]) },
+    }
+}
+
+pub fn span_to_str_lossy(main: [u8], pool: [u8], objstm: [u8], s: ByteSpan) -> str {
+    let buf = std.bytes.Bytes.with_capacity(s.len)
+    let end = s.start + s.len
+    match s.src {
+        .Main => if end <= main.len() { copy_ascii_lossy(mut buf, main[s.start..end]) },
+        .Pool => if end <= pool.len() { copy_ascii_lossy(mut buf, pool[s.start..end]) },
+        .ObjStm => if end <= objstm.len() { copy_ascii_lossy(mut buf, objstm[s.start..end]) },
+    }
+    buf.to_str() catch { std.Malformed { .. } => "<non-utf8>" }
+}
+
+fn copy_ascii_lossy(mut out: std.bytes.Bytes, src: [u8]) {
+    for i in 0..src.len() {
+        let b = src[i]
+        if b >= 32 && b < 127 {
+            out.push_byte(b)
+        } else {
+            out.push_byte('?')
+        }
+    }
+}
+
+pub fn dict_get(main: [u8], a: ObjArena, objstm: [u8], dict_id: ObjId, key_lit: [u8]) -> Option<ObjId> {
+    match arena_get(a, dict_id) {
+        .Dict { start, len } => {
+            let s = start.to_u64()
+            let n = len.to_u64()
+            let pool = a.pool.view_of()
+            for i in 0..n {
+                let e = a.entries[s + i]
+                if span_eq(main, pool, objstm, e.key, key_lit) {
+                    return .Some(e.val)
+                }
+            }
+            .None
+        },
+        .Stream { dict, .. } => dict_get(main, a, objstm, dict, key_lit),
+        _ => .None,
+    }
+}
+
+pub fn obj_is_name(main: [u8], a: ObjArena, objstm: [u8], id: ObjId, lit: [u8]) -> bool {
+    match arena_get(a, id) {
+        .Name(s) => span_eq(main, a.pool.view_of(), objstm, s, lit),
+        _ => false,
+    }
+}

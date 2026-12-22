@@ -1,0 +1,184 @@
+[benchmark]
+name = "http"
+description = "TechEmpower-style HTTP/1.1 loopback server (plaintext, dynamic JSON, dynamic radix route) and in-process request parse+route benchmark"
+tier = "idiomatic-safe"
+unsafe = false
+blood_repo_dep = true
+blood_version = "0.0.13"
+cpu_target = "x86-64-v3"
+parity_mode = "http-status+body-sha256 & parse-stdout-blake3"
+
+[environment]
+cpu_target = "x86-64-v3"
+blood_version = "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_repo = "anomalyco/blood"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 LC_ALL=C"
+blood_overflow_checks = true
+blood_zmm_instructions = 0
+clang_version = "Ubuntu clang version 23.1.6"
+go_version = "go version go1.27.4 linux/amd64"
+go_env = "GOAMD64=v3 GODEBUG=cpu.avx512=off"
+go_overflow_checks = false
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux x86_64)"
+load_generator = "wrk debian/4.1.0-4build2 [epoll] (distro package)"
+harness = "bbench 0.1.0"
+pmu_counters = "enabled (kernel.perf_event_paranoid=1)"
+
+[rivals.go_nethttp]
+tier = "idiomatic-safe"
+module = "stdlib net/http (ServeMux, Go 1.27.4)"
+flags = "GOAMD64=v3 go build -trimpath -ldflags=\"-s -w\""
+
+[rivals.go_fasthttp]
+tier = "idiomatic-safe"
+fasthttp_version = "v1.83.0"
+router_version = "v1.5.4"
+flags = "GOAMD64=v3 go build -trimpath -ldflags=\"-s -w\""
+note = "fasthttp internally uses unsafe for zero-copy byte/string conversions; Go 1.27 binaries contain 496 CPUID-dispatched runtime %zmm instructions (421 GC scan, 64 asyncPreempt, 11 crc32.ieeeCLMUL), gated off at runtime via GODEBUG=cpu.avx512=off."
+
+[rivals.c_picohttpparser]
+tier = "unchecked"
+repo = "https://github.com/h2o/picohttpparser"
+commit = "066d2b1e9ab820703db0837a7255d92d30f0c9f5"
+picohttpparser_h_sha256 = "0113b9f8c6237f7163d99b320a2390983b27c6d56e32700682b73302e183b347"
+picohttpparser_c_sha256 = "177196a72fb3b480de80485a17b5509578f3e2c1e4343dcb1f2b2cf94255065a"
+flags = "clang-23 -O3 -march=x86-64-v3 -flto=thin -pthread"
+note = "Bare-metal epoll + SO_REUSEPORT ceiling (unchecked tier, never mixed into idiomatic-safe comparisons). phr_parse_request scans headers without enforcing Host presence or parsing Content-Length/Transfer-Encoding."
+
+[build.blood]
+dir = "blood"
+entry = "httpbench.main"
+deps_source = "anomalyco/blood@d55636d4ce536d48b0efaa3c3886f1fe924b7641 (std + pkg/{http,schedule,tls,tlsio,verify})"
+variants = [
+    { name = "blood-0.0.13-release", flags = ["--release"] },
+    { name = "blood-0.0.13-thin-lto", flags = ["--release", "--lto=thin"] },
+]
+
+[corpus.parse]
+generator = "gen_corpus.py"
+args = ["corpus.bin", "1000"]
+iters = 500
+total_requests = 500000
+size_bytes = 98783
+sha256 = "d8ff37aec04fe954bdba9c8c7f75fdde5ccfe820de9f06e5c2ea43079232d500"
+mix = "30% GET /plaintext, 30% GET /json, 20% GET /users/{id}/posts/{pid}, 10% GET /missing/{i} (404), 10% POST /plaintext (405)"
+
+[verify]
+selftest = "BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 httpbench selftest"
+plaintext_sha256 = "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f"
+json_sha256 = "8811a6f55cb434d10921bccf7108016db61792083bb929eef0e592e376a0db9a"
+users_42_100_sha256 = "9a8db1bf9fd9855e038e33b132eccfb6022bf5a39f508267ba51b01b075be12a"
+head_status = 200
+missing_status = 404
+wrong_method_status = 405
+
+[[workloads]]
+name = "plaintext-1t"
+kind = "loopback-wrk"
+method = "GET"
+path = "/plaintext"
+server_cores = "0"
+client_cores = "4-7"
+wrk_threads = 4
+wrk_connections = 64
+warmup_s = 2
+burst_s = 5
+bursts = 3
+order = "abba"
+
+[[workloads]]
+name = "json-1t"
+kind = "loopback-wrk"
+method = "GET"
+path = "/json"
+server_cores = "0"
+client_cores = "4-7"
+wrk_threads = 4
+wrk_connections = 64
+warmup_s = 2
+burst_s = 5
+bursts = 3
+order = "abba"
+
+[[workloads]]
+name = "users-param-1t"
+kind = "loopback-wrk"
+method = "GET"
+path = "/users/42/posts/100"
+server_cores = "0"
+client_cores = "4-7"
+wrk_threads = 4
+wrk_connections = 64
+warmup_s = 2
+burst_s = 5
+bursts = 3
+order = "abba"
+
+[[workloads]]
+name = "plaintext-p16-1t"
+kind = "loopback-wrk"
+method = "GET"
+path = "/plaintext"
+pipeline_depth = 16
+server_cores = "0"
+client_cores = "4-7"
+wrk_threads = 4
+wrk_connections = 64
+warmup_s = 2
+burst_s = 5
+bursts = 3
+order = "abba"
+
+[[workloads]]
+name = "plaintext-4t"
+kind = "loopback-wrk"
+method = "GET"
+path = "/plaintext"
+server_cores = "0-3"
+client_cores = "4-7"
+wrk_threads = 4
+wrk_connections = 256
+warmup_s = 2
+burst_s = 5
+bursts = 3
+order = "abba"
+
+[[workloads]]
+name = "json-4t"
+kind = "loopback-wrk"
+method = "GET"
+path = "/json"
+server_cores = "0-3"
+client_cores = "4-7"
+wrk_threads = 4
+wrk_connections = 256
+warmup_s = 2
+burst_s = 5
+bursts = 3
+order = "abba"
+
+[[workloads]]
+name = "users-param-4t"
+kind = "loopback-wrk"
+method = "GET"
+path = "/users/42/posts/100"
+server_cores = "0-3"
+client_cores = "4-7"
+wrk_threads = 4
+wrk_connections = 256
+warmup_s = 2
+burst_s = 5
+bursts = 3
+order = "abba"
+
+[[workloads]]
+name = "parse-route-500k"
+kind = "in-process-bbench"
+core = "2"
+requests = 500000
+warmup = 3
+runs = 10
+order = "abba"

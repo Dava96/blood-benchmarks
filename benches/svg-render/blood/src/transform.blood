@@ -1,0 +1,159 @@
+/// 2D affine transforms: matrix(a, b, c, d, e, f) mapping
+/// (x, y) -> (a*x + c*y + e, b*x + d*y + f).
+namespace bsvg
+
+@derive(Copy)
+pub struct Transform {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+}
+
+@derive(Copy)
+pub struct Pt {
+    x: f64,
+    y: f64,
+}
+
+pub fn tf_identity() -> Transform {
+    Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+}
+
+pub fn tf_translate(tx: f64, ty: f64) -> Transform {
+    Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: tx, f: ty }
+}
+
+pub fn tf_scale(sx: f64, sy: f64) -> Transform {
+    Transform { a: sx, b: 0.0, c: 0.0, d: sy, e: 0.0, f: 0.0 }
+}
+
+pub fn tf_rotate_deg(deg: f64) -> Transform {
+    let rad = deg * (std.f64.PI / 180.0)
+    let cs = std.f64.cos(rad)
+    let sn = std.f64.sin(rad)
+    Transform { a: cs, b: sn, c: -sn, d: cs, e: 0.0, f: 0.0 }
+}
+
+pub fn tf_skew_x_deg(deg: f64) -> Transform {
+    let t = std.f64.tan(deg * (std.f64.PI / 180.0))
+    Transform { a: 1.0, b: 0.0, c: t, d: 1.0, e: 0.0, f: 0.0 }
+}
+
+pub fn tf_skew_y_deg(deg: f64) -> Transform {
+    let t = std.f64.tan(deg * (std.f64.PI / 180.0))
+    Transform { a: 1.0, b: t, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+}
+
+/// Composes `outer * inner` (applies `inner` first, then `outer`).
+@inline
+pub fn tf_mul(o: Transform, i: Transform) -> Transform {
+    Transform {
+        a: o.a * i.a + o.c * i.b,
+        b: o.b * i.a + o.d * i.b,
+        c: o.a * i.c + o.c * i.d,
+        d: o.b * i.c + o.d * i.d,
+        e: o.a * i.e + o.c * i.f + o.e,
+        f: o.b * i.e + o.d * i.f + o.f,
+    }
+}
+
+@inline
+pub fn Transform.apply(t: Transform, x: f64, y: f64) -> Pt {
+    Pt { x: t.a * x + t.c * y + t.e, y: t.b * x + t.d * y + t.f }
+}
+
+@inline
+pub fn Transform.is_finite(t: Transform) -> bool {
+    t.a.is_finite() && t.b.is_finite() && t.c.is_finite() &&
+    t.d.is_finite() && t.e.is_finite() && t.f.is_finite()
+}
+
+/// Upper bound on the linear scale factor (used for user-space flattening tolerance).
+pub fn Transform.max_scale(t: Transform) -> f64 {
+    let sx = std.f64.sqrt(t.a * t.a + t.b * t.b)
+    let sy = std.f64.sqrt(t.c * t.c + t.d * t.d)
+    let m = if sx > sy { sx } else { sy }
+    if !m.is_finite() || m < 1e-6 { 1e-6 } else { m }
+}
+
+pub fn Transform.invert(t: Transform) -> Option<Transform> {
+    if !t.is_finite() { return .None }
+    let det = t.a * t.d - t.b * t.c
+    if !det.is_finite() || std.f64.abs(det) < 1e-18 { return .None }
+    let inv = 1.0 / det
+    let res = Transform {
+        a: t.d * inv,
+        b: -t.b * inv,
+        c: -t.c * inv,
+        d: t.a * inv,
+        e: (t.c * t.f - t.d * t.e) * inv,
+        f: (t.b * t.e - t.a * t.f) * inv,
+    }
+    if res.is_finite() { .Some(res) } else { .None }
+}
+
+/// Parses an SVG `transform="..."` attribute list left-to-right.
+/// Returns identity if any component is malformed or produces a non-finite matrix.
+pub fn parse_transform(data: [u8], s: Span) -> Transform {
+    let out = tf_identity()
+    let i = s.start
+    while i < s.end {
+        i = skip_ws_comma(data, i, s.end)
+        if i >= s.end { break }
+        let ns = i
+        while i < s.end && ((data[i] >= 'a' && data[i] <= 'z') || (data[i] >= 'A' && data[i] <= 'Z')) {
+            i += 1
+        }
+        let name = Span { start: ns, end: i }
+        i = skip_ws(data, i, s.end)
+        if i >= s.end || data[i] != '(' { return tf_identity() }
+        let open = i + 1
+        let close = std.bytes.find_byte(data, open, s.end, ')')
+        if close >= s.end { return tf_identity() }
+        let args = [0.0f64; 6]
+        let count: u64 = 0
+        let p = open
+        while p < close {
+            p = skip_ws_comma(data, p, close)
+            if p >= close { break }
+            if count >= 6 { return tf_identity() }
+            let .Some(pair) = parse_f64_at(data, p, close) else { return tf_identity() }
+            if !pair.0.is_finite() { return tf_identity() }
+            args[count] = pair.0
+            count += 1
+            p = pair.1
+        }
+        let next = if span_eq_ascii_lower(data, name, "matrix") && count == 6 {
+            Transform { a: args[0], b: args[1], c: args[2], d: args[3], e: args[4], f: args[5] }
+        } else if span_eq_ascii_lower(data, name, "translate") && (count == 1 || count == 2) {
+            let ty = if count == 2 { args[1] } else { 0.0 }
+            tf_translate(args[0], ty)
+        } else if span_eq_ascii_lower(data, name, "scale") && (count == 1 || count == 2) {
+            let sy = if count == 2 { args[1] } else { args[0] }
+            tf_scale(args[0], sy)
+        } else if span_eq_ascii_lower(data, name, "rotate") && (count == 1 || count == 3) {
+            if count == 3 {
+                let cx = args[1]
+                let cy = args[2]
+                tf_mul(tf_mul(tf_translate(cx, cy), tf_rotate_deg(args[0])), tf_translate(-cx, -cy))
+            } else {
+                tf_rotate_deg(args[0])
+            }
+        } else if span_eq_ascii_lower(data, name, "skewx") && count == 1 {
+            tf_skew_x_deg(args[0])
+        } else if span_eq_ascii_lower(data, name, "skewy") && count == 1 {
+            tf_skew_y_deg(args[0])
+        } else {
+            return tf_identity()
+        }
+        if !next.is_finite() { return tf_identity() }
+        let composed = tf_mul(out, next)
+        if !composed.is_finite() { return tf_identity() }
+        out = composed
+        i = close + 1
+    }
+    out
+}

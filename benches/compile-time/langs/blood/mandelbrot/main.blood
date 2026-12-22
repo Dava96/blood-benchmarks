@@ -1,0 +1,51 @@
+namespace mandelbrot;
+
+pub fn run() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let size: u64 = 2000;
+    let inv: f64 = 2.0 / size.to_f64();
+    let h: u64 = 14695981039346656037u64;
+    let inside: u64 = 0;
+    let y: u64 = 0;
+    while y < size {
+        let ci: f64 = y.to_f64() * inv - 1.0;
+        let x: u64 = 0;
+        while x < size {
+            let cr: f64 = x.to_f64() * inv - 1.5;
+            let zr: f64 = 0.0;
+            let zi: f64 = 0.0;
+            let ok: u64 = 1;
+            let i: u64 = 0;
+            while i < 50 {
+                let tr: f64 = zr * zr - zi * zi + cr;
+                let ti: f64 = 2.0 * zr * zi + ci;
+                zr = tr;
+                zi = ti;
+                if zr * zr + zi * zi > 4.0 {
+                    ok = 0;
+                    break;
+                }
+                i = i + 1;
+            }
+            if ok == 1 {
+                inside = inside + 1;
+            }
+            h = h ^ ok;
+            h = h.wrapping_mul(1099511628211u64);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    let msg: str = "$inside $h\n";
+    std.sys.Stdio.write_out(msg)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        try {
+            run()?
+            0u8
+        } catch {
+            std.sys.IoError { .. } => 1u8
+        }
+    }
+}

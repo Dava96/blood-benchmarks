@@ -1,0 +1,508 @@
+/// Unit tests for `bpdf`: lexer, decoders, predictors, page ranges, round-trip
+/// merge/split, cross-page link pruning, cumulative text-decode budgets, and
+/// malformed-PDF negative controls.
+namespace bpdf
+
+fn build_mini_pdf(objs: [str], root_num: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("%PDF-1.4\n")
+    let offs: Vec<u64> = []
+    offs.push(0)
+    for i in 0..objs.len() {
+        offs.push(out.len())
+        out.push_u64(i + 1)
+        out.push_str(" 0 obj\n")
+        out.push_str(objs[i])
+        out.push_str("\nendobj\n")
+    }
+    let xref_off = out.len()
+    let sz = objs.len() + 1
+    out.push_str("xref\n0 ")
+    out.push_u64(sz)
+    out.push_str("\n0000000000 65535 f \n")
+    for i in 1..sz {
+        let s = "${offs[i]}"
+        let pad = 10 - s.len()
+        for _ in 0..pad { out.push_byte('0') }
+        out.push_str(s)
+        out.push_str(" 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size ")
+    out.push_u64(sz)
+    out.push_str(" /Root ")
+    out.push_u64(root_num)
+    out.push_str(" 0 R >>\nstartxref\n")
+    out.push_u64(xref_off)
+    out.push_str("\n%%EOF\n")
+    out.into_vec()
+}
+
+fn build_mini_pdf_with_stream(pre_objs: [str], stream_dict_extra: str, stream_bytes: [u8], root_num: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("%PDF-1.4\n")
+    let offs: Vec<u64> = []
+    offs.push(0)
+    for i in 0..pre_objs.len() {
+        offs.push(out.len())
+        out.push_u64(i + 1)
+        out.push_str(" 0 obj\n")
+        out.push_str(pre_objs[i])
+        out.push_str("\nendobj\n")
+    }
+    offs.push(out.len())
+    out.push_u64(pre_objs.len() + 1)
+    out.push_str(" 0 obj\n<< /Length ")
+    out.push_u64(stream_bytes.len())
+    if stream_dict_extra.len() > 0 {
+        out.push_byte(' ')
+        out.push_str(stream_dict_extra)
+    }
+    out.push_str(" >>\nstream\n")
+    out.push_bytes(stream_bytes)
+    out.push_str("\nendstream\nendobj\n")
+    let xref_off = out.len()
+    let sz = pre_objs.len() + 2
+    out.push_str("xref\n0 ")
+    out.push_u64(sz)
+    out.push_str("\n0000000000 65535 f \n")
+    for i in 1..sz {
+        let s = "${offs[i]}"
+        let pad = 10 - s.len()
+        for _ in 0..pad { out.push_byte('0') }
+        out.push_str(s)
+        out.push_str(" 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size ")
+    out.push_u64(sz)
+    out.push_str(" /Root ")
+    out.push_u64(root_num)
+    out.push_str(" 0 R >>\nstartxref\n")
+    out.push_u64(xref_off)
+    out.push_str("\n%%EOF\n")
+    out.into_vec()
+}
+
+fn check_err(data: [u8]) -> Option<PdfError> {
+    try {
+        let doc = parse_doc(data)?
+        let _ = check_doc(data, mut doc)?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+}
+
+fn spec_err(spec: str, total: u64) -> Option<PdfError> {
+    try {
+        let _ = parse_page_spec(spec, total)?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+}
+
+fn bytes_contains(hay: [u8], needle: [u8]) -> bool {
+    if needle.len() == 0 { return true }
+    if needle.len() > hay.len() { return false }
+    let limit = hay.len() - needle.len() + 1
+    for i in 0..limit {
+        if std.bytes.eq(hay[i..(i + needle.len())], needle) {
+            return true
+        }
+    }
+    false
+}
+
+fn run_lexer_check() fails { PdfError } {
+    let src = "% comment\n<< /Type /Page#20Name /N -42 /R 3.25 /S (hi (a\\)b) \\101) /H <4869 2> /A [1 0 R] >>"
+    let lex = Lexer.new(0, src.len())
+    let t0 = next_token(src, mut lex)?
+    assert t0.kind is .LDict
+    let t1 = next_token(src, mut lex)?
+    assert t1.kind is .Name { has_hash: false }
+    let t2 = next_token(src, mut lex)?
+    assert t2.kind is .Name { has_hash: true }
+    let dec_name = std.bytes.Bytes.new()
+    decode_name_into(src, t2.start, t2.end, mut dec_name)?
+    assert std.bytes.eq(dec_name.view_of(), "Page Name")
+    let _ = next_token(src, mut lex)?
+    let t4 = next_token(src, mut lex)?
+    assert t4.kind == .Int(-42)
+    let _ = next_token(src, mut lex)?
+    let t6 = next_token(src, mut lex)?
+    assert t6.kind is .Real
+    let _ = next_token(src, mut lex)?
+    let t8 = next_token(src, mut lex)?
+    assert t8.kind is .LitStr { needs_decode: true }
+    let dec_str = std.bytes.Bytes.new()
+    decode_lit_str_into(src, t8.start, t8.end, mut dec_str)?
+    assert std.bytes.eq(dec_str.view_of(), "hi (a)b) A")
+    let _ = next_token(src, mut lex)?
+    let t10 = next_token(src, mut lex)?
+    assert t10.kind is .HexStr
+    let dec_hex = std.bytes.Bytes.new()
+    decode_hex_str_into(src, t10.start, t10.end, mut dec_hex)?
+    assert std.bytes.eq(dec_hex.view_of(), "Hi ")
+}
+
+test "lexer tokenizes numbers strings names comments and delimiters" {
+    let err = try { run_lexer_check()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}
+
+fn run_page_spec_check() fails { PdfError } {
+    let r = parse_page_spec("1,3-5,9-z", 10)?
+    assert r.len() == 6
+    assert r[0] == 0
+    assert r[1] == 2
+    assert r[3] == 4
+    assert r[4] == 8
+    assert r[5] == 9
+}
+
+test "parse_page_spec accepts ranges endpoints and rejects invalid specs" {
+    let err = try { run_page_spec_check()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+    assert spec_err("0-2", 5) is .Some(.InvalidPageRange { .. })
+    assert spec_err("4-2", 5) is .Some(.InvalidPageRange { .. })
+    assert spec_err("1-6", 5) is .Some(.InvalidPageRange { .. })
+    assert spec_err("", 5) is .Some(.InvalidPageRange { .. })
+}
+
+fn run_minimal_pdf_check() fails { PdfError } {
+    let pdf = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 612 792] /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        "<< /Length 46 >>\nstream\nBT /F1 12 Tf (Hello) Tj 0 -14 Td (World) Tj ET\nendstream",
+    ], 1)
+    let doc = parse_doc(pdf.view_of())?
+    assert quick_page_count(pdf.view_of(), mut doc)? == 1
+    let sum = check_doc(pdf.view_of(), mut doc)?
+    assert sum.pages == 1 && sum.streams == 1
+    let pages = collect_pages(pdf.view_of(), mut doc)?
+    let out = std.bytes.Bytes.new()
+    extract_all_text(pdf.view_of(), mut doc, pages.view_of(), mut out)?
+    let expected = std.bytes.Bytes.new()
+    expected.push_str("Hello\nWorld\n")
+    expected.push_byte(12)
+    assert std.bytes.eq(out.view_of(), expected.view_of())
+}
+
+test "minimal valid PDF parses checks and extracts text" {
+    let err = try { run_minimal_pdf_check()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}
+
+fn run_split_roundtrip() fails { PdfError } {
+    let pdf = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /MediaBox [0 0 300 400] /Kids [3 0 R 4 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>",
+        "<< /Length 16 >>\nstream\nBT (First) Tj ET\nendstream",
+        "<< /Length 17 >>\nstream\nBT (Second) Tj ET\nendstream",
+    ], 1)
+    let doc = parse_doc(pdf.view_of())?
+    let pages = collect_pages(pdf.view_of(), mut doc)?
+    let w = PdfWriter.new(1024)
+    let sel: Vec<u64> = [1]
+    append_doc_pages(mut w, pdf.view_of(), mut doc, pages.view_of(), sel.view_of())?
+    finish_pdf(mut w)?
+    let out_bytes = w.out.view_of()
+    let doc2 = parse_doc(out_bytes)?
+    let sum2 = check_doc(out_bytes, mut doc2)?
+    assert sum2.pages == 1
+    let pages2 = collect_pages(out_bytes, mut doc2)?
+    assert pages2[0].has_mediabox
+    let txt = std.bytes.Bytes.new()
+    extract_all_text(out_bytes, mut doc2, pages2.view_of(), mut txt)?
+    let expected = std.bytes.Bytes.new()
+    expected.push_str("Second\n")
+    expected.push_byte(12)
+    assert std.bytes.eq(txt.view_of(), expected.view_of())
+}
+
+test "split rewrites references and materializes inherited MediaBox" {
+    let err = try { run_split_roundtrip()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}
+
+fn run_merge_roundtrip() fails { PdfError } {
+    let pdf_a = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /MediaBox [0 0 200 300] /Kids [3 0 R 4 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>",
+        "<< /Length 13 >>\nstream\nBT (A1) Tj ET\nendstream",
+        "<< /Length 13 >>\nstream\nBT (A2) Tj ET\nendstream",
+    ], 1)
+    let pdf_b = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /Contents 4 0 R >>",
+        "<< /Length 13 >>\nstream\nBT (B1) Tj ET\nendstream",
+    ], 1)
+    let w = PdfWriter.new(1024)
+    let doc_a = parse_doc(pdf_a.view_of())?
+    let pages_a = collect_pages(pdf_a.view_of(), mut doc_a)?
+    let sel_a: Vec<u64> = [0, 1]
+    append_doc_pages(mut w, pdf_a.view_of(), mut doc_a, pages_a.view_of(), sel_a.view_of())?
+    let doc_b = parse_doc(pdf_b.view_of())?
+    let pages_b = collect_pages(pdf_b.view_of(), mut doc_b)?
+    let sel_b: Vec<u64> = [0]
+    append_doc_pages(mut w, pdf_b.view_of(), mut doc_b, pages_b.view_of(), sel_b.view_of())?
+    finish_pdf(mut w)?
+    let merged = w.out.view_of()
+    let doc_m = parse_doc(merged)?
+    let sum_m = check_doc(merged, mut doc_m)?
+    assert sum_m.pages == 3
+    let pages_m = collect_pages(merged, mut doc_m)?
+    assert pages_m.len() == 3
+    assert pages_m[0].has_mediabox && pages_m[1].has_mediabox && pages_m[2].has_mediabox
+    let txt = std.bytes.Bytes.new()
+    extract_all_text(merged, mut doc_m, pages_m.view_of(), mut txt)?
+    let expected = std.bytes.Bytes.new()
+    expected.push_str("A1\n")
+    expected.push_byte(12)
+    expected.push_str("A2\n")
+    expected.push_byte(12)
+    expected.push_str("B1\n")
+    expected.push_byte(12)
+    assert std.bytes.eq(txt.view_of(), expected.view_of())
+}
+
+test "merge combines multiple PDFs with overlapping object IDs and preserves text order" {
+    let err = try { run_merge_roundtrip()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}
+
+fn run_split_cross_page_link_check() fails { PdfError } {
+    let pad = std.bytes.Bytes.with_capacity(4200)
+    pad.push_str("BT (UNSELECTED_PAGE_TWO_MARKER) Tj ET % ")
+    for _ in 0..4096 { pad.push_byte('X') }
+    let pad_str = pad.to_str() catch { std.Malformed { .. } => "invalid" }
+    let p2_stream = "<< /Length ${pad.len()} >>\nstream\n$pad_str\nendstream"
+    let pdf = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /MediaBox [0 0 300 400] /Kids [3 0 R 4 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [7 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>",
+        "<< /Length 14 >>\nstream\nBT (One) Tj ET\nendstream",
+        p2_stream,
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Dest [4 0 R /Fit] /P 4 0 R /B 2 0 R /Top 1 0 R >>",
+    ], 1)
+    let doc = parse_doc(pdf.view_of())?
+    let pages = collect_pages(pdf.view_of(), mut doc)?
+    let w = PdfWriter.new(512)
+    let sel: Vec<u64> = [0]
+    append_doc_pages(mut w, pdf.view_of(), mut doc, pages.view_of(), sel.view_of())?
+    finish_pdf(mut w)?
+    let out_bytes = w.out.view_of()
+    // Output must NOT drag in unselected page 2, its 4 KiB stream, old /Pages, or old /Catalog.
+    assert out_bytes.len() < 2048
+    assert !bytes_contains(out_bytes, "UNSELECTED_PAGE_TWO_MARKER")
+    assert bytes_contains(out_bytes, "/Dest [null /Fit]")
+    let doc2 = parse_doc(out_bytes)?
+    let sum2 = check_doc(out_bytes, mut doc2)?
+    assert sum2.pages == 1
+    assert sum2.objects == 5
+    let pages2 = collect_pages(out_bytes, mut doc2)?
+    let txt = std.bytes.Bytes.new()
+    extract_all_text(out_bytes, mut doc2, pages2.view_of(), mut txt)?
+    let expected = std.bytes.Bytes.new()
+    expected.push_str("One\n")
+    expected.push_byte(12)
+    assert std.bytes.eq(txt.view_of(), expected.view_of())
+}
+
+test "split replaces cross-page Link Dest to unselected page with null without pulling it in" {
+    let err = try { run_split_cross_page_link_check()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}
+
+test "extract_all_text rejects shared Flate bomb in Contents array exceeding decode budget" {
+    // 1 MiB of spaces compresses via zlib to ~1 KiB; 300 references total 300 MiB > MAX_DOC_TEXT_DECODE (256 MiB).
+    let chunk = std.bytes.Bytes.with_capacity(1_048_576)
+    for _ in 0..1_048_576 { chunk.push_byte(' ') }
+    let z = std.compress.deflate.deflate_zlib(chunk.view_of())
+    let refs = std.bytes.Bytes.new()
+    refs.push_str("<< /Type /Page /Parent 2 0 R /Contents [")
+    for _ in 0..300 { refs.push_str("4 0 R ") }
+    refs.push_str("] >>")
+    let page_dict = refs.to_str() catch { std.Malformed { .. } => "invalid" }
+    let pdf = build_mini_pdf_with_stream([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 100 100] /Kids [3 0 R] >>",
+        page_dict,
+    ], "/Filter /FlateDecode", z.view_of(), 1)
+    let got: Option<PdfError> = try {
+        let doc = parse_doc(pdf.view_of())?
+        let pages = collect_pages(pdf.view_of(), mut doc)?
+        let out = std.bytes.Bytes.new()
+        extract_all_text(pdf.view_of(), mut doc, pages.view_of(), mut out)?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert got is .Some(.LimitExceeded { .. })
+}
+
+test "extract_all_text_with_limits enforces decode and output caps cleanly" {
+    let payload = "BT (ABCDEFGHIJ) Tj ET"
+    let z = std.compress.deflate.deflate_zlib(payload)
+    let pdf = build_mini_pdf_with_stream([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 100 100] /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents [4 0 R 4 0 R 4 0 R] >>",
+    ], "/Filter /FlateDecode", z.view_of(), 1)
+    // Decode cap too small for 3x repeated stream (3 * 21 + 2 = 65 > 40).
+    let dec_err: Option<PdfError> = try {
+        let doc = parse_doc(pdf.view_of())?
+        let pages = collect_pages(pdf.view_of(), mut doc)?
+        let out = std.bytes.Bytes.new()
+        extract_all_text_with_limits(pdf.view_of(), mut doc, pages.view_of(), mut out, 40, 1024)?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert dec_err is .Some(.LimitExceeded { .. })
+    // Output cap too small (33 bytes > 15).
+    let out_err: Option<PdfError> = try {
+        let doc = parse_doc(pdf.view_of())?
+        let pages = collect_pages(pdf.view_of(), mut doc)?
+        let out = std.bytes.Bytes.new()
+        extract_all_text_with_limits(pdf.view_of(), mut doc, pages.view_of(), mut out, 1024, 15)?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert out_err is .Some(.LimitExceeded { .. })
+    // Adequate budget succeeds.
+    let ok_err: Option<PdfError> = try {
+        let doc = parse_doc(pdf.view_of())?
+        let pages = collect_pages(pdf.view_of(), mut doc)?
+        let out = std.bytes.Bytes.new()
+        extract_all_text_with_limits(pdf.view_of(), mut doc, pages.view_of(), mut out, 1024, 1024)?
+        assert out.len() > 30
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert ok_err is .None
+}
+
+fn run_predictor_check() fails { PdfError } {
+    let arena = ObjArena.new()
+    let dsrc = "<< /Predictor 12 /Columns 3 >> "
+    let lex = Lexer.new(0, dsrc.len())
+    let pid = parse_value(dsrc, "", .Main, mut lex, mut arena, 0)?
+    let encoded: [u8; 8] = [2, 1, 2, 3, 2, 0, 10, 255]
+    let dec = apply_predictor(dsrc, arena, "", pid, encoded)?
+    assert dec.len() == 6
+    assert dec[0] == 1 && dec[1] == 2 && dec[2] == 3
+    assert dec[3] == 1 && dec[4] == 12 && dec[5] == 2
+}
+
+test "PNG Up predictor decodes multi-row xref data" {
+    let err = try { run_predictor_check()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}
+
+test "malformed PDFs return expected typed PdfError variants" {
+    assert check_err("") is .Some(.InvalidHeader)
+    assert check_err("not a pdf at all") is .Some(.InvalidHeader)
+    assert check_err("%PDF-9.9\n%%EOF\n") is .Some(.InvalidHeader)
+    assert check_err("%PDF-1.4\nno startxref here\n") is .Some(.MissingStartXref)
+    assert check_err("%PDF-1.4\nstartxref\n999999\n%%EOF\n") is .Some(.MissingStartXref)
+    assert check_err("%PDF-1.4\nbadxref\nstartxref\n9\n%%EOF\n") is .Some(.InvalidXref { .. })
+    let cyc = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Pages /Count 1 /Kids [2 0 R] >>",
+    ], 1)
+    assert check_err(cyc.view_of()) is .Some(.CycleDetected { .. })
+    let bad_cnt = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 9 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+    ], 1)
+    assert check_err(bad_cnt.view_of()) is .Some(.InvalidPageTree { .. })
+    let enc = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R /Encrypt << >> >>\nstartxref\n58\n%%EOF\n"
+    assert check_err(enc) is .Some(.Unsupported { .. })
+    let bad_flate = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        "<< /Length 6 /Filter /FlateDecode >>\nstream\nabcdef\nendstream",
+    ], 1)
+    assert check_err(bad_flate.view_of()) is .Some(.BadDecompress { .. })
+    let deep = std.bytes.Bytes.new()
+    for _ in 0..80 { deep.push_byte('[') }
+    for _ in 0..80 { deep.push_byte(']') }
+    let dstr = deep.to_str() catch { std.Malformed { .. } => "invalid" }
+    let deep_pdf = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R /Extra $dstr >>",
+        "<< /Type /Pages /Count 0 /Kids [] >>",
+    ], 1)
+    assert check_err(deep_pdf.view_of()) is .Some(.DepthLimitExceeded)
+}
+
+fn run_text_ops_check() fails { PdfError } {
+    let stream = "BT /F1 10 Tf [(Hel) -20 (lo) -250 (World)] TJ <21> Tj (Line2) ' 1 2 (Line3) \" T* 1 0 0 1 0 50 Tm (Line4) Tj 1 0 0 1 0 30 Tm (Line5) Tj ET"
+    let out = std.bytes.Bytes.new()
+    let ops: Vec<ContentOp> = []
+    let tj: Vec<TjItem> = []
+    extract_stream_text(stream, mut out, mut ops, mut tj, MAX_DOC_TEXT_OUTPUT)?
+    assert std.bytes.eq(out.view_of(), "Hello World!\nLine2\nLine3\nLine4\nLine5\n")
+}
+
+test "text extractor handles TJ kerning quotes hex strings T* and Tm" {
+    let err = try { run_text_ops_check()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}
+
+fn run_indirect_length_check() fails { PdfError } {
+    let pdf = build_mini_pdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 100 100] /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        "<< /Length 5 0 R >>\nstream\nBT (Ind) Tj ET\nendstream",
+        "14",
+    ], 1)
+    let doc = parse_doc(pdf.view_of())?
+    let sum = check_doc(pdf.view_of(), mut doc)?
+    assert sum.pages == 1 && sum.streams == 1
+    let pages = collect_pages(pdf.view_of(), mut doc)?
+    let w = PdfWriter.new(512)
+    let sel: Vec<u64> = [0, 0]
+    append_doc_pages(mut w, pdf.view_of(), mut doc, pages.view_of(), sel.view_of())?
+    finish_pdf(mut w)?
+    let doc2 = parse_doc(w.out.view_of())?
+    let sum2 = check_doc(w.out.view_of(), mut doc2)?
+    assert sum2.pages == 2
+}
+
+test "indirect stream /Length and duplicate page split pass round-trip check" {
+    let err = try { run_indirect_length_check()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}
+
+fn run_png_predictors_all() fails { PdfError } {
+    let arena = ObjArena.new()
+    let dsrc = "<< /Predictor 15 /Columns 3 >> "
+    let lex = Lexer.new(0, dsrc.len())
+    let pid = parse_value(dsrc, "", .Main, mut lex, mut arena, 0)?
+    let enc: [u8; 16] = [0, 10, 20, 30, 1, 10, 10, 10, 3, 0, 5, 10, 4, 1, 1, 1]
+    let dec = apply_predictor(dsrc, arena, "", pid, enc)?
+    assert dec.len() == 12
+    assert dec[0] == 10 && dec[1] == 20 && dec[2] == 30
+    assert dec[3] == 10 && dec[4] == 20 && dec[5] == 30
+    assert dec[6] == 5 && dec[7] == 17 && dec[8] == 33
+    assert dec[9] == 6 && dec[10] == 18 && dec[11] == 34
+}
+
+test "PNG None Sub Average and Paeth predictors decode accurately" {
+    let err = try { run_png_predictors_all()?; "" } catch { e => format_pdf_error(e) }
+    assert err == ""
+}

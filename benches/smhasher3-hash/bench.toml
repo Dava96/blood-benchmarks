@@ -1,0 +1,85 @@
+[benchmark]
+name = "smhasher3-hash"
+title = "rapidhash V3 (SMHasher3)"
+category = "hashing"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+upstream = "https://github.com/Nicoshev/rapidhash"
+upstream_commit = "1ae7842f59f25929a338e5a76e3fa350673e48e1"
+algorithm = "rapidhash V3 rapidhash_withSeed (RAPIDHASH_COMPACT, RAPIDHASH_FAST, little-endian)"
+description = "Bit-identical, zero-unsafe Blood port of rapidhash V3 using std.u64.mul_wide and std.bytes.load_u64_le / load_u32_le, benchmarked against upstream rapidhash.h compiled with clang-23 -O3 -march=x86-64-v3 in latency-chain mode."
+measurement_mode = "latency-chain"
+measurement_note = "bench <len> <iters> runs in latency-chain mode: each iteration feeds the previous hash h back as both the seed and the buffer offset (h & 255), preventing out-of-order overlap of independent hashes across iterations."
+receipt = "results/v0.0.12/smhasher3-hash.json"
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+c_compiler = "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)"
+c_flags = "-O3 -march=x86-64-v3"
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux 7.0.0-linux-vm x86_64)"
+harness = "bbench 0.1.0"
+pmu_counters = "unavailable during v0.0.12 receipt capture (perf_event_paranoid=4)"
+allocators = "Blood default (libc.so.6) vs glibc 2.39 malloc (C)"
+
+[build.c]
+command = "clang-23 -O3 -march=x86-64-v3 -Wall -Wextra -o bin/rapidhash_c c/main.c"
+binary = "bin/rapidhash_c"
+flags = "-O3 -march=x86-64-v3"
+
+[build.blood_release]
+command = "BLOOD_CPU=x86-64-v3 blood build --release smhasher3_hash.main -o bin/rapidhash_blood_rel"
+package_dir = "blood"
+binary = "bin/rapidhash_blood_rel"
+flags = "--release"
+
+[build.blood_thinlto]
+command = "BLOOD_CPU=x86-64-v3 blood build --release --lto=thin smhasher3_hash.main -o bin/rapidhash_blood_thin"
+package_dir = "blood"
+binary = "bin/rapidhash_blood_thin"
+flags = "--release --lto=thin"
+
+[verify]
+args = ["verify"]
+description = "Hashes deterministic prefixes 0..=4096, 65536, and 1048576 with seeds 0, 1, and 0x9e3779b97f4a7c15; prints every digest for 0..=256 plus 65536, 1048576, and aggregate XOR/wrapping sum."
+expected_stdout_sha256 = "0b82b5d1f444e61d785b8b5fb1da795d61a799265a49ac5f1d85c798c11ff1bb"
+
+[[workload]]
+name = "16b"
+label = "Short (16 B × 40M)"
+args = ["bench", "16", "40000000"]
+len_bytes = 16
+iters = 40000000
+receipt = "results/v0.0.12/smhasher3-hash-16b.json"
+
+[[workload]]
+name = "64b"
+label = "Short (64 B × 20M)"
+args = ["bench", "64", "20000000"]
+len_bytes = 64
+iters = 20000000
+receipt = "results/v0.0.12/smhasher3-hash-64b.json"
+
+[[workload]]
+name = "256b"
+label = "Medium (256 B × 15M)"
+args = ["bench", "256", "15000000"]
+len_bytes = 256
+iters = 15000000
+receipt = "results/v0.0.12/smhasher3-hash-256b.json"
+
+[[workload]]
+name = "64mib"
+label = "Bulk (64 MiB × 128)"
+args = ["bench", "67108864", "128"]
+len_bytes = 67108864
+iters = 128
+receipt = "results/v0.0.12/smhasher3-hash-64mib.json"
+
+[bbench]
+flags = ["--hw", "--max-load", "2.0", "--runs", "10", "--warmup", "3", "--verify"]

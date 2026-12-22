@@ -1,0 +1,941 @@
+/// Unit tests and malformed-input negative controls for `bparquet`.
+namespace bparquet
+
+fn assert_err_eq(got: Result<bool, ParquetError>, expected: ParquetError) {
+    match got {
+        .Ok(_) => assert(false),
+        .Err(e) => assert(e == expected),
+    }
+}
+
+fn push_uvarint(mut b: std.bytes.Bytes, v_in: u64) {
+    let v: u64 = v_in
+    loop {
+        let byte: u8 = (v & 0x7f).to_u8()
+        v >>= 7
+        if v == 0 {
+            b.push_byte(byte)
+            return
+        }
+        b.push_byte(byte | 0x80)
+    }
+}
+
+@overflow(wrap)
+fn zigzag_i64(n: i64) -> u64 {
+    ((n << 1) ^ (n >> 63)).to_u64()
+}
+
+fn push_field_hdr(mut b: std.bytes.Bytes, fid: i16, mut last_id: i16, wt: u8) {
+    let delta: i32 = fid.to_i32() - last_id.to_i32()
+    if delta > 0 && delta <= 15 {
+        b.push_byte(((delta.to_u8() << 4) | (wt & 0x0f)))
+    } else {
+        b.push_byte(wt & 0x0f)
+        push_uvarint(mut b, zigzag_i64(fid.to_i64()))
+    }
+    last_id = fid
+}
+
+fn push_list_hdr(mut b: std.bytes.Bytes, elem_wt: u8, count: u64) {
+    if count < 15 {
+        b.push_byte((count.to_u8() << 4) | (elem_wt & 0x0f))
+    } else {
+        b.push_byte(0xf0 | (elem_wt & 0x0f))
+        push_uvarint(mut b, count)
+    }
+}
+
+fn push_tstr(mut b: std.bytes.Bytes, s: str) {
+    push_uvarint(mut b, s.len())
+    b.push_str(s)
+}
+
+fn push_tbytes(mut b: std.bytes.Bytes, xs: [u8]) {
+    push_uvarint(mut b, xs.len())
+    b.push_bytes(xs)
+}
+
+/// Build a minimal valid single-column, single-row-group Parquet file in memory.
+priv fn build_minimal_parquet(
+    col_name: str,
+    pt_code: i32,
+    rep_code: i32,
+    codec_code_i: i32,
+    enc_code: i32,
+    num_rows: i64,
+    page_body: [u8],
+    uncomp_size: i32,
+    page_is_v2: bool,
+    v2_def_len: i32,
+    v2_num_nulls: i32,
+    v2_is_compressed: bool,
+    dict_body: [u8],
+    dict_count: i32,
+    dict_uncomp_size: i32,
+    has_stats: bool,
+    stat_min_i64: i64,
+    stat_max_i64: i64,
+) -> std.bytes.Bytes {
+    let f = std.bytes.Bytes.new()
+    f.push_str("PAR1")
+    let chunk_start: i64 = f.len().to_i64()
+    let has_dict: bool = dict_count > 0
+    let dict_off: i64 = chunk_start
+    if has_dict {
+        let lid: i16 = 0
+        push_field_hdr(mut f, 1, mut lid, CT_I32)
+        push_uvarint(mut f, zigzag_i64(2)) // DICTIONARY_PAGE
+        push_field_hdr(mut f, 2, mut lid, CT_I32)
+        push_uvarint(mut f, zigzag_i64(dict_uncomp_size.to_i64()))
+        push_field_hdr(mut f, 3, mut lid, CT_I32)
+        push_uvarint(mut f, zigzag_i64(dict_body.len().to_i64()))
+        push_field_hdr(mut f, 7, mut lid, CT_STRUCT)
+        let dlid: i16 = 0
+        push_field_hdr(mut f, 1, mut dlid, CT_I32)
+        push_uvarint(mut f, zigzag_i64(dict_count.to_i64()))
+        push_field_hdr(mut f, 2, mut dlid, CT_I32)
+        push_uvarint(mut f, zigzag_i64(0)) // PLAIN
+        f.push_byte(CT_STOP)
+        f.push_byte(CT_STOP)
+        f.push_bytes(dict_body)
+    }
+    let data_off: i64 = f.len().to_i64()
+    let plid: i16 = 0
+    push_field_hdr(mut f, 1, mut plid, CT_I32)
+    push_uvarint(mut f, zigzag_i64(if page_is_v2 { 3 } else { 0 }))
+    push_field_hdr(mut f, 2, mut plid, CT_I32)
+    push_uvarint(mut f, zigzag_i64(uncomp_size.to_i64()))
+    push_field_hdr(mut f, 3, mut plid, CT_I32)
+    push_uvarint(mut f, zigzag_i64(page_body.len().to_i64()))
+    if page_is_v2 {
+        push_field_hdr(mut f, 8, mut plid, CT_STRUCT)
+        let v2l: i16 = 0
+        push_field_hdr(mut f, 1, mut v2l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(num_rows))
+        push_field_hdr(mut f, 2, mut v2l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(v2_num_nulls.to_i64()))
+        push_field_hdr(mut f, 3, mut v2l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(num_rows))
+        push_field_hdr(mut f, 4, mut v2l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(enc_code.to_i64()))
+        push_field_hdr(mut f, 5, mut v2l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(v2_def_len.to_i64()))
+        push_field_hdr(mut f, 6, mut v2l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(0))
+        push_field_hdr(mut f, 7, mut v2l, if v2_is_compressed { CT_BOOL_TRUE } else { CT_BOOL_FALSE })
+        f.push_byte(CT_STOP)
+    } else {
+        push_field_hdr(mut f, 5, mut plid, CT_STRUCT)
+        let v1l: i16 = 0
+        push_field_hdr(mut f, 1, mut v1l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(num_rows))
+        push_field_hdr(mut f, 2, mut v1l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(enc_code.to_i64()))
+        push_field_hdr(mut f, 3, mut v1l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(3)) // RLE def
+        push_field_hdr(mut f, 4, mut v1l, CT_I32)
+        push_uvarint(mut f, zigzag_i64(3)) // RLE rep
+        f.push_byte(CT_STOP)
+    }
+    f.push_byte(CT_STOP)
+    f.push_bytes(page_body)
+    let total_comp: i64 = f.len().to_i64() - chunk_start
+
+    // Footer: FileMetaData
+    let footer_start: u64 = f.len()
+    let flid: i16 = 0
+    push_field_hdr(mut f, 1, mut flid, CT_I32)
+    push_uvarint(mut f, zigzag_i64(if page_is_v2 { 2 } else { 1 }))
+    push_field_hdr(mut f, 2, mut flid, CT_LIST)
+    push_list_hdr(mut f, CT_STRUCT, 2)
+    // Root schema element
+    let sl0: i16 = 0
+    push_field_hdr(mut f, 4, mut sl0, CT_BINARY)
+    push_tstr(mut f, "root")
+    push_field_hdr(mut f, 5, mut sl0, CT_I32)
+    push_uvarint(mut f, zigzag_i64(1))
+    f.push_byte(CT_STOP)
+    // Leaf schema element
+    let sl1: i16 = 0
+    push_field_hdr(mut f, 1, mut sl1, CT_I32)
+    push_uvarint(mut f, zigzag_i64(pt_code.to_i64()))
+    push_field_hdr(mut f, 3, mut sl1, CT_I32)
+    push_uvarint(mut f, zigzag_i64(rep_code.to_i64()))
+    push_field_hdr(mut f, 4, mut sl1, CT_BINARY)
+    push_tstr(mut f, col_name)
+    f.push_byte(CT_STOP)
+    // num_rows
+    push_field_hdr(mut f, 3, mut flid, CT_I64)
+    push_uvarint(mut f, zigzag_i64(num_rows))
+    // row_groups
+    push_field_hdr(mut f, 4, mut flid, CT_LIST)
+    push_list_hdr(mut f, CT_STRUCT, 1)
+    let rgl: i16 = 0
+    push_field_hdr(mut f, 1, mut rgl, CT_LIST)
+    push_list_hdr(mut f, CT_STRUCT, 1)
+    // ColumnChunk
+    let ccl: i16 = 0
+    push_field_hdr(mut f, 2, mut ccl, CT_I64)
+    push_uvarint(mut f, zigzag_i64(chunk_start))
+    push_field_hdr(mut f, 3, mut ccl, CT_STRUCT)
+    // ColumnMetaData
+    let cml: i16 = 0
+    push_field_hdr(mut f, 1, mut cml, CT_I32)
+    push_uvarint(mut f, zigzag_i64(pt_code.to_i64()))
+    push_field_hdr(mut f, 2, mut cml, CT_LIST)
+    push_list_hdr(mut f, CT_I32, 1)
+    push_uvarint(mut f, zigzag_i64(enc_code.to_i64()))
+    push_field_hdr(mut f, 3, mut cml, CT_LIST)
+    push_list_hdr(mut f, CT_BINARY, 1)
+    push_tstr(mut f, col_name)
+    push_field_hdr(mut f, 4, mut cml, CT_I32)
+    push_uvarint(mut f, zigzag_i64(codec_code_i.to_i64()))
+    push_field_hdr(mut f, 5, mut cml, CT_I64)
+    push_uvarint(mut f, zigzag_i64(num_rows))
+    push_field_hdr(mut f, 6, mut cml, CT_I64)
+    push_uvarint(mut f, zigzag_i64(total_comp))
+    push_field_hdr(mut f, 7, mut cml, CT_I64)
+    push_uvarint(mut f, zigzag_i64(total_comp))
+    push_field_hdr(mut f, 9, mut cml, CT_I64)
+    push_uvarint(mut f, zigzag_i64(data_off))
+    if has_dict {
+        push_field_hdr(mut f, 11, mut cml, CT_I64)
+        push_uvarint(mut f, zigzag_i64(dict_off))
+    }
+    if has_stats {
+        push_field_hdr(mut f, 12, mut cml, CT_STRUCT)
+        let stl: i16 = 0
+        let mx_b = std.bytes.Bytes.new()
+        mx_b.push_u64_le(stat_max_i64.to_u64())
+        let mn_b = std.bytes.Bytes.new()
+        mn_b.push_u64_le(stat_min_i64.to_u64())
+        push_field_hdr(mut f, 5, mut stl, CT_BINARY)
+        push_tbytes(mut f, mx_b)
+        push_field_hdr(mut f, 6, mut stl, CT_BINARY)
+        push_tbytes(mut f, mn_b)
+        f.push_byte(CT_STOP)
+    }
+    f.push_byte(CT_STOP) // ColumnMetaData
+    f.push_byte(CT_STOP) // ColumnChunk
+    push_field_hdr(mut f, 2, mut rgl, CT_I64)
+    push_uvarint(mut f, zigzag_i64(total_comp))
+    push_field_hdr(mut f, 3, mut rgl, CT_I64)
+    push_uvarint(mut f, zigzag_i64(num_rows))
+    f.push_byte(CT_STOP) // RowGroup
+    if has_stats {
+        // FileMetaData.column_orders (field 7) = [TYPE_ORDER]
+        push_field_hdr(mut f, 7, mut flid, CT_LIST)
+        push_list_hdr(mut f, CT_STRUCT, 1)
+        f.push_byte(0x10 | CT_STRUCT) // field 1: TYPE_ORDER
+        f.push_byte(CT_STOP)          // empty TypeDefinedOrder
+        f.push_byte(CT_STOP)          // end ColumnOrder
+    }
+    f.push_byte(CT_STOP) // FileMetaData
+    let footer_len: u32 = (f.len() - footer_start).to_u32()
+    f.push_u32_le(footer_len)
+    f.push_str("PAR1")
+    f
+}
+
+priv fn fmt_i128(v: I128) -> str fails { std.Malformed } {
+    let b = std.bytes.Bytes.new()
+    v.push_decimal(mut b)
+    b.to_str()?
+}
+
+test "i128 arithmetic and formatting" {
+    assert(fmt_i128(I128.zero())? == "0")
+    let p42 = I128.zero(); p42.add_i64(42)
+    assert(fmt_i128(p42)? == "42")
+    let m42 = I128.zero(); m42.add_i64(-42)
+    assert(fmt_i128(m42)? == "-42")
+    let a = I128.zero()
+    for _ in 0..1000 {
+        a.add_i64(std.i64.MAX)
+    }
+    assert(fmt_i128(a)? == "9223372036854775807000")
+    let b = I128.zero()
+    for _ in 0..1000 {
+        b.add_i64(std.i64.MIN)
+    }
+    assert(fmt_i128(b)? == "-9223372036854775808000")
+    a.add_assign(b)
+    assert(fmt_i128(a)? == "-1000")
+}
+
+test "thrift zigzag varint and depth guard" {
+    assert(zigzag_to_i64(0) == 0)
+    assert(zigzag_to_i64(1) == -1)
+    assert(zigzag_to_i64(2) == 1)
+    assert(zigzag_to_i64(3) == -2)
+    assert(zigzag_to_i64(zigzag_i64(std.i64.MAX)) == std.i64.MAX)
+    assert(zigzag_to_i64(zigzag_i64(std.i64.MIN)) == std.i64.MIN)
+
+    // 40 nested structs must fail with DepthLimit.
+    let deep = std.bytes.Bytes.new()
+    for _ in 0..40 {
+        deep.push_byte(0x10 | CT_STRUCT)
+    }
+    for _ in 0..40 {
+        deep.push_byte(CT_STOP)
+    }
+    let cur = ThriftCursor.new(0, deep.len())
+    let r: Result<bool, ParquetError> = try {
+        thrift_skip_elem(deep, mut cur, CT_STRUCT, 0)?
+        .Ok(true)
+    } catch { e => .Err(e) }
+    assert_err_eq(r, .DepthLimit)
+
+    // 11-byte varint must fail with InvalidThrift.
+    let bad_var: [u8; 11] = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01]
+    let cur2 = ThriftCursor.new(0, 11)
+    let r2: Result<bool, ParquetError> = try {
+        let _ = thrift_read_uvarint(bad_var, mut cur2)?
+        .Ok(true)
+    } catch { e => .Err(e) }
+    assert_err_eq(r2, .InvalidThrift)
+}
+
+test "snappy literals copies overlap and errors" {
+    let out: Vec<u8> = Vec.new()
+    // Empty block
+    let empty_snappy: [u8; 1] = [0u8]
+    let n0: u64 = snappy_decompress_into(empty_snappy, 1024, 0, true, mut out)?
+    assert(n0 == 0 && out.is_empty())
+
+    // "abc" literal + overlapping copy-1 (len=9, offset=3) => "abcabcabcabc" (12 bytes)
+    // tag lit 3: ((3-1) << 2) | 0 = 8; copy-1 len=9: ((9-4) << 2) | 1 = 0x15, off=3
+    let overlap: [u8; 7] = [12, 0x08, 'a', 'b', 'c', 0x15, 3]
+    let n1: u64 = snappy_decompress_into(overlap, 1024, 12, true, mut out)?
+    assert(n1 == 12)
+    let s1 = std.bytes.to_str(out)?
+    assert(s1 == "abcabcabcabc")
+
+    // Extended 1-byte literal length (64 bytes of 'x') + dist=1 RLE copy-2 (10 bytes of 'x')
+    let ext = std.bytes.Bytes.new()
+    ext.push_byte(74) // uncompressed len
+    ext.push_byte((60 << 2) | 0) // 1-byte extra len
+    ext.push_byte(63) // 63 + 1 = 64
+    for _ in 0..64 { ext.push_byte('x') }
+    ext.push_byte((9 << 2) | 2) // copy-2 len=10
+    ext.push_u16_le(1)
+    let n2: u64 = snappy_decompress_into(ext, 1024, 74, true, mut out)?
+    assert(n2 == 74)
+    for i in 0..74 { assert(out[i] == 'x') }
+
+    // Copy-4 offset=4, len=4: "abcd" -> "abcdabcd"
+    let c4: [u8; 11] = [8, 0x0c, 'a', 'b', 'c', 'd', (3 << 2) | 3, 4, 0, 0, 0]
+    let n3: u64 = snappy_decompress_into(c4, 1024, 8, true, mut out)?
+    assert(n3 == 8)
+    let s3 = std.bytes.to_str(out)?
+    assert(s3 == "abcdabcd")
+
+    // Bad offset 0
+    let bad_off0: [u8; 5] = [5, 0x00, 'a', 0x01, 0]
+    let e0: Result<bool, ParquetError> = try { let _ = snappy_decompress_into(bad_off0, 64, 5, true, mut out)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(e0, .InvalidSnappy)
+
+    // Bad offset > written
+    let bad_off_big: [u8; 5] = [5, 0x00, 'a', 0x01, 2]
+    let e1: Result<bool, ParquetError> = try { let _ = snappy_decompress_into(bad_off_big, 64, 5, true, mut out)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(e1, .InvalidSnappy)
+
+    // Bad expected length mismatch
+    let e2: Result<bool, ParquetError> = try { let _ = snappy_decompress_into(overlap, 64, 99, true, mut out)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(e2, .InvalidSnappy)
+
+    // Truncated literal
+    let trunc_lit: [u8; 4] = [10, (9 << 2), 'a', 'b']
+    let e3: Result<bool, ParquetError> = try { let _ = snappy_decompress_into(trunc_lit, 64, 10, true, mut out)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(e3, .InvalidSnappy)
+
+    // Copy past remaining output
+    let over_copy: [u8; 7] = [6, 0x08, 'a', 'b', 'c', 0x15, 3]
+    let e4: Result<bool, ParquetError> = try { let _ = snappy_decompress_into(over_copy, 64, 6, true, mut out)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(e4, .InvalidSnappy)
+}
+
+test "rle bitpacked decoder and swar filter" {
+    let out: Vec<u32> = Vec.new()
+    // bit_width = 0 emits all zeros
+    let empty: [u8] = []
+    let _: u64 = decode_rle_u32(empty, 0, 5, mut out)?
+    assert(out.len() == 5 && out[0] == 0 && out[4] == 0)
+
+    // bit_width = 4: 1 bit-packed group of 8 values [0,1,2,3,4,5,6,7] + RLE run of 3 copies of 9
+    // hdr bitpack 1 group: (1<<1)|1 = 3; bytes: 0x10, 0x32, 0x54, 0x76; hdr rle 3: 6; val: 9
+    let stream4: [u8; 7] = [3, 0x10, 0x32, 0x54, 0x76, 6, 9]
+    let _: u64 = decode_rle_u32(stream4, 4, 11, mut out)?
+    for i in 0..8 { assert(out[i] == i.to_u32()) }
+    assert(out[8] == 9 && out[9] == 9 && out[10] == 9)
+
+    // bit_width = 12: 8 values [0, 1, 2, 3, 4095, 1000, 2048, 7]
+    let b12 = std.bytes.Bytes.new()
+    b12.push_byte(3) // 1 group of 8
+    let lo: u64 = 0 | (1 << 12) | (2 << 24) | (3 << 36) | (4095 << 48) | ((1000 & 0xf) << 60)
+    let hi: u32 = (1000u32 >> 4) | (2048u32 << 8) | (7u32 << 20)
+    b12.push_u64_le(lo)
+    b12.push_u32_le(hi)
+    let _: u64 = decode_rle_u32(b12, 12, 8, mut out)?
+    assert(out[0] == 0 && out[1] == 1 && out[4] == 4095 && out[5] == 1000 && out[6] == 2048 && out[7] == 7)
+
+    // SWAR filter_and_rle_eq_dense on 64 4-bit nibbles (target = 3 at positions 0, 15, 32, 63)
+    let s64 = std.bytes.Bytes.new()
+    s64.push_byte((8 << 1) | 1) // 8 groups = 64 values
+    for i in 0..32 {
+        let lo_n: u8 = if i * 2 == 0 || i * 2 == 32 { 3 } else { 5 }
+        let hi_n: u8 = if i * 2 + 1 == 15 || i * 2 + 1 == 63 { 3 } else { 7 }
+        s64.push_byte(lo_n | (hi_n << 4))
+    }
+    let sel: Vec<u64> = Vec.new()
+    bitset_reset(mut sel, 64, true)?
+    let sel_s: [u64] = sel.view_of_mut()
+    filter_and_rle_eq_dense(s64, 4, 64, 3, 16, 0, mut sel_s)?
+    assert(bitset_count(sel, 1) == 4)
+    assert(bitset_test(sel, 0) && bitset_test(sel, 15) && bitset_test(sel, 32) && bitset_test(sel, 63))
+    assert(!bitset_test(sel, 1) && !bitset_test(sel, 62))
+
+    // Bad bit_width = 33 rejected
+    let eb: Result<bool, ParquetError> = try { let _ = decode_rle_u32(stream4, 33, 4, mut out)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(eb, .InvalidBitWidth { width: 33 })
+}
+
+test "synthetic parquet codecs v2 delta nulls and pruning" {
+    // V1 PLAIN REQUIRED INT64: [10, -5, 25, 100] -> sum 130
+    let body = std.bytes.Bytes.new()
+    body.push_u64_le(10)
+    body.push_u64_le((-5i64).to_u64())
+    body.push_u64_le(25)
+    body.push_u64_le(100)
+    let empty: [u8] = []
+    let f_raw = build_minimal_parquet("x", 2, 0, 0, 0, 4, body, 32, false, 0, 0, false, empty, 0, 0, true, -5, 100)
+    let meta = read_metadata_slice(f_raw)?
+    assert(meta.num_rows == 4 && meta.leaves.len() == 1 && meta.leaves[0].name == "x")
+    let sr = sum_column_slice(f_raw, meta, 0)?
+    assert(sr.count == 4 && sr.nulls == 0 && fmt_i128(sr.sum)? == "130")
+
+    // Row-group statistics pruning: x > 500 must prune without touching pages.
+    let preds: Vec<Predicate> = Vec.new()
+    preds.push(Predicate { col_index: 0, op: .Gt, value: .Int { v: 500 } })
+    let can_match: bool = row_group_can_match(meta, 0, preds)?
+    assert(!can_match)
+
+    // Same page compressed with ZSTD
+    let zcomp = std.compress.zstd.compress(body)
+    let f_zstd = build_minimal_parquet("x", 2, 0, 6, 0, 4, zcomp, 32, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    let mz = read_metadata_slice(f_zstd)?
+    let sz = sum_column_slice(f_zstd, mz, 0)?
+    assert(sz.count == 4 && fmt_i128(sz.sum)? == "130")
+
+    // Same page compressed with GZIP
+    let gcomp = std.compress.gzip.compress(body)
+    let f_gzip = build_minimal_parquet("x", 2, 0, 2, 0, 4, gcomp, 32, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    let mg = read_metadata_slice(f_gzip)?
+    let sg = sum_column_slice(f_gzip, mg, 0)?
+    assert(sg.count == 4 && fmt_i128(sg.sum)? == "130")
+
+    // V2 OPTIONAL INT64 with nulls [10, NULL, 30, NULL] (def levels bit-packed: 0b0101 = 5)
+    // Using DELTA_BINARY_PACKED for [10, 30]: block=128, mini=4, count=2, first=10 (zz=20), min_delta=20 (zz=40), bw=[0,0,0,0]
+    let v2 = std.bytes.Bytes.new()
+    v2.push_byte(3) // 1 bit-packed group of 8
+    v2.push_byte(0x05) // 1, 0, 1, 0, ...
+    let v2_def_len: i32 = 2
+    let delta = std.bytes.Bytes.new()
+    push_uvarint(mut delta, 128)
+    push_uvarint(mut delta, 4)
+    push_uvarint(mut delta, 2)
+    push_uvarint(mut delta, zigzag_i64(10))
+    push_uvarint(mut delta, zigzag_i64(20))
+    delta.push_byte(0); delta.push_byte(0); delta.push_byte(0); delta.push_byte(0)
+    let zdelta = std.compress.zstd.compress(delta)
+    v2.push_bytes(zdelta)
+    let f_v2 = build_minimal_parquet("x", 2, 1, 6, 5, 4, v2, v2_def_len + delta.len().to_i32(), true, v2_def_len, 2, true, empty, 0, 0, false, 0, 0)
+    let mv2 = read_metadata_slice(f_v2)?
+    let sv2 = sum_column_slice(f_v2, mv2, 0)?
+    assert(sv2.count == 2 && sv2.nulls == 2 && fmt_i128(sv2.sum)? == "40")
+
+    // V1 RLE_DICTIONARY with dictionary [100, 200] and codes [1, 0, 1, 1] -> sum 700
+    let dict = std.bytes.Bytes.new()
+    dict.push_u64_le(100); dict.push_u64_le(200)
+    let dpage = std.bytes.Bytes.new()
+    dpage.push_byte(1) // bit_width = 1
+    dpage.push_byte(3) // 1 group of 8
+    dpage.push_byte(0x0d) // 1, 0, 1, 1
+    let f_dict = build_minimal_parquet("x", 2, 0, 0, 8, 4, dpage, dpage.len().to_i32(), false, 0, 0, false, dict, 2, 16, false, 0, 0)
+    let md = read_metadata_slice(f_dict)?
+    let sd = sum_column_slice(f_dict, md, 0)?
+    assert(sd.count == 4 && fmt_i128(sd.sum)? == "700")
+}
+
+fn try_meta(bytes: [u8]) -> Result<bool, ParquetError> {
+    try { let _ = read_metadata_slice(bytes)?; .Ok(true) } catch { e => .Err(e) }
+}
+
+fn try_sum(bytes: [u8]) -> Result<bool, ParquetError> {
+    try {
+        let m = read_metadata_slice(bytes)?
+        let _ = sum_column_slice(bytes, m, 0)?
+        .Ok(true)
+    } catch { e => .Err(e) }
+}
+
+test "malformed parquet negative controls" {
+    let empty: [u8] = []
+    // 1. Empty file
+    assert_err_eq(try_meta(empty), .Truncated)
+    // 2. Tiny file (< 12 bytes)
+    let tiny: [u8; 8] = [80, 65, 82, 49, 80, 65, 82, 49]
+    assert_err_eq(try_meta(tiny), .Truncated)
+    // 3. Bad leading magic
+    let bad_head: [u8; 12] = [80, 65, 82, 48, 0, 0, 0, 0, 80, 65, 82, 49]
+    assert_err_eq(try_meta(bad_head), .InvalidMagic)
+    // 4. Bad trailing magic
+    let bad_tail: [u8; 12] = [80, 65, 82, 49, 0, 0, 0, 0, 80, 65, 82, 50]
+    assert_err_eq(try_meta(bad_tail), .InvalidMagic)
+    // 5. Negative footer length (-1)
+    let neg_fl: [u8; 12] = [80, 65, 82, 49, 0xff, 0xff, 0xff, 0xff, 80, 65, 82, 49]
+    assert_err_eq(try_meta(neg_fl), .InvalidFooterLength)
+    // 6. Zero footer length
+    let zero_fl: [u8; 12] = [80, 65, 82, 49, 0, 0, 0, 0, 80, 65, 82, 49]
+    assert_err_eq(try_meta(zero_fl), .InvalidFooterLength)
+    // 7. Huge footer length (0x7fffffff)
+    let huge_fl: [u8; 12] = [80, 65, 82, 49, 0xff, 0xff, 0xff, 0x7f, 80, 65, 82, 49]
+    assert_err_eq(try_meta(huge_fl), .InvalidFooterLength)
+    // 8. Footer length overlaps leading PAR1 (len=1 in 12-byte file)
+    let ov_fl: [u8; 12] = [80, 65, 82, 49, 1, 0, 0, 0, 80, 65, 82, 49]
+    assert_err_eq(try_meta(ov_fl), .InvalidFooterLength)
+    // 9. Truncated Thrift footer (field header without value or STOP)
+    let trunc_ft = std.bytes.Bytes.new()
+    trunc_ft.push_str("PAR1"); trunc_ft.push_byte(0x15); trunc_ft.push_u32_le(1); trunc_ft.push_str("PAR1")
+    assert_err_eq(try_meta(trunc_ft), .Truncated)
+    // 10. Empty Thrift struct missing required fields
+    let empty_st = std.bytes.Bytes.new()
+    empty_st.push_str("PAR1"); empty_st.push_byte(0x00); empty_st.push_u32_le(1); empty_st.push_str("PAR1")
+    assert_err_eq(try_meta(empty_st), .InvalidThrift)
+    // 11. List length exceeding remaining footer bytes
+    let bad_list = std.bytes.Bytes.new()
+    bad_list.push_str("PAR1"); bad_list.push_byte(0x29); bad_list.push_byte(0xec); bad_list.push_u32_le(2); bad_list.push_str("PAR1")
+    assert_err_eq(try_meta(bad_list), .Truncated)
+    // 12. REPEATED schema element rejected
+    let ok_body: [u8; 8] = [0u8; 8]
+    let f_rep = build_minimal_parquet("x", 2, 2, 0, 0, 1, ok_body, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert(try_meta(f_rep) is .Err(.UnsupportedSchema { .. }))
+    // 13. Unknown compression codec (99)
+    let f_codec = build_minimal_parquet("x", 2, 0, 99, 0, 1, ok_body, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_meta(f_codec), .UnsupportedCodec { code: 99 })
+    // 14. Unsupported compression codec (LZO = 3)
+    let f_lzo = build_minimal_parquet("x", 2, 0, 3, 0, 1, ok_body, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_lzo), .UnsupportedCodec { code: 3 })
+    // 15. Unsupported encoding (BYTE_STREAM_SPLIT = 9)
+    let f_bss = build_minimal_parquet("x", 2, 0, 0, 9, 1, ok_body, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_bss), .UnsupportedEncoding { code: 9 })
+    // 16. Unknown physical type (42)
+    let f_pt = build_minimal_parquet("x", 42, 0, 0, 0, 1, ok_body, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_meta(f_pt), .UnsupportedType { code: 42 })
+    // 17. Bad dictionary bit-width (33)
+    let dict = std.bytes.Bytes.new()
+    dict.push_u64_le(1)
+    let bad_bw: [u8; 3] = [33, 2, 0]
+    let f_bw = build_minimal_parquet("x", 2, 0, 0, 8, 1, bad_bw, 3, false, 0, 0, false, dict, 1, 8, false, 0, 0)
+    assert_err_eq(try_sum(f_bw), .InvalidBitWidth { width: 33 })
+    // 18. Out-of-bounds dictionary index (code 5 with dict size 1)
+    let bad_idx: [u8; 3] = [4, 2, 5]
+    let f_idx = build_minimal_parquet("x", 2, 0, 0, 8, 1, bad_idx, 3, false, 0, 0, false, dict, 1, 8, false, 0, 0)
+    assert_err_eq(try_sum(f_idx), .InvalidDictionary)
+    // 19. Missing dictionary page for RLE_DICTIONARY
+    let ok_idx: [u8; 3] = [1, 2, 0]
+    let f_nodict = build_minimal_parquet("x", 2, 0, 0, 8, 1, ok_idx, 3, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_nodict), .InvalidDictionary)
+    // 20. Corrupt Snappy payload
+    let bad_snappy: [u8; 4] = [8, 0x00, 'a', 0x01]
+    let f_sn = build_minimal_parquet("x", 2, 0, 1, 0, 1, bad_snappy, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_sn), .InvalidSnappy)
+    // 21. Corrupt Zstd payload
+    let bad_zstd: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x00, 0x01]
+    let f_zs = build_minimal_parquet("x", 2, 0, 6, 0, 1, bad_zstd, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_zs), .InvalidZstd)
+    // 22. Corrupt Gzip payload
+    let bad_gzip: [u8; 6] = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05]
+    let f_gz = build_minimal_parquet("x", 2, 0, 2, 0, 1, bad_gzip, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_gz), .InvalidGzip)
+    // 23. Truncated PLAIN page (claims 2 INT64s = 16B, only 8B present)
+    let f_tr = build_minimal_parquet("x", 2, 0, 0, 0, 2, ok_body, 8, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_tr), .Truncated)
+    // 24. Negative uncompressed_page_size (-4)
+    let f_neg = build_minimal_parquet("x", 2, 0, 0, 0, 1, ok_body, -4, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_neg), .InvalidPage)
+}
+fn try_filter_sum_empty(bytes: [u8]) -> Result<bool, ParquetError> {
+    try {
+        let m = read_metadata_slice(bytes)?
+        let preds: Vec<Predicate> = Vec.new()
+        let sums: Vec<u64> = Vec.new()
+        let _ = filter_sum_slice(bytes, m, preds, sums)?
+        .Ok(true)
+    } catch { e => .Err(e) }
+}
+
+priv fn make_leaf(pt: PhysicalType, is_unsigned: bool, has_tdo: bool) -> LeafColumn {
+    LeafColumn {
+        col_index: 0,
+        name: "x",
+        phys_type: pt,
+        repetition: .Optional,
+        type_length: 0,
+        is_unsigned: is_unsigned,
+        is_non_lex_bytes: false,
+        has_type_defined_order: has_tdo,
+    }
+}
+
+fn make_i32_stats(mn: i32, mx: i32, null_cnt: Option<i64>) -> Statistics {
+    let st = Statistics.empty()
+    let bmn = std.bytes.Bytes.new(); bmn.push_u32_le(mn.to_u32())
+    let bmx = std.bytes.Bytes.new(); bmx.push_u32_le(mx.to_u32())
+    st.min_value.push_bytes(bmn); st.has_min_value = true
+    st.max_value.push_bytes(bmx); st.has_max_value = true
+    st.null_count = null_cnt
+    st
+}
+
+fn make_i64_stats(mn: i64, mx: i64, null_cnt: Option<i64>) -> Statistics {
+    let st = Statistics.empty()
+    let bmn = std.bytes.Bytes.new(); bmn.push_u64_le(mn.to_u64())
+    let bmx = std.bytes.Bytes.new(); bmx.push_u64_le(mx.to_u64())
+    st.min_value.push_bytes(bmn); st.has_min_value = true
+    st.max_value.push_bytes(bmx); st.has_max_value = true
+    st.null_count = null_cnt
+    st
+}
+
+fn make_f64_stats(mn: f64, mx: f64, null_cnt: Option<i64>) -> Statistics {
+    let st = Statistics.empty()
+    let bmn = std.bytes.Bytes.new(); bmn.push_u64_le(std.f64.to_bits(mn))
+    let bmx = std.bytes.Bytes.new(); bmx.push_u64_le(std.f64.to_bits(mx))
+    st.min_value.push_bytes(bmn); st.has_min_value = true
+    st.max_value.push_bytes(bmx); st.has_max_value = true
+    st.null_count = null_cnt
+    st
+}
+
+priv fn build_footer_for_schema_test(
+    pt_code: i32,
+    converted_type: Option<i32>,
+    has_logical_int: bool,
+    logical_is_signed: bool,
+    emit_col_order: bool,
+    rg_num_rows: i64,
+) -> std.bytes.Bytes {
+    let f = std.bytes.Bytes.new()
+    f.push_str("PAR1")
+    let footer_start: u64 = f.len()
+    let flid: i16 = 0
+    push_field_hdr(mut f, 1, mut flid, CT_I32)
+    push_uvarint(mut f, zigzag_i64(1))
+    push_field_hdr(mut f, 2, mut flid, CT_LIST)
+    push_list_hdr(mut f, CT_STRUCT, 2)
+    // Root
+    let sl0: i16 = 0
+    push_field_hdr(mut f, 4, mut sl0, CT_BINARY); push_tstr(mut f, "root")
+    push_field_hdr(mut f, 5, mut sl0, CT_I32); push_uvarint(mut f, zigzag_i64(1))
+    f.push_byte(CT_STOP)
+    // Leaf
+    let sl1: i16 = 0
+    push_field_hdr(mut f, 1, mut sl1, CT_I32); push_uvarint(mut f, zigzag_i64(pt_code.to_i64()))
+    push_field_hdr(mut f, 3, mut sl1, CT_I32); push_uvarint(mut f, zigzag_i64(0))
+    push_field_hdr(mut f, 4, mut sl1, CT_BINARY); push_tstr(mut f, "x")
+    if converted_type is .Some(ct) {
+        push_field_hdr(mut f, 6, mut sl1, CT_I32); push_uvarint(mut f, zigzag_i64(ct.to_i64()))
+    }
+    if has_logical_int {
+        push_field_hdr(mut f, 10, mut sl1, CT_STRUCT) // logicalType
+        let ltl: i16 = 0
+        push_field_hdr(mut f, 10, mut ltl, CT_STRUCT) // INTEGER (IntType)
+        let itl: i16 = 0
+        push_field_hdr(mut f, 1, mut itl, CT_BYTE); f.push_byte(32)
+        push_field_hdr(mut f, 2, mut itl, if logical_is_signed { CT_BOOL_TRUE } else { CT_BOOL_FALSE })
+        f.push_byte(CT_STOP) // IntType
+        f.push_byte(CT_STOP) // LogicalType
+    }
+    f.push_byte(CT_STOP)
+    // num_rows
+    push_field_hdr(mut f, 3, mut flid, CT_I64); push_uvarint(mut f, zigzag_i64(rg_num_rows))
+    // row_groups (1 RG with 1 ColumnChunk)
+    push_field_hdr(mut f, 4, mut flid, CT_LIST); push_list_hdr(mut f, CT_STRUCT, 1)
+    let rgl: i16 = 0
+    push_field_hdr(mut f, 1, mut rgl, CT_LIST); push_list_hdr(mut f, CT_STRUCT, 1)
+    let ccl: i16 = 0
+    push_field_hdr(mut f, 2, mut ccl, CT_I64); push_uvarint(mut f, zigzag_i64(4))
+    push_field_hdr(mut f, 3, mut ccl, CT_STRUCT)
+    let cml: i16 = 0
+    push_field_hdr(mut f, 1, mut cml, CT_I32); push_uvarint(mut f, zigzag_i64(pt_code.to_i64()))
+    push_field_hdr(mut f, 4, mut cml, CT_I32); push_uvarint(mut f, zigzag_i64(0))
+    push_field_hdr(mut f, 5, mut cml, CT_I64); push_uvarint(mut f, zigzag_i64(rg_num_rows))
+    push_field_hdr(mut f, 9, mut cml, CT_I64); push_uvarint(mut f, zigzag_i64(4))
+    f.push_byte(CT_STOP) // ColumnMetaData
+    f.push_byte(CT_STOP) // ColumnChunk
+    push_field_hdr(mut f, 2, mut rgl, CT_I64); push_uvarint(mut f, zigzag_i64(0))
+    push_field_hdr(mut f, 3, mut rgl, CT_I64); push_uvarint(mut f, zigzag_i64(rg_num_rows))
+    f.push_byte(CT_STOP) // RowGroup
+    if emit_col_order {
+        push_field_hdr(mut f, 7, mut flid, CT_LIST); push_list_hdr(mut f, CT_STRUCT, 1)
+        f.push_byte(0x10 | CT_STRUCT); f.push_byte(CT_STOP); f.push_byte(CT_STOP)
+    }
+    f.push_byte(CT_STOP)
+    f.push_u32_le((f.len() - footer_start).to_u32())
+    f.push_str("PAR1")
+    f
+}
+
+test "allocation bomb negative controls" {
+    // 1. rg_rows = 2^40 bomb in filter-sum and sum -> SizeLimit without allocating 128 GiB.
+    let huge_rows: i64 = 1i64 << 40
+    let f_huge_rg = build_footer_for_schema_test(2, .None, false, false, true, huge_rows)
+    assert_err_eq(try_filter_sum_empty(f_huge_rg), .SizeLimit)
+    assert_err_eq(try_sum(f_huge_rg), .SizeLimit)
+
+    // 2. bitset_reset past MAX_RG_ROWS -> SizeLimit.
+    let bits: Vec<u64> = Vec.new()
+    let rb: Result<bool, ParquetError> = try { bitset_reset(mut bits, MAX_RG_ROWS + 1, true)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rb, .SizeLimit)
+
+    // 3. Snappy huge header bomb (> MAX_PAGE_BYTES = 64 MiB): 256 MiB varint.
+    let out: Vec<u8> = Vec.new()
+    let sn_big = std.bytes.Bytes.new()
+    push_uvarint(mut sn_big, 268435456)
+    let rs1: Result<bool, ParquetError> = try { let _ = snappy_decompress_into(sn_big, MAX_PAGE_BYTES, 0, false, mut out)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rs1, .SizeLimit)
+
+    // 4. Snappy expansion-ratio bomb (16 MiB < MAX_PAGE_BYTES, from 4-byte input > 22*4+64).
+    let sn_ratio = std.bytes.Bytes.new()
+    push_uvarint(mut sn_ratio, 16777216)
+    let rs2: Result<bool, ParquetError> = try { let _ = snappy_decompress_into(sn_ratio, MAX_PAGE_BYTES, 16777216, true, mut out)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rs2, .SizeLimit)
+
+    // 5. RLE huge num_values bomb (3-byte RLE run claiming MAX_PAGE_VALUES + 1 or 2^30).
+    let rle_bomb: [u8; 3] = [0x80, 0x02, 0x00]
+    let codes: Vec<u32> = Vec.new()
+    let rr1: Result<bool, ParquetError> = try { let _ = decode_rle_u32(rle_bomb, 1, MAX_PAGE_VALUES + 1, mut codes)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rr1, .SizeLimit)
+    let rr2: Result<bool, ParquetError> = try { let _ = decode_rle_u32(rle_bomb, 1, 1u64 << 30, mut codes)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rr2, .SizeLimit)
+
+    // 6. DataPageHeader V1 claiming num_values = 20_000_000 -> SizeLimit before reading body.
+    let empty: [u8] = []
+    let tiny_page: [u8; 3] = [1, 2, 0]
+    let f_nv = build_minimal_parquet("x", 2, 0, 0, 8, 20000000, tiny_page, 3, false, 0, 0, false, empty, 0, 0, false, 0, 0)
+    assert_err_eq(try_sum(f_nv), .SizeLimit)
+
+    // 7. DELTA_BINARY_PACKED huge total_count and huge block_size (overflow guard).
+    let dv: Vec<i64> = Vec.new()
+    let db_cnt = std.bytes.Bytes.new()
+    push_uvarint(mut db_cnt, 128); push_uvarint(mut db_cnt, 4); push_uvarint(mut db_cnt, 1u64 << 30); push_uvarint(mut db_cnt, 0)
+    let rd1: Result<bool, ParquetError> = try { decode_delta_binary_packed_i64(db_cnt, 1u64 << 30, false, mut dv)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rd1, .SizeLimit)
+    let rd2: Result<bool, ParquetError> = try { decode_delta_binary_packed_i64(db_cnt, 4, false, mut dv)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rd2, .SizeLimit)
+    let db_bs = std.bytes.Bytes.new()
+    push_uvarint(mut db_bs, 1u64 << 60); push_uvarint(mut db_bs, 1); push_uvarint(mut db_bs, 4); push_uvarint(mut db_bs, 0)
+    let rd3: Result<bool, ParquetError> = try { decode_delta_binary_packed_i64(db_bs, 4, false, mut dv)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rd3, .InvalidDelta)
+
+    // 8. BYTE_ARRAY dictionary claiming 1_000_000 entries in a 4-byte payload -> InvalidDictionary.
+    let sc = QueryScratch.new()
+    let pay4: [u8; 4] = [0u8; 4]
+    let rdict: Result<bool, ParquetError> = try { load_dictionary_payload(.ByteArray, 1000000, pay4, mut sc)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rdict, .InvalidDictionary)
+
+    // 9. key_value_metadata > MAX_KV_METADATA (65_537) -> SizeLimit.
+    let kv_ft = std.bytes.Bytes.with_capacity(65600)
+    let klid: i16 = 0
+    push_field_hdr(mut kv_ft, 5, mut klid, CT_LIST)
+    push_list_hdr(mut kv_ft, CT_STRUCT, MAX_KV_METADATA + 1)
+    for _ in 0..(MAX_KV_METADATA + 2) { kv_ft.push_byte(CT_STOP) }
+    let rkv: Result<bool, ParquetError> = try { let _ = parse_file_metadata(kv_ft)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rkv, .SizeLimit)
+
+    // 10. path_in_schema > MAX_PATH_LEN (65_537) -> SizeLimit.
+    let p_ft = std.bytes.Bytes.with_capacity(65600)
+    let plid: i16 = 0
+    push_field_hdr(mut p_ft, 4, mut plid, CT_LIST); push_list_hdr(mut p_ft, CT_STRUCT, 1)
+    let rgl: i16 = 0
+    push_field_hdr(mut p_ft, 1, mut rgl, CT_LIST); push_list_hdr(mut p_ft, CT_STRUCT, 1)
+    let ccl: i16 = 0
+    push_field_hdr(mut p_ft, 3, mut ccl, CT_STRUCT)
+    let cml: i16 = 0
+    push_field_hdr(mut p_ft, 3, mut cml, CT_LIST)
+    push_list_hdr(mut p_ft, CT_BINARY, MAX_PATH_LEN + 1)
+    for _ in 0..(MAX_PATH_LEN + 2) { p_ft.push_byte(0) }
+    let rpath: Result<bool, ParquetError> = try { let _ = parse_file_metadata(p_ft)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(rpath, .SizeLimit)
+}
+
+test "stats pruning unsigned column_orders and nan" {
+    // Parse LogicalType.INTEGER(isSigned=false) and ConvertedType UINT_32 / UINT_64 + column_orders.
+    let fu32 = build_footer_for_schema_test(1, .Some(13), false, false, true, 10)
+    let mu32 = read_metadata_slice(fu32)?
+    assert(mu32.leaves[0].is_unsigned && mu32.leaves[0].has_type_defined_order)
+
+    let fu64 = build_footer_for_schema_test(2, .Some(14), false, false, true, 10)
+    let mu64 = read_metadata_slice(fu64)?
+    assert(mu64.leaves[0].is_unsigned)
+
+    let flt_u = build_footer_for_schema_test(1, .None, true, false, true, 10)
+    let mlt_u = read_metadata_slice(flt_u)?
+    assert(mlt_u.leaves[0].is_unsigned && mlt_u.leaves[0].has_type_defined_order)
+
+    let flt_s = build_footer_for_schema_test(1, .None, true, true, false, 10)
+    let mlt_s = read_metadata_slice(flt_s)?
+    assert(!mlt_s.leaves[0].is_unsigned && !mlt_s.leaves[0].has_type_defined_order)
+
+    // Unsigned stats skip: min=-10 (unsigned ~4.29B), max=10 must NOT prune x = 100.
+    let st_u32 = make_i32_stats(-10, 10, .Some(0))
+    let p_eq100 = Predicate { col_index: 0, op: .Eq, value: .Int { v: 100 } }
+    assert(stats_can_match(st_u32, 10, make_leaf(.Int32, true, true), p_eq100))
+    assert(!stats_can_match(st_u32, 10, make_leaf(.Int32, false, true), p_eq100))
+
+    let st_u64 = make_i64_stats(-1, 5, .Some(0))
+    assert(stats_can_match(st_u64, 10, make_leaf(.Int64, true, true), p_eq100))
+    // Missing TYPE_DEFINED_ORDER must also skip min/max pruning.
+    assert(stats_can_match(st_u64, 10, make_leaf(.Int64, false, false), p_eq100))
+    // Signed + TYPE_DEFINED_ORDER DOES prune.
+    assert(!stats_can_match(st_u64, 10, make_leaf(.Int64, false, true), p_eq100))
+
+    // NaN pruning rules on DOUBLE.
+    let nan: f64 = 0.0 / 0.0
+    let leaf_f = make_leaf(.Double, false, true)
+    let st_f5 = make_f64_stats(5.0, 5.0, .Some(0))
+    // x != 5.0 must NOT prune when nan_count is unknown (NaN may be present!).
+    assert(stats_can_match(st_f5, 10, leaf_f, Predicate { col_index: 0, op: .Ne, value: .Float { v: 5.0 } }))
+    // x != NaN is true for every non-null row!
+    let st_f10 = make_f64_stats(1.0, 10.0, .Some(0))
+    assert(stats_can_match(st_f10, 10, leaf_f, Predicate { col_index: 0, op: .Ne, value: .Float { v: nan } }))
+    // x == NaN and x < NaN are always false.
+    assert(!stats_can_match(st_f10, 10, leaf_f, Predicate { col_index: 0, op: .Eq, value: .Float { v: nan } }))
+    assert(!stats_can_match(st_f10, 10, leaf_f, Predicate { col_index: 0, op: .Lt, value: .Float { v: nan } }))
+    // All-null row group still prunes even for x != NaN.
+    let st_null = make_f64_stats(1.0, 10.0, .Some(10))
+    assert(!stats_can_match(st_null, 10, leaf_f, Predicate { col_index: 0, op: .Ne, value: .Float { v: nan } }))
+    assert(!stats_can_match(st_null, 10, leaf_f, Predicate { col_index: 0, op: .Ne, value: .Float { v: 5.0 } }))
+}
+
+test "duplicate dictionary entries and signed zero" {
+    // INT64 dict [10, 20, 10], codes [0, 1, 2, 0] (bw=2, 1 group: 0 | 1<<2 | 2<<4 | 0<<6 = 0x24)
+    let d64 = std.bytes.Bytes.new()
+    d64.push_u64_le(10); d64.push_u64_le(20); d64.push_u64_le(10)
+    let p64: [u8; 4] = [2, 3, 0x24, 0x00]
+    let f64_p = build_minimal_parquet("x", 2, 0, 0, 8, 4, p64, 4, false, 0, 0, false, d64, 3, 24, false, 0, 0)
+    let m64 = read_metadata_slice(f64_p)?
+    let preds: Vec<Predicate> = Vec.new()
+    preds.push(Predicate { col_index: 0, op: .Eq, value: .Int { v: 10 } })
+    let sums: Vec<u64> = Vec.new()
+    sums.push(0)
+    let r64 = filter_sum_slice(f64_p, m64, preds, sums)?
+    assert(r64.count == 3 && fmt_i128(r64.sums[0])? == "30")
+
+    // DOUBLE dict [-0.0, 1.5, +0.0], codes [0, 1, 2, 0] -> both 0.0 and -0.0 match 3 rows.
+    let df = std.bytes.Bytes.new()
+    df.push_u64_le(0x8000000000000000) // -0.0
+    df.push_u64_le(std.f64.to_bits(1.5))
+    df.push_u64_le(0u64) // +0.0
+    let ff = build_minimal_parquet("x", 5, 0, 0, 8, 4, p64, 4, false, 0, 0, false, df, 3, 24, false, 0, 0)
+    let mf = read_metadata_slice(ff)?
+    let pf1: Vec<Predicate> = Vec.new()
+    pf1.push(Predicate { col_index: 0, op: .Eq, value: .Float { v: 0.0 } })
+    let no_sums: Vec<u64> = Vec.new()
+    let rf1 = filter_sum_slice(ff, mf, pf1, no_sums)?
+    assert(rf1.count == 3)
+    let pf2: Vec<Predicate> = Vec.new()
+    pf2.push(Predicate { col_index: 0, op: .Eq, value: .Float { v: std.f64.from_bits(0x8000000000000000) } })
+    let rf2 = filter_sum_slice(ff, mf, pf2, no_sums)?
+    assert(rf2.count == 3)
+
+    // BYTE_ARRAY dict ["a", "b", "a"], codes [0, 1, 2, 0] -> "a" matches 3 rows.
+    let db = std.bytes.Bytes.new()
+    db.push_u32_le(1); db.push_byte('a')
+    db.push_u32_le(1); db.push_byte('b')
+    db.push_u32_le(1); db.push_byte('a')
+    let fb = build_minimal_parquet("x", 6, 0, 0, 8, 4, p64, 4, false, 0, 0, false, db, 3, db.len().to_i32(), false, 0, 0)
+    let mb = read_metadata_slice(fb)?
+    let pb: Vec<Predicate> = Vec.new()
+    let va: Vec<u8> = Vec.new()
+    va.push_bytes(b"a")
+    pb.push(Predicate { col_index: 0, op: .Eq, value: .Bytes { v: move va } })
+    let rb = filter_sum_slice(fb, mb, pb, no_sums)?
+    assert(rb.count == 3)
+}
+
+test "delta binary packed int32 wide zigzag" {
+    // min_delta = -2_147_483_649 (33-bit zigzag 0x1_0000_0001) wraps in i32 to +2_147_483_647.
+    let d1 = std.bytes.Bytes.new()
+    push_uvarint(mut d1, 128)
+    push_uvarint(mut d1, 4)
+    push_uvarint(mut d1, 2)
+    push_uvarint(mut d1, zigzag_i64(-10))
+    push_uvarint(mut d1, zigzag_i64(-2147483649))
+    d1.push_byte(0); d1.push_byte(0); d1.push_byte(0); d1.push_byte(0)
+    let out: Vec<i64> = Vec.new()
+    decode_delta_binary_packed_i64(d1, 2, true, mut out)?
+    assert(out.len() == 2 && out[0] == -10 && out[1] == 2147483637)
+
+    // min_delta = -4_294_967_295 (wraps in i32 to +1): [0, 1, 2].
+    let d2 = std.bytes.Bytes.new()
+    push_uvarint(mut d2, 128)
+    push_uvarint(mut d2, 4)
+    push_uvarint(mut d2, 3)
+    push_uvarint(mut d2, zigzag_i64(0))
+    push_uvarint(mut d2, zigzag_i64(-4294967295))
+    d2.push_byte(0); d2.push_byte(0); d2.push_byte(0); d2.push_byte(0)
+    decode_delta_binary_packed_i64(d2, 3, true, mut out)?
+    assert(out.len() == 3 && out[0] == 0 && out[1] == 1 && out[2] == 2)
+}
+
+test "swar filter bw2 and bw5" {
+    // bw = 2: 64 codes (8 groups = 16 bytes), codes[i] = i % 3 (values in 0..=2).
+    let s2 = std.bytes.Bytes.new()
+    s2.push_byte((8 << 1) | 1)
+    for b in 0..16 {
+        let base: u64 = b * 4
+        let c0: u8 = (base % 3).to_u8()
+        let c1: u8 = ((base + 1) % 3).to_u8()
+        let c2: u8 = ((base + 2) % 3).to_u8()
+        let c3: u8 = ((base + 3) % 3).to_u8()
+        s2.push_byte(c0 | (c1 << 2) | (c2 << 4) | (c3 << 6))
+    }
+    let sel: Vec<u64> = Vec.new()
+    bitset_reset(mut sel, 64, true)?
+    let sel_s: [u64] = sel.view_of_mut()
+    filter_and_rle_eq_dense(s2, 2, 64, 2, 3, 0, mut sel_s)?
+    // 2, 5, 8, ..., 62 -> 21 matches.
+    assert(bitset_count(sel, 1) == 21)
+    for i in 0..64 { assert(bitset_test(sel, i) == (i % 3 == 2)) }
+    // dict_len = 2 must reject code 2 with InvalidDictionary.
+    bitset_reset(mut sel, 64, true)?
+    let sel_s2: [u64] = sel.view_of_mut()
+    let e2: Result<bool, ParquetError> = try { filter_and_rle_eq_dense(s2, 2, 64, 1, 2, 0, mut sel_s2)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(e2, .InvalidDictionary)
+
+    // bw = 5: 64 codes (8 groups = 40 bytes), codes[i] = i % 16 (values in 0..=15).
+    let s5 = std.bytes.Bytes.new()
+    s5.push_byte((8 << 1) | 1)
+    for g in 0..8 {
+        let w: u64 = 0
+        for k in 0..8 {
+            let v: u64 = (g * 8 + k) % 16
+            w |= v << (k * 5)
+        }
+        s5.push_u32_le((w & 0xffffffff).to_u32())
+        s5.push_byte(((w >> 32) & 0xff).to_u8())
+    }
+    bitset_reset(mut sel, 64, true)?
+    let sel_s5: [u64] = sel.view_of_mut()
+    filter_and_rle_eq_dense(s5, 5, 64, 3, 16, 0, mut sel_s5)?
+    assert(bitset_count(sel, 1) == 4)
+    assert(bitset_test(sel, 3) && bitset_test(sel, 19) && bitset_test(sel, 35) && bitset_test(sel, 51))
+    // dict_len = 15 must reject code 15 with InvalidDictionary.
+    bitset_reset(mut sel, 64, true)?
+    let sel_s5b: [u64] = sel.view_of_mut()
+    let e5: Result<bool, ParquetError> = try { filter_and_rle_eq_dense(s5, 5, 64, 3, 15, 0, mut sel_s5b)?; .Ok(true) } catch { e => .Err(e) }
+    assert_err_eq(e5, .InvalidDictionary)
+}

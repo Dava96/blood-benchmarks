@@ -1,0 +1,23 @@
+// Compile-time determinism negative control:
+// A workflow declaring only `needs { WorkflowCtx }` MUST be rejected by the Blood
+// compiler when it tries to touch `std.sys.Fs`, `std.sys.Clock`, or `std.sys.Net`.
+namespace bflow_neg
+
+pub service WorkflowCtx {
+    fn now() -> u64
+}
+
+pub fn forbidden_fs_workflow() -> str needs { WorkflowCtx } {
+    std.sys.Fs.read_text("secret.txt") catch { _ => "" }
+}
+
+pub fn forbidden_clock_workflow() -> u64 needs { WorkflowCtx } {
+    std.sys.Clock.now()
+}
+
+pub fn forbidden_net_workflow() -> bool needs { WorkflowCtx } {
+    let _ = std.sys.Net.listen(0x7f00_0001, 0, 1) catch { _ => return false }
+    true
+}
+
+pub fn main() -> u8 { 0 }

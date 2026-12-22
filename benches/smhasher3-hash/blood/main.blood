@@ -1,0 +1,259 @@
+/// Bit-identical, zero-`unsafe` Blood port of rapidhash V3 (`rapidhash_withSeed`,
+/// default `RAPIDHASH_COMPACT` + `RAPIDHASH_FAST`, little-endian).
+namespace smhasher3_hash
+
+// Kept as a single `[u64; 8]` array matching upstream `rapid_secret[8]`: paired with the
+// slice-advancing 112-byte loop and per-regime dispatch below, LLVM keeps 3 secrets in
+// registers and fuses the other 4 into RIP-relative `xor` loads (46 insns / 112 B) under
+// `--release`, and fuses `SECRET[1].mul_wide(...)` into a single `mulx` (0 split `imul`).
+const SECRET: [u64; 8] = [
+    0x2d358dccaa6c78a5u64,
+    0x8bb84b93962eacc9u64,
+    0x4b33a62ed433d4a3u64,
+    0x4d5a2da51de1aa47u64,
+    0xa0761d6478bd642fu64,
+    0xe7037ed1a0b428dbu64,
+    0x90ed1765281c388cu64,
+    0xaaaaaaaaaaaaaaaau64,
+]
+
+@inline(always)
+fn rapid_mix(a: u64, b: u64) -> u64 {
+    let w: std.u64.Wide = a.mul_wide(b)
+    w.lo ^ w.hi
+}
+
+// Reassociates `(w.lo ^ w.hi) ^ c` to `(w.lo ^ c) ^ w.hi` so the low-half XOR with the next
+// input word overlaps with `w.hi` while preserving the exact bit-identical `mul_wide` product.
+@inline(always)
+fn rapid_mix_xor(a: u64, b: u64, c: u64) -> u64 {
+    let w: std.u64.Wide = a.mul_wide(b)
+    (w.lo ^ c) ^ w.hi
+}
+
+@inline(always)
+pub fn rapidhash_with_seed(key: [u8], seed_in: u64) -> u64 {
+    let len: u64 = key.len()
+    let seed: u64 = seed_in ^ rapid_mix(SECRET[1u64], seed_in ^ SECRET[2u64])
+    let a: u64 = 0u64
+    let b: u64 = 0u64
+    let i: u64 = len
+    if len <= 16u64 {
+        if len >= 4u64 {
+            seed = seed ^ len
+            if len >= 8u64 {
+                a = std.bytes.load_u64_le(key, 0u64)
+                b = std.bytes.load_u64_le(key, len - 8u64)
+            } else {
+                a = std.bytes.load_u32_le(key, 0u64).to_u64()
+                b = std.bytes.load_u32_le(key, len - 4u64).to_u64()
+            }
+        } else if len > 0u64 {
+            a = (key[0u64].to_u64() << 45u64) | key[len - 1u64].to_u64()
+            b = key[len >> 1u64].to_u64()
+        }
+    } else {
+        let tail: [u8] = key
+        if len > 112u64 {
+            let see1: u64 = seed
+            let see2: u64 = seed
+            let see3: u64 = seed
+            let see4: u64 = seed
+            let see5: u64 = seed
+            let see6: u64 = seed
+            while tail.len() > 112u64 {
+                seed = rapid_mix(std.bytes.load_u64_le(tail, 0u64) ^ SECRET[0u64], std.bytes.load_u64_le(tail, 8u64) ^ seed)
+                see1 = rapid_mix(std.bytes.load_u64_le(tail, 16u64) ^ SECRET[1u64], std.bytes.load_u64_le(tail, 24u64) ^ see1)
+                see2 = rapid_mix(std.bytes.load_u64_le(tail, 32u64) ^ SECRET[2u64], std.bytes.load_u64_le(tail, 40u64) ^ see2)
+                see3 = rapid_mix(std.bytes.load_u64_le(tail, 48u64) ^ SECRET[3u64], std.bytes.load_u64_le(tail, 56u64) ^ see3)
+                see4 = rapid_mix(std.bytes.load_u64_le(tail, 64u64) ^ SECRET[4u64], std.bytes.load_u64_le(tail, 72u64) ^ see4)
+                see5 = rapid_mix(std.bytes.load_u64_le(tail, 80u64) ^ SECRET[5u64], std.bytes.load_u64_le(tail, 88u64) ^ see5)
+                see6 = rapid_mix(std.bytes.load_u64_le(tail, 96u64) ^ SECRET[6u64], std.bytes.load_u64_le(tail, 104u64) ^ see6)
+                tail = tail[112u64..tail.len()]
+            }
+            seed = seed ^ see1
+            see2 = see2 ^ see3
+            see4 = see4 ^ see5
+            seed = seed ^ see6
+            see2 = see2 ^ see4
+            seed = seed ^ see2
+        }
+        i = tail.len()
+        a = std.bytes.load_u64_le(key, len - 16u64) ^ i
+        b = std.bytes.load_u64_le(key, len - 8u64)
+        let bb: u64 = if i > 16u64 {
+            let x0: u64 = std.bytes.load_u64_le(tail, 0u64) ^ SECRET[2u64]
+            let y0: u64 = std.bytes.load_u64_le(tail, 8u64) ^ seed
+            if i > 32u64 {
+                let y1: u64 = rapid_mix_xor(x0, y0, std.bytes.load_u64_le(tail, 24u64))
+                let x1: u64 = std.bytes.load_u64_le(tail, 16u64) ^ SECRET[2u64]
+                if i > 48u64 {
+                    let y2: u64 = rapid_mix_xor(x1, y1, std.bytes.load_u64_le(tail, 40u64))
+                    let x2: u64 = std.bytes.load_u64_le(tail, 32u64) ^ SECRET[1u64]
+                    if i > 64u64 {
+                        let y3: u64 = rapid_mix_xor(x2, y2, std.bytes.load_u64_le(tail, 56u64))
+                        let x3: u64 = std.bytes.load_u64_le(tail, 48u64) ^ SECRET[1u64]
+                        if i > 80u64 {
+                            let y4: u64 = rapid_mix_xor(x3, y3, std.bytes.load_u64_le(tail, 72u64))
+                            let x4: u64 = std.bytes.load_u64_le(tail, 64u64) ^ SECRET[2u64]
+                            if i > 96u64 {
+                                let y5: u64 = rapid_mix_xor(x4, y4, std.bytes.load_u64_le(tail, 88u64))
+                                let x5: u64 = std.bytes.load_u64_le(tail, 80u64) ^ SECRET[1u64]
+                                rapid_mix_xor(x5, y5, b)
+                            } else {
+                                rapid_mix_xor(x4, y4, b)
+                            }
+                        } else {
+                            rapid_mix_xor(x3, y3, b)
+                        }
+                    } else {
+                        rapid_mix_xor(x2, y2, b)
+                    }
+                } else {
+                    rapid_mix_xor(x1, y1, b)
+                }
+            } else {
+                rapid_mix_xor(x0, y0, b)
+            }
+        } else {
+            b ^ seed
+        }
+        let w: std.u64.Wide = (a ^ SECRET[1u64]).mul_wide(bb)
+        return rapid_mix(w.lo ^ SECRET[7u64], w.hi ^ (SECRET[1u64] ^ i))
+    }
+    let aa: u64 = a ^ SECRET[1u64]
+    let bb: u64 = b ^ seed
+    let w: std.u64.Wide = aa.mul_wide(bb)
+    rapid_mix(w.lo ^ SECRET[7u64], w.hi ^ SECRET[1u64] ^ i)
+}
+
+fn make_buf(len: u64) -> std.bytes.Bytes {
+    let tile: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    let _tw: u64 = std.bytes.Bytes.write_spare(mut tile, 4096u64, |mut w| {
+        for j in 0u64..4096u64 {
+            let v: u64 = (j * 131u64 + 17u64) & 255u64
+            w.push(v.to_u8())
+        }
+    })
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(len)
+    let tile_view: [u8] = tile.view_of()
+    let _ow: u64 = std.bytes.Bytes.write_spare(mut out, len, |mut w| {
+        let full: u64 = len >> 12u64
+        for _k in 0u64..full {
+            w.push_bytes(tile_view)
+        }
+        let rem: u64 = len & 4095u64
+        if rem > 0u64 {
+            w.push_bytes(tile_view[0u64..rem])
+        }
+    })
+    out
+}
+
+fn push_line(mut out: std.bytes.Bytes, seed: u64, n: u64, h: u64) {
+    out.push_str("s=")
+    out.push_hex(seed, 16u64, std.enc.Case.Lower)
+    out.push_str(" n=")
+    out.push_u64(n)
+    out.push_str(" h=")
+    out.push_hex(h, 16u64, std.enc.Case.Lower)
+    out.push_byte('\n')
+}
+
+fn run_verify() -> u8 needs { std.sys.Stdio } {
+    let buf: std.bytes.Bytes = make_buf(1048576u64)
+    let data: [u8] = buf.view_of()
+    let seeds: [u64; 3] = [0u64, 1u64, 0x9e3779b97f4a7c15u64]
+    let extras: [u64; 2] = [65536u64, 1048576u64]
+    let xor_all: u64 = 0u64
+    let sum_all: u64 = 0u64
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(65536u64)
+
+    for si in 0u64..3u64 {
+        let seed: u64 = seeds[si]
+        for n in 0u64..4097u64 {
+            let h: u64 = rapidhash_with_seed(data[0u64..n], seed)
+            xor_all = xor_all ^ h
+            sum_all = sum_all.wrapping_add(h)
+            if n <= 256u64 {
+                push_line(mut out, seed, n, h)
+            }
+        }
+        for ei in 0u64..2u64 {
+            let n: u64 = extras[ei]
+            let h: u64 = rapidhash_with_seed(data[0u64..n], seed)
+            xor_all = xor_all ^ h
+            sum_all = sum_all.wrapping_add(h)
+            push_line(mut out, seed, n, h)
+        }
+    }
+    out.push_str("xor=")
+    out.push_hex(xor_all, 16u64, std.enc.Case.Lower)
+    out.push_str(" sum=")
+    out.push_hex(sum_all, 16u64, std.enc.Case.Lower)
+    out.push_byte('\n')
+
+    try {
+        std.sys.Stdio.write_out(out.view_of())?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("write error")
+            return 1u8
+        },
+    }
+    0u8
+}
+
+fn run_bench(len: u64, iters: u64) -> u8 needs { std.sys.Stdio } {
+    let need: u64 = len + 256u64
+    let buf: std.bytes.Bytes = make_buf(need)
+    let data: [u8] = buf.view_of()
+    // Hoisted bounds-check guard: `make_buf` returns `Bytes` across a call boundary, so removing
+    // this check adds a per-iteration slice bounds check.
+    if data.len() < need {
+        return 1u8
+    }
+    let h: u64 = 0x123456789abcdef0u64
+    for _it in 0u64..iters {
+        let off: u64 = h & 255u64
+        h = rapidhash_with_seed(data[off..off + len], h)
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20u64)
+    out.push_hex(h, 16u64, std.enc.Case.Lower)
+    out.push_byte('\n')
+    try {
+        std.sys.Stdio.write_out(out.view_of())?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("write error")
+            return 1u8
+        },
+    }
+    0u8
+}
+
+fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    if args.len() >= 1u64 && args[0u64] == "verify" {
+        return run_verify()
+    }
+    if args.len() == 3u64 && args[0u64] == "bench" {
+        let len: u64 = std.num.parse_u64(args[1u64]) catch {
+            std.Malformed { .. } => { return 2u8 },
+            std.Overflow { .. } => { return 2u8 },
+        }
+        let iters: u64 = std.num.parse_u64(args[2u64]) catch {
+            std.Malformed { .. } => { return 2u8 },
+            std.Overflow { .. } => { return 2u8 },
+        }
+        return run_bench(len, iters)
+    }
+    std.sys.Stdio.eprintln("usage: smhasher3-hash verify | bench <len> <iters>")
+    2u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args: Vec<str> = std.os.args()
+        run(args)
+    }
+}

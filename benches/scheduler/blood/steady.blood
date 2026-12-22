@@ -1,0 +1,72 @@
+namespace bench.sched;
+
+fn steady_compute(seed: u64, deadline: u64, ops: std.sync.Atomic<u64>) {
+    let x = seed
+    while std.perf.now_ns() < deadline {
+        x = spin(x, 50_000)
+        let _ = ops.fetch_add(1, .Relaxed)
+    }
+    let _ = std.u64.black_box(x)
+}
+
+fn steady_sample(window: std.sync.Mutex<Vec<u64>>, lag: u64) {
+    window.with(|mut samples: Vec<u64>| -> () { samples.push(lag) })
+}
+
+fn steady_probe(p: u64, start: u64, deadline: u64, window: std.sync.Mutex<Vec<u64>>) needs { std.sys.Clock } {
+    let due = start + 1_000_000
+    while due <= deadline && std.perf.now_ns() < deadline {
+        let lag = sleep_until(due)
+        steady_sample(window, lag)
+        let _ = std.u64.black_box(spin(std.u64.black_box(p + 1), 5000))
+        due += 1_000_000
+    }
+}
+
+fn steady_window(window: std.sync.Mutex<Vec<u64>>, mut all_lags: Vec<u64>, sec: u64, ops: u64)
+    needs { std.sys.Stdio, std.tasks.Tasks } {
+    // Swap buffers at the boundary. Sorting and output never hold the probes' lock.
+    let lags = window.with(|mut samples: Vec<u64>| -> Vec<u64> {
+        std.mem.replace(mut samples, Vec.with_capacity<u64>(4000))
+    })
+    let width = std.tasks.Tasks.width()
+    for lag in lags { all_lags.push(lag) }
+    lags.sort()
+    let p50 = pct(lags, 500)
+    let p99 = pct(lags, 990)
+    std.sys.Stdio.write_out("WINDOW sec=$sec ops=$ops width=$width lag_p50_ns=$p50 lag_p99_ns=$p99\n") ?? ()
+}
+
+fn steady(duration_ms: u64, workers: u64) -> Metrics needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, CpuClock } {
+    let ops = std.sync.Atomic.new<u64>(0)
+    let window = std.sync.Mutex.new<Vec<u64>>(Vec.with_capacity<u64>(4000))
+    let all_lags: Vec<u64> = Vec.with_capacity(duration_ms * 4)
+    let mark = Mark.begin()
+    let start = mark.wall
+    let deadline = start + duration_ms * 1_000_000
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.with_capacity(workers + 4)
+        for p in 0..4 {
+            let probe: std.tasks.Task<(), std.tasks.NoError> = fork { steady_probe(p, start, deadline, window) }
+            jobs.push_linear(move probe)
+        }
+        for w in 0..workers {
+            let worker: std.tasks.Task<(), std.tasks.NoError> = fork { steady_compute(w + 1, deadline, ops) }
+            jobs.push_linear(move worker)
+        }
+        let last: u64 = 0
+        for i in 0..(duration_ms / 1000) {
+            let sec = i + 1
+            let _ = sleep_until(start + sec * 1_000_000_000)
+            let current = ops.load(.Relaxed)
+            steady_window(window, mut all_lags, sec, current - last)
+            last = current
+        }
+        for job in move jobs { let _ = std.tasks.Task.join(move job) }
+    }
+    let m = mark.finish(ops.load(.Relaxed), 0)
+    let tail = std.sync.Mutex.into_inner(move window)
+    for lag in tail { all_lags.push(lag) }
+    m.latencies(mut all_lags)
+    m
+}

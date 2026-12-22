@@ -1,0 +1,1052 @@
+namespace bninja
+
+pub const NONE_U32: u32 = 4294967295u32
+pub const MTIME_UNKNOWN: i64 = std.i64.MIN
+pub const MTIME_MISSING: i64 = std.i64.MIN + 1i64
+
+pub const FLAG_WORK: u8 = 1u8
+pub const FLAG_HASH: u8 = 2u8
+pub const FLAG_DIRTY_IN: u8 = 4u8
+pub const FLAG_DIRTY_OUT: u8 = 8u8
+pub const FLAG_DIRTY: u8 = 12u8
+pub const FLAG_CYCLE: u8 = 16u8
+
+@derive(Copy, Eq)
+pub struct NodeId {
+    raw: u32,
+}
+
+@derive(Copy, Eq)
+pub struct EdgeId {
+    raw: u32,
+}
+
+@derive(Copy, Eq)
+pub struct RuleId {
+    raw: u32,
+}
+
+@derive(Copy, Eq)
+pub struct EnvId {
+    raw: u32,
+}
+
+@derive(Copy, Eq)
+pub struct PoolId {
+    raw: u32,
+}
+
+pub fn node_id(raw: u32) -> NodeId { NodeId { raw } }
+pub fn edge_id(raw: u32) -> EdgeId { EdgeId { raw } }
+pub fn rule_id(raw: u32) -> RuleId { RuleId { raw } }
+pub fn env_id(raw: u32) -> EnvId { EnvId { raw } }
+pub fn pool_id(raw: u32) -> PoolId { PoolId { raw } }
+
+pub const PHONY_RULE: RuleId = RuleId { raw: 0u32 }
+pub const NO_POOL: PoolId = PoolId { raw: 0u32 }
+pub const CONSOLE_POOL: PoolId = PoolId { raw: 1u32 }
+pub const ROOT_ENV: EnvId = EnvId { raw: 0u32 }
+
+/// Slice into either `Graph.pool` (`buf == 0`) or `Graph.files[buf - 1]` (`buf >= 1`).
+/// When `buf == cur_id` inside `parse_buffer`, reads from the active `cur` slice.
+@derive(Copy, Eq)
+pub struct Span {
+    buf: u32,
+    off: u32,
+    len: u32,
+}
+
+pub const EMPTY_SPAN: Span = Span { buf: 0u32, off: 0u32, len: 0u32 }
+pub const EMPTY_U8: [u8; 0] = []
+
+pub enum NinjaErr {
+    Msg { text: str },
+    Usage { text: str },
+}
+
+pub fn fail_msg(text: str) -> NinjaErr { NinjaErr.Msg { text: text.clone() } }
+pub fn fail_usage(text: str) -> NinjaErr { NinjaErr.Usage { text: text.clone() } }
+
+pub fn io_err_str(prefix: str, path: str, kind: std.sys.IoKind) -> str {
+    let reason = match kind {
+        std.sys.IoKind.NotFound => "No such file or directory",
+        std.sys.IoKind.Denied => "Permission denied",
+        std.sys.IoKind.Exists => "File exists",
+        std.sys.IoKind.NotDir => "Not a directory",
+        std.sys.IoKind.IsDir => "Is a directory",
+        std.sys.IoKind.Invalid => "Invalid argument",
+        std.sys.IoKind.NotEmpty => "Directory not empty",
+        std.sys.IoKind.TimedOut => "Timed out",
+        std.sys.IoKind.BrokenPipe => "Broken pipe",
+        std.sys.IoKind.UnexpectedEof => "Unexpected EOF",
+        std.sys.IoKind.WouldBlock => "Resource temporarily unavailable",
+        std.sys.IoKind.Other { code } => "errno $code",
+    }
+    "$prefix $path: $reason"
+}
+
+// --- rapidhashv1 (exact Ninja .ninja_log v7 and Samurai hash, zero unsafe) ---
+
+const RH_S0: u64 = 0x2d358dccaa6c78a5u64
+const RH_S1: u64 = 0x8bb84b93962eacc9u64
+const RH_S2: u64 = 0x4b33a62ed433d4a3u64
+const RH_SEED: u64 = 0xbdd89aa982704029u64
+
+@inline(always)
+fn rh_mix(a: u64, b: u64) -> u64 {
+    let w = std.u64.mul_wide(a, b)
+    w.lo ^ w.hi
+}
+
+@inline
+pub fn rapidhashv1(data: [u8]) -> u64 {
+    let len = data.len()
+    let s0: u64 = RH_SEED
+    s0 = s0 ^ rh_mix(s0 ^ RH_S0, RH_S1) ^ len
+    let s1: u64 = 0u64
+    let s2: u64 = 0u64
+    if len == 0u64 {
+        s1 = 0u64
+        s2 = 0u64
+    } else if len < 4u64 {
+        let mid: u64 = if len > 1u64 { 1u64 } else { 0u64 }
+        s1 = (data[0u64].to_u64() << 56u64) | (data[mid].to_u64() << 32u64) | data[len - 1u64].to_u64()
+        s2 = 0u64
+    } else if len <= 16u64 {
+        s1 = (std.bytes.load_u32_le(data, 0u64).to_u64() << 32u64) | std.bytes.load_u32_le(data, len - 4u64).to_u64()
+        if len >= 8u64 {
+            s2 = (std.bytes.load_u32_le(data, 4u64).to_u64() << 32u64) | std.bytes.load_u32_le(data, len - 8u64).to_u64()
+        } else {
+            s2 = s1
+        }
+    } else {
+        s1 = s0
+        s2 = s0
+        let i: u64 = 0u64
+        if len > 48u64 {
+            while len - i >= 48u64 {
+                s0 = rh_mix(std.bytes.load_u64_le(data, i) ^ RH_S0, std.bytes.load_u64_le(data, i + 8u64) ^ s0)
+                s1 = rh_mix(std.bytes.load_u64_le(data, i + 16u64) ^ RH_S1, std.bytes.load_u64_le(data, i + 24u64) ^ s1)
+                s2 = rh_mix(std.bytes.load_u64_le(data, i + 32u64) ^ RH_S2, std.bytes.load_u64_le(data, i + 40u64) ^ s2)
+                i += 48u64
+            }
+            s0 = s0 ^ s1 ^ s2
+        }
+        if len - i > 16u64 {
+            s0 = s0 ^ RH_S1
+            while len - i > 16u64 {
+                s0 = rh_mix(std.bytes.load_u64_le(data, i) ^ RH_S2, std.bytes.load_u64_le(data, i + 8u64) ^ s0)
+                i += 16u64
+            }
+        }
+        s1 = std.bytes.load_u64_le(data, len - 16u64)
+        s2 = std.bytes.load_u64_le(data, len - 8u64)
+    }
+    s1 = s1 ^ RH_S1
+    s2 = s2 ^ s0
+    let w = std.u64.mul_wide(s1, s2)
+    rh_mix(w.lo ^ RH_S0 ^ len, w.hi ^ RH_S1)
+}
+
+@inline(always)
+fn fold_hash32(h: u64) -> u32 {
+    ((h ^ (h >> 32u64)) & 0xFFFF_FFFFu64).to_u32()
+}
+
+// --- Core data structures ---
+
+@derive(Copy, Eq)
+pub struct NodeSlot {
+    hash32: u32,
+    entry: u32, // 0 = empty, else node_idx + 1
+}
+
+@derive(Copy)
+pub struct Node {
+    path: Span,
+    gen: u32,      // NONE_U32 if no generating edge
+    has_use: bool,
+}
+
+@derive(Copy)
+pub struct Edge {
+    rule: RuleId,
+    pool: PoolId,
+    env: EnvId,
+    out_start: u32,
+    out_exp: u32,
+    out_len: u32,
+    in_start: u32,
+    in_exp: u32,
+    in_imp: u32,
+    in_len: u32,
+    bind_start: u32,
+    bind_len: u32,
+}
+
+@derive(Copy)
+pub struct Binding {
+    hash: u64,
+    name: Span,
+    val: Span,
+}
+
+@derive(Copy)
+pub struct EvalPart {
+    is_var: bool,
+    hash: u64,
+    span: Span,
+}
+
+@derive(Copy)
+pub struct RuleBind {
+    hash: u64,
+    name: Span,
+    parts_start: u32,
+    parts_len: u32,
+}
+
+@derive(Copy)
+pub struct Rule {
+    name: Span,
+    bind_start: u32,
+    bind_len: u32,
+    cmd_idx: u32,
+    desc_idx: u32,
+    rsp_idx: u32,
+    rsp_content_idx: u32,
+    pool_idx: u32,
+    gen_idx: u32,
+    restat_idx: u32,
+}
+
+@derive(Copy)
+pub struct RuleEntry {
+    hash: u64,
+    name: Span,
+    id: RuleId,
+}
+
+pub struct Env {
+    parent: u32,
+    vars: Vec<Binding>,
+    var_slots: Vec<u32>, // 0 = empty, else var_idx + 1 (power of 2 when non-empty)
+    rules: Vec<RuleEntry>,
+}
+
+@derive(Copy)
+pub struct Pool {
+    hash: u64,
+    name: Span,
+    depth: u64,
+}
+
+pub struct Graph {
+    pool: std.bytes.Bytes,
+    files: Vec<std.bytes.Bytes>,
+    nodes: Vec<Node>,
+    node_slots: Vec<NodeSlot>,
+    edges: Vec<Edge>,
+    edge_nodes: Vec<NodeId>,
+    edge_binds: Vec<Binding>,
+    rules: Vec<Rule>,
+    rule_binds: Vec<RuleBind>,
+    eval_parts: Vec<EvalPart>,
+    envs: Vec<Env>,
+    pools: Vec<Pool>,
+    defaults: Vec<NodeId>,
+    last_rule_env: u32,
+    last_rule_hash: u64,
+    last_rule_span: Span,
+    last_rule_id: RuleId,
+}
+
+pub fn pool_push(mut pool: std.bytes.Bytes, data: [u8]) -> Span {
+    let len = data.len()
+    if len == 0u64 {
+        return EMPTY_SPAN
+    }
+    let off = pool.len()
+    pool.push_bytes(data)
+    Span { buf: 0u32, off: off.to_u32(), len: len.to_u32() }
+}
+
+pub fn graph_new() -> Graph {
+    let pool = std.bytes.Bytes.with_capacity(4096u64)
+    let phony_span = pool_push(mut pool, b"phony"[..])
+    let console_span = pool_push(mut pool, b"console"[..])
+    let phony_hash = rapidhashv1(b"phony"[..])
+    let console_hash = rapidhashv1(b"console"[..])
+
+    let rules: Vec<Rule> = Vec.with_capacity(16u64)
+    rules.push(Rule {
+        name: phony_span,
+        bind_start: 0u32,
+        bind_len: 0u32,
+        cmd_idx: NONE_U32,
+        desc_idx: NONE_U32,
+        rsp_idx: NONE_U32,
+        rsp_content_idx: NONE_U32,
+        pool_idx: NONE_U32,
+        gen_idx: NONE_U32,
+        restat_idx: NONE_U32,
+    })
+
+    let root_rules: Vec<RuleEntry> = Vec.with_capacity(16u64)
+    root_rules.push(RuleEntry { hash: phony_hash, name: phony_span, id: PHONY_RULE })
+
+    let envs: Vec<Env> = Vec.with_capacity(8u64)
+    envs.push(Env {
+        parent: NONE_U32,
+        vars: Vec.with_capacity(32u64),
+        var_slots: Vec.new(),
+        rules: move root_rules,
+    })
+
+    let pools: Vec<Pool> = Vec.with_capacity(8u64)
+    pools.push(Pool { hash: 0u64, name: EMPTY_SPAN, depth: 0u64 }) // NO_POOL sentinel
+    pools.push(Pool { hash: console_hash, name: console_span, depth: 1u64 }) // CONSOLE_POOL
+
+    let empty_slot = NodeSlot { hash32: 0u32, entry: 0u32 }
+    let node_slots = Vec.filled(1024u64, empty_slot)
+
+    Graph {
+        pool: move pool,
+        files: Vec.with_capacity(8u64),
+        nodes: Vec.with_capacity(256u64),
+        node_slots: move node_slots,
+        edges: Vec.with_capacity(256u64),
+        edge_nodes: Vec.with_capacity(1024u64),
+        edge_binds: Vec.with_capacity(256u64),
+        rules: move rules,
+        rule_binds: Vec.with_capacity(64u64),
+        eval_parts: Vec.with_capacity(256u64),
+        envs: move envs,
+        pools: move pools,
+        defaults: Vec.with_capacity(16u64),
+        last_rule_env: NONE_U32,
+        last_rule_hash: 0u64,
+        last_rule_span: EMPTY_SPAN,
+        last_rule_id: PHONY_RULE,
+    }
+}
+
+pub fn graph_reserve_for_bytes(mut g: Graph, manifest_len: u64) {
+    if manifest_len < 65536u64 {
+        return
+    }
+    let est_edges = manifest_len / 180u64 + 64u64
+    let est_nodes = est_edges * 2u64
+    if g.edges.len() == 0u64 {
+        g.edges.reserve(est_edges)
+        g.edge_nodes.reserve(est_edges * 5u64)
+        g.nodes.reserve(est_nodes)
+        g.pool.reserve(manifest_len / 3u64)
+    }
+    let target_slots: u64 = 1024u64
+    let need = (est_nodes * 10u64) / 7u64 + 1u64
+    while target_slots < need {
+        target_slots = target_slots * 2u64
+    }
+    if target_slots > g.node_slots.len() && g.nodes.len() == 0u64 {
+        let empty_slot = NodeSlot { hash32: 0u32, entry: 0u32 }
+        g.node_slots = Vec.filled(target_slots, empty_slot)
+    }
+}
+
+// --- Span reading helpers (disjoint borrows, never return escaping views) ---
+
+@inline
+pub fn span_eq(pool: [u8], files: Vec<std.bytes.Bytes>, cur_id: u32, cur: [u8], sp: Span, needle: [u8]) -> bool {
+    if sp.len.to_u64() != needle.len() {
+        return false
+    }
+    if sp.len == 0u32 {
+        return true
+    }
+    let a = sp.off.to_u64()
+    let b = a + sp.len.to_u64()
+    if sp.buf == 0u32 {
+        std.bytes.eq(pool[a..b], needle)
+    } else if sp.buf == cur_id {
+        std.bytes.eq(cur[a..b], needle)
+    } else {
+        let idx = (sp.buf - 1u32).to_u64()
+        match files.get_view(idx) {
+            .Some(fb) => std.bytes.eq(fb.view_range(a, b), needle),
+            .None => false,
+        }
+    }
+}
+
+@inline
+pub fn span_eq_closed(g: Graph, sp: Span, needle: [u8]) -> bool {
+    span_eq(g.pool, g.files, 0u32, EMPTY_U8, sp, needle)
+}
+
+@inline
+pub fn span_hash(pool: [u8], files: Vec<std.bytes.Bytes>, cur_id: u32, cur: [u8], sp: Span) -> u64 {
+    if sp.len == 0u32 {
+        return rapidhashv1(EMPTY_U8)
+    }
+    let a = sp.off.to_u64()
+    let b = a + sp.len.to_u64()
+    if sp.buf == 0u32 {
+        rapidhashv1(pool[a..b])
+    } else if sp.buf == cur_id {
+        rapidhashv1(cur[a..b])
+    } else {
+        let idx = (sp.buf - 1u32).to_u64()
+        match files.get_view(idx) {
+            .Some(fb) => rapidhashv1(fb.view_range(a, b)),
+            .None => rapidhashv1(EMPTY_U8),
+        }
+    }
+}
+
+@inline
+pub fn push_span(mut dst: std.bytes.Bytes, pool: [u8], files: Vec<std.bytes.Bytes>, cur_id: u32, cur: [u8], sp: Span) {
+    if sp.len == 0u32 {
+        return
+    }
+    let a = sp.off.to_u64()
+    let b = a + sp.len.to_u64()
+    if sp.buf == 0u32 {
+        dst.push_bytes(pool[a..b])
+    } else if sp.buf == cur_id {
+        dst.push_bytes(cur[a..b])
+    } else {
+        let idx = (sp.buf - 1u32).to_u64()
+        if files.get_view(idx) is .Some(fb) {
+            dst.push_bytes(fb.view_range(a, b))
+        }
+    }
+}
+
+@inline
+pub fn push_span_closed(mut dst: std.bytes.Bytes, g: Graph, sp: Span) {
+    push_span(mut dst, g.pool, g.files, 0u32, EMPTY_U8, sp)
+}
+
+pub fn span_to_str_lossy(pool: [u8], files: Vec<std.bytes.Bytes>, cur_id: u32, cur: [u8], sp: Span) -> str {
+    if sp.len == 0u32 {
+        return ""
+    }
+    let a = sp.off.to_u64()
+    let b = a + sp.len.to_u64()
+    if sp.buf == 0u32 {
+        std.text.from_utf8_lossy(pool[a..b])
+    } else if sp.buf == cur_id {
+        std.text.from_utf8_lossy(cur[a..b])
+    } else {
+        let idx = (sp.buf - 1u32).to_u64()
+        match files.get_view(idx) {
+            .Some(fb) => std.text.from_utf8_lossy(fb.view_range(a, b)),
+            .None => "",
+        }
+    }
+}
+
+pub fn span_to_str_closed(g: Graph, sp: Span) -> str {
+    span_to_str_lossy(g.pool, g.files, 0u32, EMPTY_U8, sp)
+}
+
+// --- Node hash table ---
+
+@cold
+fn node_table_grow(mut g: Graph, cur_id: u32, cur: [u8]) {
+    let old_cap = g.node_slots.len()
+    let new_cap = if old_cap == 0u64 { 1024u64 } else { old_cap * 2u64 }
+    let mask = new_cap - 1u64
+    let empty_slot = NodeSlot { hash32: 0u32, entry: 0u32 }
+    let new_slots = Vec.filled(new_cap, empty_slot)
+    let n = g.nodes.len()
+    let i: u64 = 0u64
+    while i < n {
+        let sp = g.nodes[i].path
+        let h = span_hash(g.pool, g.files, cur_id, cur, sp)
+        let h32 = fold_hash32(h)
+        let pos = h & mask
+        while new_slots[pos].entry != 0u32 {
+            pos = (pos + 1u64) & mask
+        }
+        new_slots[pos] = NodeSlot { hash32: h32, entry: (i + 1u64).to_u32() }
+        i += 1u64
+    }
+    g.node_slots = move new_slots
+}
+
+/// Interns a node whose canonical bytes are `needle`. If `direct_span` is `.Some(sp)`,
+/// stores `sp` directly on miss (zero-copy into manifest); otherwise copies `needle` into `g.pool`.
+@inline
+pub fn intern_node(mut g: Graph, cur_id: u32, cur: [u8], needle: [u8], direct_span: Option<Span>) -> NodeId {
+    let cap = g.node_slots.len()
+    if g.nodes.len() * 10u64 >= cap * 7u64 {
+        node_table_grow(mut g, cur_id, cur)
+    }
+    let mask = g.node_slots.len() - 1u64
+    let h = rapidhashv1(needle)
+    let h32 = fold_hash32(h)
+    let pos = h & mask
+    loop () {
+        let sl = g.node_slots[pos]
+        if sl.entry == 0u32 {
+            let new_idx = g.nodes.len().to_u32()
+            let sp = match direct_span {
+                .Some(s) => s,
+                .None => pool_push(mut g.pool, needle),
+            }
+            g.nodes.push(Node { path: sp, gen: NONE_U32, has_use: false })
+            g.node_slots[pos] = NodeSlot { hash32: h32, entry: new_idx + 1u32 }
+            return node_id(new_idx)
+        }
+        if sl.hash32 == h32 {
+            let nidx = (sl.entry - 1u32).to_u64()
+            let existing = g.nodes[nidx].path
+            if span_eq(g.pool, g.files, cur_id, cur, existing, needle) {
+                return node_id(sl.entry - 1u32)
+            }
+        }
+        pos = (pos + 1u64) & mask
+        continue()
+    }
+}
+
+@inline
+pub fn find_node(g: Graph, cur_id: u32, cur: [u8], needle: [u8]) -> Option<NodeId> {
+    let cap = g.node_slots.len()
+    if cap == 0u64 {
+        return .None
+    }
+    let mask = cap - 1u64
+    let h = rapidhashv1(needle)
+    let h32 = fold_hash32(h)
+    let pos = h & mask
+    loop () {
+        let sl = g.node_slots[pos]
+        if sl.entry == 0u32 {
+            return .None
+        }
+        if sl.hash32 == h32 {
+            let nidx = (sl.entry - 1u32).to_u64()
+            if span_eq(g.pool, g.files, cur_id, cur, g.nodes[nidx].path, needle) {
+                return .Some(node_id(sl.entry - 1u32))
+            }
+        }
+        pos = (pos + 1u64) & mask
+        continue()
+    }
+}
+
+@inline
+pub fn find_node_closed(g: Graph, needle: [u8]) -> Option<NodeId> {
+    find_node(g, 0u32, EMPTY_U8, needle)
+}
+
+// --- Path canonicalization (matches Ninja/Samurai) ---
+
+@inline
+pub fn needs_canon(b: [u8]) -> bool {
+    let len = b.len()
+    if len == 0u64 {
+        return true
+    }
+    let i: u64 = 0u64
+    let prev_slash = true
+    while i < len {
+        let c = b[i]
+        if c == '/' {
+            if (prev_slash && i > 0u64) || i + 1u64 == len {
+                return true
+            }
+            prev_slash = true
+        } else if c == '.' && prev_slash {
+            if i + 1u64 == len {
+                return true
+            }
+            let c1 = b[i + 1u64]
+            if c1 == '/' {
+                return true
+            }
+            if c1 == '.' && (i + 2u64 == len || b[i + 2u64] == '/') {
+                return true
+            }
+            prev_slash = false
+        } else {
+            prev_slash = false
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Canonicalizes `src` into `dst` (caller should clear `dst` first or read from returned start offset).
+pub fn canon_path_into(src: [u8], mut dst: std.bytes.Bytes) -> u64 fails { NinjaErr } {
+    let len = src.len()
+    if len == 0u64 {
+        fail fail_msg("empty path")
+    }
+    let base = dst.len()
+    let is_abs = src[0u64] == '/'
+    let i: u64 = 0u64
+    if is_abs {
+        dst.push_byte('/')
+        i = 1u64
+    }
+    // Track start offsets (relative to `base`) of collapsible non-`..` components.
+    let comp_starts: Vec<u64> = Vec.with_capacity(16u64)
+    let lead_dotdots: u64 = 0u64
+    while i < len {
+        if src[i] == '/' {
+            i += 1u64
+            continue
+        }
+        let seg_start = i
+        while i < len && src[i] != '/' {
+            i += 1u64
+        }
+        let seg_len = i - seg_start
+        if seg_len == 1u64 && src[seg_start] == '.' {
+            continue
+        }
+        if seg_len == 2u64 && src[seg_start] == '.' && src[seg_start + 1u64] == '.' {
+            if comp_starts.len() > 0u64 {
+                let prev = comp_starts.pop() catch { std.NotFound { .. } => base }
+                dst.truncate(prev)
+            } else if !is_abs {
+                if lead_dotdots > 0u64 {
+                    dst.push_byte('/')
+                }
+                dst.push_bytes(b".."[..])
+                lead_dotdots += 1u64
+            }
+            continue
+        }
+        let save = dst.len()
+        if save > base && !(is_abs && save == base + 1u64) {
+            dst.push_byte('/')
+        }
+        comp_starts.push(save)
+        dst.push_bytes(src[seg_start..i])
+    }
+    if dst.len() == base {
+        dst.push_byte('.')
+    }
+    base
+}
+
+// --- Environments (variables & rules) ---
+
+pub fn env_new(mut g: Graph, parent: EnvId) -> EnvId {
+    let id = g.envs.len().to_u32()
+    g.envs.push(Env {
+        parent: parent.raw,
+        vars: Vec.with_capacity(8u64),
+        var_slots: Vec.new(),
+        rules: Vec.with_capacity(4u64),
+    })
+    env_id(id)
+}
+
+@cold
+fn env_rebuild_index(mut env: Env) {
+    let n = env.vars.len()
+    let cap: u64 = 32u64
+    while cap < n * 2u64 {
+        cap = cap * 2u64
+    }
+    let mask = cap - 1u64
+    let slots = Vec.filled(cap, 0u32)
+    let i: u64 = 0u64
+    while i < n {
+        let h = env.vars[i].hash
+        let pos = h & mask
+        while slots[pos] != 0u32 {
+            pos = (pos + 1u64) & mask
+        }
+        slots[pos] = (i + 1u64).to_u32()
+        i += 1u64
+    }
+    env.var_slots = move slots
+}
+
+pub fn env_set_var(mut g: Graph, eid: EnvId, cur_id: u32, cur: [u8], name: [u8], name_span: Span, val_span: Span) {
+    let h = rapidhashv1(name)
+    let eidx = eid.raw.to_u64()
+    if g.envs[eidx].var_slots.len() > 0u64 {
+        let mask = g.envs[eidx].var_slots.len() - 1u64
+        let pos = h & mask
+        loop () {
+            let sl = g.envs[eidx].var_slots[pos]
+            if sl == 0u32 {
+                let vidx = g.envs[eidx].vars.len()
+                g.envs[eidx].vars.push(Binding { hash: h, name: name_span, val: val_span })
+                if g.envs[eidx].vars.len() * 2u64 >= g.envs[eidx].var_slots.len() {
+                    let e = std.mem.replace(mut g.envs[eidx], Env { parent: NONE_U32, vars: Vec.new(), var_slots: Vec.new(), rules: Vec.new() })
+                    env_rebuild_index(mut e)
+                    g.envs[eidx] = move e
+                } else {
+                    g.envs[eidx].var_slots[pos] = (vidx + 1u64).to_u32()
+                }
+                return
+            }
+            let vi = (sl - 1u32).to_u64()
+            if g.envs[eidx].vars[vi].hash == h && span_eq(g.pool, g.files, cur_id, cur, g.envs[eidx].vars[vi].name, name) {
+                g.envs[eidx].vars[vi].val = val_span
+                return
+            }
+            pos = (pos + 1u64) & mask
+            continue()
+        }
+    } else {
+        let n = g.envs[eidx].vars.len()
+        let i: u64 = 0u64
+        while i < n {
+            if g.envs[eidx].vars[i].hash == h && span_eq(g.pool, g.files, cur_id, cur, g.envs[eidx].vars[i].name, name) {
+                g.envs[eidx].vars[i].val = val_span
+                return
+            }
+            i += 1u64
+        }
+        g.envs[eidx].vars.push(Binding { hash: h, name: name_span, val: val_span })
+        if g.envs[eidx].vars.len() > 16u64 {
+            let e = std.mem.replace(mut g.envs[eidx], Env { parent: NONE_U32, vars: Vec.new(), var_slots: Vec.new(), rules: Vec.new() })
+            env_rebuild_index(mut e)
+            g.envs[eidx] = move e
+        }
+    }
+}
+
+@inline
+pub fn env_get_var(g: Graph, eid: EnvId, cur_id: u32, cur: [u8], name: [u8], h: u64) -> Option<Span> {
+    let cur_e = eid.raw
+    while cur_e != NONE_U32 {
+        let eidx = cur_e.to_u64()
+        let scap = g.envs[eidx].var_slots.len()
+        if scap > 0u64 {
+            let mask = scap - 1u64
+            let pos = h & mask
+            loop () {
+                let sl = g.envs[eidx].var_slots[pos]
+                if sl == 0u32 {
+                    break
+                }
+                let vi = (sl - 1u32).to_u64()
+                if g.envs[eidx].vars[vi].hash == h && span_eq(g.pool, g.files, cur_id, cur, g.envs[eidx].vars[vi].name, name) {
+                    return .Some(g.envs[eidx].vars[vi].val)
+                }
+                pos = (pos + 1u64) & mask
+                continue()
+            }
+        } else {
+            let n = g.envs[eidx].vars.len()
+            let i: u64 = 0u64
+            while i < n {
+                if g.envs[eidx].vars[i].hash == h && span_eq(g.pool, g.files, cur_id, cur, g.envs[eidx].vars[i].name, name) {
+                    return .Some(g.envs[eidx].vars[i].val)
+                }
+                i += 1u64
+            }
+        }
+        cur_e = g.envs[eidx].parent
+    }
+    .None
+}
+
+pub fn env_add_rule(mut g: Graph, eid: EnvId, cur_id: u32, cur: [u8], name: [u8], name_span: Span, rid: RuleId) fails { NinjaErr } {
+    let h = rapidhashv1(name)
+    let eidx = eid.raw.to_u64()
+    let n = g.envs[eidx].rules.len()
+    let i: u64 = 0u64
+    while i < n {
+        if g.envs[eidx].rules[i].hash == h && span_eq(g.pool, g.files, cur_id, cur, g.envs[eidx].rules[i].name, name) {
+            let ns = std.text.from_utf8_lossy(name)
+            fail fail_msg("rule '$ns' redefined")
+        }
+        i += 1u64
+    }
+    g.envs[eidx].rules.push(RuleEntry { hash: h, name: name_span, id: rid })
+}
+
+@inline
+pub fn env_get_rule(mut g: Graph, eid: EnvId, cur_id: u32, cur: [u8], name: [u8]) -> Option<RuleId> {
+    let h = rapidhashv1(name)
+    if g.last_rule_env == eid.raw && g.last_rule_hash == h && span_eq(g.pool, g.files, cur_id, cur, g.last_rule_span, name) {
+        return .Some(g.last_rule_id)
+    }
+    let cur_e = eid.raw
+    while cur_e != NONE_U32 {
+        let eidx = cur_e.to_u64()
+        let n = g.envs[eidx].rules.len()
+        let i: u64 = 0u64
+        while i < n {
+            if g.envs[eidx].rules[i].hash == h && span_eq(g.pool, g.files, cur_id, cur, g.envs[eidx].rules[i].name, name) {
+                let rid = g.envs[eidx].rules[i].id
+                g.last_rule_env = eid.raw
+                g.last_rule_hash = h
+                g.last_rule_span = g.envs[eidx].rules[i].name
+                g.last_rule_id = rid
+                return .Some(rid)
+            }
+            i += 1u64
+        }
+        cur_e = g.envs[eidx].parent
+    }
+    .None
+}
+
+// --- Pools ---
+
+pub fn pool_find(g: Graph, cur_id: u32, cur: [u8], name: [u8]) -> Option<PoolId> {
+    let h = rapidhashv1(name)
+    let n = g.pools.len()
+    let i: u64 = 1u64
+    while i < n {
+        if g.pools[i].hash == h && span_eq(g.pool, g.files, cur_id, cur, g.pools[i].name, name) {
+            return .Some(pool_id(i.to_u32()))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn pool_add(mut g: Graph, cur_id: u32, cur: [u8], name: [u8], name_span: Span, depth: u64) fails { NinjaErr } {
+    if pool_find(g, cur_id, cur, name) is .Some(_) {
+        let ns = std.text.from_utf8_lossy(name)
+        fail fail_msg("pool '$ns' redefined")
+    }
+    let h = rapidhashv1(name)
+    g.pools.push(Pool { hash: h, name: name_span, depth })
+}
+
+// --- Edge-local variable lookup & lazy rule evaluation ---
+
+@inline
+pub fn edge_find_local_var(g: Graph, eid: EdgeId, cur_id: u32, cur: [u8], name: [u8], h: u64) -> Option<Span> {
+    let e = g.edges[eid.raw.to_u64()]
+    if e.bind_len == 0u32 {
+        return .None
+    }
+    let start = e.bind_start.to_u64()
+    let end = start + e.bind_len.to_u64()
+    // Walk backwards so later duplicate bindings win (matching Samurai/Ninja).
+    let i = end
+    while i > start {
+        i -= 1u64
+        let b = g.edge_binds[i]
+        if b.hash == h && span_eq(g.pool, g.files, cur_id, cur, b.name, name) {
+            return .Some(b.val)
+        }
+    }
+    .None
+}
+
+@inline
+fn is_shell_safe(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        || c == '_' || c == '+' || c == '-' || c == '.' || c == '/'
+}
+
+fn push_shell_escaped_slice(mut dst: std.bytes.Bytes, s: [u8]) {
+    let len = s.len()
+    let need = false
+    let i: u64 = 0u64
+    while i < len {
+        if !is_shell_safe(s[i]) {
+            need = true
+            break
+        }
+        i += 1u64
+    }
+    if !need {
+        dst.push_bytes(s)
+        return
+    }
+    dst.push_byte('\'')
+    let j: u64 = 0u64
+    while j < len {
+        let c = s[j]
+        if c == '\'' {
+            dst.push_bytes(b"'\\''"[..])
+        } else {
+            dst.push_byte(c)
+        }
+        j += 1u64
+    }
+    dst.push_byte('\'')
+}
+
+pub fn push_node_path(mut dst: std.bytes.Bytes, g: Graph, nid: NodeId, escape: bool) {
+    let sp = g.nodes[nid.raw.to_u64()].path
+    if !escape {
+        push_span_closed(mut dst, g, sp)
+        return
+    }
+    if sp.len == 0u32 {
+        return
+    }
+    let a = sp.off.to_u64()
+    let b = a + sp.len.to_u64()
+    if sp.buf == 0u32 {
+        push_shell_escaped_slice(mut dst, g.pool.view_range(a, b))
+    } else {
+        let idx = (sp.buf - 1u32).to_u64()
+        if g.files.get_view(idx) is .Some(fb) {
+            push_shell_escaped_slice(mut dst, fb.view_range(a, b))
+        }
+    }
+}
+
+fn push_path_list(mut dst: std.bytes.Bytes, g: Graph, start: u32, count: u32, sep: u8, escape: bool) {
+    let s = start.to_u64()
+    let i: u64 = 0u64
+    let n = count.to_u64()
+    while i < n {
+        if i > 0u64 {
+            dst.push_byte(sep)
+        }
+        let nid = g.edge_nodes[s + i]
+        push_node_path(mut dst, g, nid, escape)
+        i += 1u64
+    }
+}
+
+/// Evaluates `var_name` in the scope of edge `eid` into `dst`.
+/// Returns `true` if the variable is defined, `false` if absent.
+pub fn eval_edge_var_into(
+    g: Graph,
+    eid: EdgeId,
+    cur_id: u32,
+    cur: [u8],
+    var_name: [u8],
+    var_hash: u64,
+    escape: bool,
+    mut dst: std.bytes.Bytes,
+    depth: u32,
+) -> bool fails { NinjaErr } {
+    if depth > 64u32 {
+        let ns = std.text.from_utf8_lossy(var_name)
+        fail fail_msg("cycle in rule variable involving '$ns'")
+    }
+    let e = g.edges[eid.raw.to_u64()]
+    if std.bytes.eq(var_name, b"in"[..]) {
+        if e.in_exp == 0u32 {
+            return false
+        }
+        push_path_list(mut dst, g, e.in_start, e.in_exp, ' ', escape)
+        return true
+    }
+    if std.bytes.eq(var_name, b"in_newline"[..]) {
+        if e.in_exp == 0u32 {
+            return false
+        }
+        push_path_list(mut dst, g, e.in_start, e.in_exp, '\n', escape)
+        return true
+    }
+    if std.bytes.eq(var_name, b"out"[..]) {
+        if e.out_exp == 0u32 {
+            return false
+        }
+        push_path_list(mut dst, g, e.out_start, e.out_exp, ' ', escape)
+        return true
+    }
+    if edge_find_local_var(g, eid, cur_id, cur, var_name, var_hash) is .Some(sp) {
+        push_span(mut dst, g.pool, g.files, cur_id, cur, sp)
+        return true
+    }
+    let r = g.rules[e.rule.raw.to_u64()]
+    let rstart = r.bind_start.to_u64()
+    let rend = rstart + r.bind_len.to_u64()
+    let ri = rend
+    while ri > rstart {
+        ri -= 1u64
+        let rb = g.rule_binds[ri]
+        if rb.hash == var_hash && span_eq(g.pool, g.files, cur_id, cur, rb.name, var_name) {
+            eval_rule_parts_into(g, eid, cur_id, cur, rb.parts_start, rb.parts_len, escape, mut dst, depth + 1u32)?
+            return true
+        }
+    }
+    if env_get_var(g, e.env, cur_id, cur, var_name, var_hash) is .Some(sp) {
+        push_span(mut dst, g.pool, g.files, cur_id, cur, sp)
+        return true
+    }
+    false
+}
+
+pub fn eval_rule_parts_into(
+    g: Graph,
+    eid: EdgeId,
+    cur_id: u32,
+    cur: [u8],
+    parts_start: u32,
+    parts_len: u32,
+    escape: bool,
+    mut dst: std.bytes.Bytes,
+    depth: u32,
+) fails { NinjaErr } {
+    let ps = parts_start.to_u64()
+    let pe = ps + parts_len.to_u64()
+    let i = ps
+    while i < pe {
+        let p = g.eval_parts[i]
+        if !p.is_var {
+            push_span(mut dst, g.pool, g.files, cur_id, cur, p.span)
+        } else {
+            let a = p.span.off.to_u64()
+            let b = a + p.span.len.to_u64()
+            if p.span.buf == 0u32 {
+                let _ = eval_edge_var_into(g, eid, cur_id, cur, g.pool.view_range(a, b), p.hash, escape, mut dst, depth)?
+            } else if p.span.buf == cur_id {
+                let _ = eval_edge_var_into(g, eid, cur_id, cur, cur[a..b], p.hash, escape, mut dst, depth)?
+            } else {
+                let idx = (p.span.buf - 1u32).to_u64()
+                if g.files.get_view(idx) is .Some(fb) {
+                    let _ = eval_edge_var_into(g, eid, cur_id, cur, fb.view_range(a, b), p.hash, escape, mut dst, depth)?
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Fast path for cached rule variables (`command`, `description`, `rspfile`, `rspfile_content`, `pool`).
+/// Checks edge-local bindings first, then the pre-indexed `rule_binds[rb_idx]`, then enclosing env.
+pub fn eval_cached_rule_var(
+    g: Graph,
+    eid: EdgeId,
+    rb_idx: u32,
+    var_name: [u8],
+    var_hash: u64,
+    escape: bool,
+    mut dst: std.bytes.Bytes,
+) -> bool fails { NinjaErr } {
+    let e = g.edges[eid.raw.to_u64()]
+    if e.bind_len > 0u32 {
+        if edge_find_local_var(g, eid, 0u32, EMPTY_U8, var_name, var_hash) is .Some(sp) {
+            push_span_closed(mut dst, g, sp)
+            return true
+        }
+    }
+    if rb_idx != NONE_U32 {
+        let rb = g.rule_binds[rb_idx.to_u64()]
+        eval_rule_parts_into(g, eid, 0u32, EMPTY_U8, rb.parts_start, rb.parts_len, escape, mut dst, 1u32)?
+        return true
+    }
+    if env_get_var(g, e.env, 0u32, EMPTY_U8, var_name, var_hash) is .Some(sp) {
+        push_span_closed(mut dst, g, sp)
+        return true
+    }
+    false
+}
+
+/// Fast boolean check for `generator` / `restat` without allocating when absent.
+@inline
+pub fn edge_is_var_truthy(g: Graph, eid: EdgeId, rb_idx: u32, var_name: [u8], var_hash: u64, mut tmp: std.bytes.Bytes) -> bool fails { NinjaErr } {
+    let e = g.edges[eid.raw.to_u64()]
+    if rb_idx == NONE_U32 && e.bind_len == 0u32 {
+        return false
+    }
+    tmp.clear()
+    let found = eval_cached_rule_var(g, eid, rb_idx, var_name, var_hash, true, mut tmp)?
+    found && tmp.len() > 0u64
+}

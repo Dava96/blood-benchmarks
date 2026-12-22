@@ -1,0 +1,614 @@
+/// Unit tests for `bzoekt`: shard format round-trip, malformed shard negative controls,
+/// varint codec, regex engine (including ReDoS linear-time sanity), query parser, and search.
+namespace bzoekt
+
+priv fn make_sample_shard() -> std.bytes.Bytes fails { ShardError } {
+    let sb = sb_new("demo", 1000000u32)
+    let st = IndexStats {
+        shards_written: 0u32,
+        files_total: 0u64,
+        files_indexed: 0u64,
+        files_skipped_large: 0u64,
+        files_skipped_binary: 0u64,
+        files_skipped_small: 0u64,
+        files_skipped_trigrams: 0u64,
+        raw_content_bytes: 0u64,
+        shard_bytes: 0u64,
+    }
+    let _ = sb_add_doc(mut sb, "src/main.rs", "fn main() {\n    println!(\"Hello World\");\n}\n", 0u8, mut st)
+    let _ = sb_add_doc(mut sb, "src/lib.rs", "pub fn alpha_beta(x: u32) -> u32 {\n    x + 42\n}\n", 0u8, mut st)
+    let _ = sb_add_doc(mut sb, "pkg/util.go", "package util\n\nfunc NewServer() error {\n\treturn nil\n}\n", 0u8, mut st)
+    let _ = sb_add_doc(mut sb, "README.md", "# Demo\nSee alpha_beta and NewServer.\n", 0u8, mut st)
+    let _ = sb_add_doc(mut sb, "docs/empty.txt", "ab", 0u8, mut st) // < 3 bytes -> skipped small
+    let bin: [u8; 6] = [137u8, 80u8, 78u8, 71u8, 0u8, 10u8]
+    let _ = sb_add_doc(mut sb, "img/logo.png", bin[0..6], 0u8, mut st) // binary
+    sb_finish(sb)?
+}
+
+priv fn run_query_files(shard: [u8], qstr: str) -> Vec<str> fails { ShardError, QueryError } {
+    let hdr = validate_shard(shard)?
+    let q = parse_query(qstr)?
+    let sc = search_scratch_new()
+    let res = search_results_new()
+    search_shard(shard, hdr, q, MODE_FILES, mut sc, mut res)?
+    sort_results(mut res, MODE_FILES)
+    let out: Vec<str> = Vec.new()
+    for i: u64 in 0..res.hits.len() {
+        out.push(res.hits[i].name.clone())
+    }
+    out
+}
+
+priv fn is_shard_err(data: [u8]) -> bool {
+    (try validate_shard(data)).is_err()
+}
+
+test "varint roundtrip across boundaries" {
+    let vals: [u32; 8] = [0u32, 1u32, 127u32, 128u32, 16383u32, 16384u32, 100000u32, 268435455u32]
+    let buf = std.bytes.Bytes.new()
+    let prev: u32 = 0u32
+    for i: u64 in 0..8 {
+        let v = vals[i]
+        if i == 0u64 {
+            push_varint_u32(mut buf, v)
+        } else {
+            push_varint_u32(mut buf, v - prev - 1u32)
+        }
+        prev = v
+    }
+    let out: Vec<u32> = Vec.new()
+    let sp = PostingSpan { off: 0u64, len: buf.len() }
+    decode_postings(buf.view_of(), sp, 300000000u32, mut out)?
+    assert out.len() == 8u64
+    for i: u64 in 0..8 {
+        assert out[i] == vals[i]
+    }
+}
+
+test "malformed shard negative controls" {
+    // 1. Empty / truncated header
+    let empty: [u8; 0] = []
+    assert is_shard_err(empty[0..0])
+    let short: [u8; 64] = [0u8; 64]
+    assert is_shard_err(short[0..64])
+
+    let good = make_sample_shard()?
+    assert !is_shard_err(good.view_of())
+
+    // 2. Bad magic
+    let bad_magic = good.clone()
+    bad_magic.set(0u64, 88u8)
+    assert is_shard_err(bad_magic.view_of())
+
+    // 3. Unsupported version
+    let bad_ver = good.clone()
+    bad_ver.put_u32_le(8u64, 99u32)
+    assert is_shard_err(bad_ver.view_of())
+
+    // 4. Bad flags
+    let bad_flags = good.clone()
+    bad_flags.put_u32_le(12u64, 1u32)
+    assert is_shard_err(bad_flags.view_of())
+
+    // 5. Size mismatch
+    let bad_sz = good.clone()
+    bad_sz.put_u64_le(24u64, good.len() + 1u64)
+    assert is_shard_err(bad_sz.view_of())
+
+    // 6. Truncated by 1 byte
+    let trunc = good.view_of()[0..(good.len() - 1u64)]
+    assert is_shard_err(trunc)
+
+    // 7. Huge doc_count overflow
+    let bad_dc = good.clone()
+    bad_dc.put_u32_le(16u64, 4294967295u32)
+    assert is_shard_err(bad_dc.view_of())
+
+    // 8. Section out of bounds (names_off)
+    let bad_sec = good.clone()
+    bad_sec.put_u64_le(56u64, std.u64.MAX - 2u64)
+    assert is_shard_err(bad_sec.view_of())
+
+    // 9. Non-zero first name offset
+    let hdr = validate_shard(good.view_of())?
+    let bad_no = good.clone()
+    bad_no.put_u32_le(hdr.name_offs_off, 1u32)
+    assert is_shard_err(bad_no.view_of())
+
+    // 10. Non-monotonic content offset
+    let bad_co = good.clone()
+    bad_co.put_u64_le(hdr.content_offs_off + 8u64, 100u64)
+    bad_co.put_u64_le(hdr.content_offs_off + 16u64, 50u64)
+    assert is_shard_err(bad_co.view_of())
+
+    // 11. Invalid varint in posting decode
+    let bad_var: [u8; 2] = [255u8, 255u8]
+    let out: Vec<u32> = Vec.new()
+    let var_err = try {
+        decode_postings(bad_var[0..2], PostingSpan { off: 0u64, len: 2u64 }, 10u32, mut out)?
+        false
+    } catch {
+        ShardError.InvalidVarint => true,
+        other => fail other,
+    }
+    assert var_err
+
+    // 12. Out-of-range doc_id in posting decode
+    let bad_doc: [u8; 1] = [50u8]
+    let doc_err = try {
+        decode_postings(bad_doc[0..1], PostingSpan { off: 0u64, len: 1u64 }, 10u32, mut out)?
+        false
+    } catch {
+        ShardError.InvalidDocId { .. } => true,
+        other => fail other,
+    }
+    assert doc_err
+}
+
+test "search literals, case, boolean, filters, regex, binary" {
+    let good = make_sample_shard()?
+    let d = good.view_of()
+
+    // Case-insensitive default (smart-case lowercase)
+    let r1 = run_query_files(d, "hello")?
+    assert r1.len() == 1u64
+    assert r1[0u64] == "src/main.rs"
+
+    // Smart-case uppercase
+    let r2 = run_query_files(d, "Hello")?
+    assert r2.len() == 1u64
+    let r3 = run_query_files(d, "HELLO")?
+    assert r3.is_empty()
+    let r4 = run_query_files(d, "case:no HELLO")?
+    assert r4.len() == 1u64
+
+    // Quoted phrase
+    let r5 = run_query_files(d, "\"Hello World\"")?
+    assert r5.len() == 1u64
+
+    // AND / OR / NOT / parens
+    let r6 = run_query_files(d, "alpha_beta NewServer")?
+    assert r6.len() == 1u64
+    assert r6[0u64] == "README.md"
+
+    let r7 = run_query_files(d, "(alpha_beta OR NewServer) -file:README")?
+    assert r7.len() == 2u64
+    assert r7[0u64] == "pkg/util.go"
+    assert r7[1u64] == "src/lib.rs"
+
+    // lang: filter
+    let r8 = run_query_files(d, "lang:rust")?
+    assert r8.len() == 2u64
+    let r9 = run_query_files(d, "lang:go")?
+    assert r9.len() == 1u64
+
+    // repo: filter
+    let r10 = run_query_files(d, "repo:demo NewServer")?
+    assert r10.len() == 2u64
+    let r11 = run_query_files(d, "repo:other NewServer")?
+    assert r11.is_empty()
+
+    // Regex (slash and prefix)
+    let r12 = run_query_files(d, "/^func\\s+New[A-Z]/")?
+    assert r12.len() == 1u64
+    assert r12[0u64] == "pkg/util.go"
+
+    let r13 = run_query_files(d, "regex:alpha_\\w+")?
+    assert r13.len() == 2u64
+
+    // Short 2-char query (skips trigrams, linear scan)
+    let r14 = run_query_files(d, "42")?
+    assert r14.len() == 1u64
+    assert r14[0u64] == "src/lib.rs"
+
+    // Binary file: filename matches, content does not
+    let r15 = run_query_files(d, "file:logo\\.png")?
+    assert r15.len() == 1u64
+    let r16 = run_query_files(d, "c:PNG")?
+    assert r16.is_empty()
+
+    // Small file (<3 bytes): filename matches, content skipped
+    let r17 = run_query_files(d, "file:empty\\.txt")?
+    assert r17.len() == 1u64
+    let r18 = run_query_files(d, "c:ab file:empty\\.txt")?
+    assert r18.is_empty()
+
+    // Zero-match query
+    let r19 = run_query_files(d, "nonexistent_symbol_xyz")?
+    assert r19.is_empty()
+}
+
+test "regex linear-time backtrack-free immunity" {
+    // Classic catastrophic-backtracking pattern: a?^25 a^25 on 25 'a's
+    let pat = "a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?aaaaaaaaaaaaaaaaaaaaaaaaa"
+    let compiled = compile_pattern(pat, true)?
+    let sc = nfa_scratch_new()
+    match compiled {
+        CompiledPattern.Regex { rx } => {
+            let text = "aaaaaaaaaaaaaaaaaaaaaaaaa"
+            assert nfa_match_in(rx, text, 0u64, text.len(), 0u64, text.len(), mut sc)
+            let short = "aaaaaaaaaaaaaaaaaaaaaaaa"
+            assert !nfa_match_in(rx, short, 0u64, short.len(), 0u64, short.len(), mut sc)
+        },
+        CompiledPattern.Literal { .. } => { assert false },
+    }
+}
+
+test "regex word boundary and anchors" {
+    let compiled = compile_pattern("\\bfoo\\b", true)?
+    let sc = nfa_scratch_new()
+    match compiled {
+        CompiledPattern.Regex { rx } => {
+            let a = "bar foo baz"
+            assert nfa_match_in(rx, a, 0u64, a.len(), 0u64, a.len(), mut sc)
+            let b = "bar foobar baz"
+            assert !nfa_match_in(rx, b, 0u64, b.len(), 0u64, b.len(), mut sc)
+        },
+        CompiledPattern.Literal { .. } => { assert false },
+    }
+}
+
+priv fn is_regex_syntax_err(pat: str) -> bool {
+    try {
+        let _ = compile_pattern(pat, true)?
+        false
+    } catch {
+        RegexError.Syntax { .. } => true,
+        RegexError.TooComplex { .. } => false,
+    }
+}
+
+priv fn is_regex_complex_err(pat: str) -> bool {
+    try {
+        let _ = compile_pattern(pat, true)?
+        false
+    } catch {
+        RegexError.Syntax { .. } => false,
+        RegexError.TooComplex { .. } => true,
+    }
+}
+
+priv fn is_query_err(q: str) -> bool {
+    (try parse_query(q)).is_err()
+}
+
+priv fn collect_rx_lines(pat: str, text: str) -> Vec<u32> fails { RegexError } {
+    let compiled = compile_pattern(pat, true)?
+    let sc = nfa_scratch_new()
+    let out: Vec<u32> = Vec.new()
+    match compiled {
+        CompiledPattern.Regex { rx } => {
+            nfa_collect_lines(rx, text, 0u64, text.len(), mut sc, mut out)
+        },
+        CompiledPattern.Literal { .. } => (),
+    }
+    out
+}
+
+priv fn make_prefix_dir_shard() -> std.bytes.Bytes fails { ShardError } {
+    let sb = sb_new("big", 1000000u32)
+    let st = IndexStats {
+        shards_written: 0u32,
+        files_total: 0u64,
+        files_indexed: 0u64,
+        files_skipped_large: 0u64,
+        files_skipped_binary: 0u64,
+        files_skipped_small: 0u64,
+        files_skipped_trigrams: 0u64,
+        raw_content_bytes: 0u64,
+        shard_bytes: 0u64,
+    }
+    // 18 * 18 * 18 = 5832 distinct 3-letter tokens >= PREFIX_DIR_MIN_TRIS (4096).
+    let buf = std.bytes.Bytes.with_capacity(24000u64)
+    for a: u64 in 0..18 {
+        for b: u64 in 0..18 {
+            for c: u64 in 0..18 {
+                buf.push_byte((97u64 + a).to_u8())
+                buf.push_byte((97u64 + b).to_u8())
+                buf.push_byte((97u64 + c).to_u8())
+                buf.push_byte(32u8)
+            }
+        }
+    }
+    let _ = sb_add_doc(mut sb, "all.txt", buf.view_of(), 0u8, mut st)
+    sb_finish(sb)?
+}
+
+test "regex pathological long-line prefix stays linear" {
+    // 64 KiB of repeated "ab" (32,768 prefix hits) with no trailing 'Z'.
+    let line64 = std.bytes.Bytes.with_capacity(65536u64)
+    for _i: u64 in 0..32768 {
+        line64.push_byte(97u8) // 'a'
+        line64.push_byte(98u8) // 'b'
+    }
+    let sc = nfa_scratch_new()
+
+    // Single-line prefix regex: ab\w*Z
+    let c1 = compile_pattern("ab\\w*Z", true)?
+    match c1 {
+        CompiledPattern.Regex { rx } => {
+            assert rx.prefix_lower.len() == 2u64
+            assert !rx.can_match_nl
+            let b = line64.view_of()
+            assert !nfa_match_in(rx, b, 0u64, b.len, 0u64, b.len, mut sc)
+            let out: Vec<u32> = Vec.new()
+            nfa_collect_lines(rx, b, 0u64, b.len, mut sc, mut out)
+            assert out.is_empty()
+
+            // Append a second matching line and verify line 2 is found.
+            let two = line64.clone()
+            two.push_byte(10u8)
+            two.push_str("xxabababZ")
+            let tb = two.view_of()
+            assert nfa_match_in(rx, tb, 0u64, tb.len, 0u64, tb.len, mut sc)
+            out.clear()
+            nfa_collect_lines(rx, tb, 0u64, tb.len, mut sc, mut out)
+            assert out.len() == 1u64
+            assert out[0u64] == 2u32
+        },
+        CompiledPattern.Literal { .. } => { assert false },
+    }
+
+    // Multiline prefix regex: ab[\s\S]*Z on same 64 KiB input
+    let c2 = compile_pattern("ab[\\s\\S]*Z", true)?
+    match c2 {
+        CompiledPattern.Regex { rx } => {
+            assert rx.prefix_lower.len() == 2u64
+            assert rx.can_match_nl
+            let b = line64.view_of()
+            assert !nfa_match_in(rx, b, 0u64, b.len, 0u64, b.len, mut sc)
+            let out: Vec<u32> = Vec.new()
+            nfa_collect_lines(rx, b, 0u64, b.len, mut sc, mut out)
+            assert out.is_empty()
+        },
+        CompiledPattern.Literal { .. } => { assert false },
+    }
+}
+
+test "regex quantifier bombs, chaining, depth, and trigram budget" {
+    // Chained quantifiers fail cleanly with RegexError.Syntax.
+    assert is_regex_syntax_err("a{6}{6}{6}{6}{6}{6}{6}{6}{6}{6}{6}{6}")
+    assert is_regex_syntax_err("a++++++++++++++++++++++++++++++++++++++++")
+    assert is_regex_syntax_err("a++")
+    assert is_regex_syntax_err("a**")
+    assert is_regex_syntax_err("a*+")
+    assert is_regex_syntax_err("a?+")
+    assert is_regex_syntax_err("a???")
+    assert is_regex_syntax_err("a{2}{3}")
+    assert is_regex_syntax_err("a+?+")
+
+    // Lazy modifiers and non-quantifier braces stay accepted.
+    assert (try compile_pattern("a??", true)).is_ok()
+    assert (try compile_pattern("a+?", true)).is_ok()
+    assert (try compile_pattern("a{2,4}?", true)).is_ok()
+    assert (try compile_pattern("a+{foo}", true)).is_ok()
+
+    // Parenthesized exponential repeat bomb rejected by compile_node cap before analyze_trigrams.
+    assert is_regex_complex_err("((((((a{6}){6}){6}){6}){6}){6})")
+    // Empty-body exponential repeat bomb rejected by compile_node step cap.
+    assert is_regex_complex_err("((((((?:){6}){6}){6}){6}){6}){6}")
+    // Excess parenthesis nesting depth rejected cleanly.
+    let deep = std.bytes.Bytes.new()
+    for _i: u64 in 0..70 { deep.push_byte(40u8) }
+    deep.push_byte(97u8)
+    for _i: u64 in 0..70 { deep.push_byte(41u8) }
+    let deep_s = deep.to_str()?
+    assert is_regex_complex_err(deep_s)
+
+    // Pattern that fits under 8,192 NFA instructions (2^11 = 2048) but exceeds
+    // analyze_trigrams' node budget cleanly falls back to TRI_ANY.
+    let mid = compile_pattern("(((((((((((a{2}){2}){2}){2}){2}){2}){2}){2}){2}){2}){2})", true)?
+    match mid {
+        CompiledPattern.Regex { rx } => {
+            let rk = rx.tri_expr.nodes[rx.tri_expr.root.to_u64()].kind
+            assert rk == TRI_ANY
+        },
+        CompiledPattern.Literal { .. } => { assert false },
+    }
+}
+
+test "regex multiline attribution and overlapping prefix" {
+    // Later-starting match must not drop earlier-starting active thread (non-prefix and prefix).
+    let l1 = collect_rx_lines("a[\\s\\S]*z|b", "a\nb\nz")?
+    assert l1.len() == 2u64
+    assert l1[0u64] == 1u32
+    assert l1[1u64] == 2u32
+
+    let l2 = collect_rx_lines("ab([\\s\\S]*z|c)", "ab\nabc\nz")?
+    assert l2.len() == 2u64
+    assert l2[0u64] == 1u32
+    assert l2[1u64] == 2u32
+
+    // Coalescing threads keep earliest starting line.
+    let l3 = collect_rx_lines("a[\\s\\S]*z", "a\na\nz")?
+    assert l3.len() == 1u64
+    assert l3[0u64] == 1u32
+
+    // BOL prefix with newline-capable \s still finds line 2 match after line 1 partial hit.
+    let l4 = collect_rx_lines("^func\\s+New[A-Z]\\w+", "func\nfunc NewFoo() {}\n")?
+    assert l4.len() == 1u64
+    assert l4[0u64] == 2u32
+
+    // Overlapping prefix hit: ababa5 with prefix "aba".
+    let l5 = collect_rx_lines("aba[0-9]", "ababa5")?
+    assert l5.len() == 1u64
+    assert l5[0u64] == 1u32
+
+    // BOS anchor does not match on line 2.
+    let l6 = collect_rx_lines("\\Afunc\\s+New", "x\nfunc New")?
+    assert l6.is_empty()
+}
+
+test "regex rejects unsupported RE2 syntax" {
+    // Unknown alphanumeric escapes outside character classes.
+    assert is_regex_syntax_err("\\x41")
+    assert is_regex_syntax_err("\\p{L}")
+    assert is_regex_syntax_err("\\P{L}")
+    assert is_regex_syntax_err("\\1")
+    assert is_regex_syntax_err("\\9")
+    assert is_regex_syntax_err("\\0")
+    assert is_regex_syntax_err("\\Qfoo\\E")
+    assert is_regex_syntax_err("\\E")
+    assert is_regex_syntax_err("\\u0041")
+
+    // Unsupported escapes inside character classes (including \b).
+    assert is_regex_syntax_err("[\\b]")
+    assert is_regex_syntax_err("[\\B]")
+    assert is_regex_syntax_err("[\\x41]")
+    assert is_regex_syntax_err("[\\1]")
+    assert is_regex_syntax_err("[\\p{L}]")
+
+    // Unsupported POSIX classes inside character classes.
+    assert is_regex_syntax_err("[[:alpha:]]")
+    assert is_regex_syntax_err("[^[:digit:]]")
+    assert is_regex_syntax_err("[a-z[:space:]_]")
+    assert is_regex_syntax_err("[[=a=]]")
+    assert is_regex_syntax_err("[[.ch.]]")
+
+    // Unsupported group flags.
+    assert is_regex_syntax_err("(?s)a.b")
+    assert is_regex_syntax_err("(?U)a+")
+    assert is_regex_syntax_err("(?P<name>a)")
+    assert is_regex_syntax_err("(?-m)^a")
+
+    // Valid punctuation escapes and non-POSIX brackets remain accepted.
+    assert (try compile_pattern("\\.\\\\\\(\\)\\[\\]\\{\\}\\-", true)).is_ok()
+    assert (try compile_pattern("[\\d\\n\\r\\t\\-]", true)).is_ok()
+    assert (try compile_pattern("[[:]", true)).is_ok()
+    assert (try compile_pattern("[:a]", true)).is_ok()
+}
+
+test "lazy validation shard corruption negative controls" {
+    let good = make_prefix_dir_shard()?
+    let hdr = validate_shard(good.view_of())?
+    let sec = hdr.content_tri
+    assert sec.has_prefix_dir == 1u32
+    assert sec.tri_count >= 4096u32
+
+    // Choose an existing interior key and its bucket.
+    let mid_idx = (sec.tri_count / 2u32).to_u64()
+    let mid_key = std.bytes.load_u32_le(good.view_of(), sec.keys_off + mid_idx * 4u64)
+    let bucket = (mid_key >> 8u32).to_u64()
+
+    // 1a. Bad interior prefix-dir bucket: blo > bhi.
+    let bad_b1 = good.clone()
+    let b_at = sec.prefix_dir_off + bucket * 4u64
+    bad_b1.put_u32_le(b_at, sec.tri_count)
+    bad_b1.put_u32_le(b_at + 4u64, 1u32)
+    assert is_shard_err(bad_b1.view_of())
+    let lh1 = validate_shard_opts(bad_b1.view_of(), false)?
+    assert (try lookup_trigram(bad_b1.view_of(), lh1.content_tri, mid_key)).is_err()
+
+    // 1b. Bad interior prefix-dir bucket: bhi > tri_count.
+    let bad_b2 = good.clone()
+    bad_b2.put_u32_le(b_at + 4u64, sec.tri_count + 10u32)
+    assert is_shard_err(bad_b2.view_of())
+    let lh2 = validate_shard_opts(bad_b2.view_of(), false)?
+    assert (try lookup_trigram(bad_b2.view_of(), lh2.content_tri, mid_key)).is_err()
+
+    // 2a. Interior posting offset > postings_len.
+    let bad_po1 = good.clone()
+    let p_at = sec.posting_offs_off + mid_idx * 4u64
+    bad_po1.put_u32_le(p_at + 4u64, (sec.postings_len + 100u64).to_u32())
+    assert is_shard_err(bad_po1.view_of())
+    let lh3 = validate_shard_opts(bad_po1.view_of(), false)?
+    assert (try lookup_trigram(bad_po1.view_of(), lh3.content_tri, mid_key)).is_err()
+
+    // 2b. Interior posting offset ps > pe (within postings_len).
+    let bad_po2 = good.clone()
+    let ps = std.bytes.load_u32_le(good.view_of(), p_at)
+    bad_po2.put_u32_le(p_at, ps + 1u32)
+    bad_po2.put_u32_le(p_at + 4u64, ps)
+    assert is_shard_err(bad_po2.view_of())
+    let lh4 = validate_shard_opts(bad_po2.view_of(), false)?
+    assert (try lookup_trigram(bad_po2.view_of(), lh4.content_tri, mid_key)).is_err()
+
+    // 3. Unsorted keys: use small sample shard (no prefix dir) and swap/invert keys.
+    let small = make_sample_shard()?
+    let sh = validate_shard(small.view_of())?
+    let ssec = sh.content_tri
+    assert ssec.has_prefix_dir == 0u32
+    assert ssec.tri_count >= 4u32
+    let bad_k = small.clone()
+    let m0 = (ssec.tri_count / 2u32).to_u64()
+    let k_lo = std.bytes.load_u32_le(small.view_of(), ssec.keys_off)
+    let k_hi = std.bytes.load_u32_le(small.view_of(), ssec.keys_off + (ssec.tri_count.to_u64() - 1u64) * 4u64)
+    // Put k_hi at m0 and k_lo at the right-half midpoint so binary search for (k_hi + 1) observes inversion.
+    let m1 = (m0 + 1u64) + ((ssec.tri_count.to_u64() - (m0 + 1u64)) >> 1u64)
+    bad_k.put_u32_le(ssec.keys_off + m0 * 4u64, k_hi - 1u32)
+    bad_k.put_u32_le(ssec.keys_off + m1 * 4u64, k_lo)
+    assert is_shard_err(bad_k.view_of())
+    let lh5 = validate_shard_opts(bad_k.view_of(), false)?
+    assert (try lookup_trigram(bad_k.view_of(), lh5.content_tri, k_hi)).is_err()
+
+    // Out-of-range key (> MAX_TRIGRAM) caught on lazy lookup as well.
+    let bad_kr = small.clone()
+    bad_kr.put_u32_le(ssec.keys_off + m0 * 4u64, MAX_TRIGRAM + 1u32)
+    assert is_shard_err(bad_kr.view_of())
+    let lh6 = validate_shard_opts(bad_kr.view_of(), false)?
+    assert (try lookup_trigram(bad_kr.view_of(), lh6.content_tri, k_lo)).is_err()
+}
+
+test "query parser rejects malformed syntax and excessive depth" {
+    assert is_query_err("()")
+    assert is_query_err("(   )")
+    assert is_query_err("a or )")
+    assert is_query_err("(a or )")
+    assert is_query_err("or a")
+    assert is_query_err("a or or b")
+    assert is_query_err("a or")
+    assert is_query_err("a AND")
+    assert is_query_err("AND a")
+    assert is_query_err("a AND OR b")
+    assert is_query_err("-case:yes")
+    assert is_query_err("--case:no")
+    assert is_query_err("-(case:yes)")
+    assert is_query_err("-(case:no foo)")
+
+    // Deep parentheses nesting rejected cleanly.
+    let dp = std.bytes.Bytes.new()
+    for _i: u64 in 0..70 { dp.push_byte(40u8) }
+    dp.push_byte(97u8)
+    for _i: u64 in 0..70 { dp.push_byte(41u8) }
+    let dp_s = dp.to_str()?
+    assert is_query_err(dp_s)
+
+    // Deep negation chain rejected cleanly.
+    let dn = std.bytes.Bytes.new()
+    for _i: u64 in 0..70 { dn.push_byte(45u8) }
+    dn.push_byte(97u8)
+    let dn_s = dn.to_str()?
+    assert is_query_err(dn_s)
+
+    // Valid queries remain accepted.
+    assert (try parse_query("case:yes foo")).is_ok()
+    assert (try parse_query("a AND b")).is_ok()
+    assert (try parse_query("(a or b) -c")).is_ok()
+}
+
+test "shard limit clamping and repo basename disambiguation" {
+    assert clamp_shard_limit(0u64) == 0u64
+    assert clamp_shard_limit(104857600u64) == 104857600u64
+    assert clamp_shard_limit(MAX_SHARD_LIMIT) == MAX_SHARD_LIMIT
+    assert clamp_shard_limit(4294967296u64) == MAX_SHARD_LIMIT
+    assert clamp_shard_limit(std.u64.MAX) == MAX_SHARD_LIMIT
+
+    let r1: [str; 2] = ["x/foo", "y/foo"]
+    let n1 = disambiguate_repo_names(r1[0..2])
+    assert n1.len() == 2u64
+    assert n1[0u64] == "foo"
+    assert n1[1u64] == "foo_2"
+
+    let r2: [str; 3] = ["x/foo", "z/foo_2", "y/foo"]
+    let n2 = disambiguate_repo_names(r2[0..3])
+    assert n2[0u64] == "foo"
+    assert n2[1u64] == "foo_2"
+    assert n2[2u64] == "foo_3"
+
+    let r3: [str; 4] = ["/", ".", "..", ""]
+    let n3 = disambiguate_repo_names(r3[0..4])
+    assert n3[0u64] == "repo"
+    assert n3[1u64] == "repo_2"
+    assert n3[2u64] == "repo_3"
+    assert n3[3u64] == "repo_4"
+}

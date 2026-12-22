@@ -1,0 +1,321 @@
+namespace url_bench
+
+const CHUNK_BYTES: u64 = 65_536
+const FNV_OFFSET: u64 = 0xcbf29ce484222325
+const FNV_PRIME: u64 = 0x00000100000001b3
+
+struct Hashes {
+    count: u64,
+    scheme: u64,
+    user: u64,
+    pass: u64,
+    host: u64,
+    port: u64,
+    path: u64,
+    query: u64,
+    frag: u64,
+    errs: u64,
+}
+
+fn empty_hashes() -> Hashes {
+    Hashes {
+        count: 0,
+        scheme: FNV_OFFSET,
+        user: FNV_OFFSET,
+        pass: FNV_OFFSET,
+        host: FNV_OFFSET,
+        port: FNV_OFFSET,
+        path: FNV_OFFSET,
+        query: FNV_OFFSET,
+        frag: FNV_OFFSET,
+        errs: 0,
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn mix_u64(h: u64, v: u64) -> u64 {
+    (h ^ v) * FNV_PRIME
+}
+
+/// Length-framed 64-bit FNV-1a update over raw bytes so component boundaries cannot collide.
+@inline
+@overflow(wrap)
+priv fn fnv_bytes(h0: u64, bs: [u8]) -> u64 {
+    let n: u64 = bs.len()
+    let h: u64 = (h0 ^ n) * FNV_PRIME
+    for i in 0u64..n {
+        h = (h ^ bs[i].to_u64()) * FNV_PRIME
+    }
+    h
+}
+
+@inline
+@overflow(wrap)
+priv fn fnv_empty(h0: u64) -> u64 {
+    h0 * FNV_PRIME
+}
+
+@inline
+@overflow(wrap)
+priv fn fnv_opt_str(h0: u64, opt: Option<str>) -> u64 {
+    if opt is .Some(s) {
+        let bs: [u8] = s
+        fnv_bytes(h0, bs)
+    } else {
+        fnv_empty(h0)
+    }
+}
+
+@inline
+priv fn is_default_port(scheme: str, p: u16) -> bool {
+    (p == 80 && (scheme == "http" || scheme == "ws"))
+        || (p == 443 && (scheme == "https" || scheme == "wss"))
+        || (p == 21 && scheme == "ftp")
+}
+
+@inline
+@overflow(wrap)
+priv fn fnv_port(h0: u64, p: u16) -> u64 {
+    let buf: [u8; 5] = [0, 0, 0, 0, 0]
+    let v: u16 = p
+    let start: u64 = 5
+    while true {
+        start = start - 1
+        buf[start] = (48u16 + (v % 10)).to_u8()
+        v = v / 10
+        if v == 0 {
+            break
+        }
+    }
+    fnv_bytes(h0, buf[start..5])
+}
+
+@inline
+@overflow(wrap)
+priv fn hash_url(line: str, mut h: Hashes) fails { std.Malformed } {
+    let u: std.url.Url = std.url.parse(line)?
+    // Canonicalize across std.url (RFC 3986) and ada-url (WHATWG):
+    // bare scheme (no ':'), split userinfo into username/password, lowercase hostname,
+    // ASCII decimal non-default port (omitting http/ws:80, https/wss:443, ftp:21),
+    // path ('/' for empty http/https authority path), bare query (no '?'), bare fragment (no '#').
+    let scheme_bs: [u8] = u.scheme
+    h.scheme = fnv_bytes(h.scheme, scheme_bs)
+
+    let ui_bs: [u8] = u.userinfo
+    let ui_len: u64 = ui_bs.len()
+    if ui_len == 0 {
+        h.user = fnv_empty(h.user)
+        h.pass = fnv_empty(h.pass)
+    } else {
+        let colon: u64 = std.bytes.find_byte(ui_bs, 0, ui_len, ':')
+        if colon < ui_len {
+            h.user = fnv_bytes(h.user, ui_bs[0..colon])
+            h.pass = fnv_bytes(h.pass, ui_bs[colon + 1..ui_len])
+        } else {
+            h.user = fnv_bytes(h.user, ui_bs)
+            h.pass = fnv_empty(h.pass)
+        }
+    }
+
+    let host_bs: [u8] = u.host
+    h.host = fnv_bytes(h.host, host_bs)
+
+    if u.port is .Some(p) {
+        if is_default_port(u.scheme, p) {
+            h.port = fnv_empty(h.port)
+        } else {
+            h.port = fnv_port(h.port, p)
+        }
+    } else {
+        h.port = fnv_empty(h.port)
+    }
+
+    let path_bs: [u8] = u.path
+    h.path = fnv_bytes(h.path, path_bs)
+    h.query = fnv_opt_str(h.query, u.query)
+    h.frag = fnv_opt_str(h.frag, u.fragment)
+    h.count = h.count + 1
+}
+
+@overflow(wrap)
+priv fn parse_str(data: str, mut hashes: Hashes) {
+    let bs: [u8] = data
+    let n: u64 = bs.len()
+    let at: u64 = 0
+    while at < n {
+        let nl: u64 = std.bytes.find_byte(bs, at, n, '\n')
+        if nl > at {
+            let end: u64 = if bs[nl - 1] == '\r' { nl - 1 } else { nl }
+            if end > at {
+                try {
+                    hash_url(data[at..end], mut hashes)?
+                } catch {
+                    std.Malformed { .. } => {
+                        hashes.errs = hashes.errs + 1
+                    }
+                }
+            }
+        }
+        at = if nl == n { n } else { nl + 1 }
+    }
+}
+
+priv fn parse_chunked(bs: [u8], mut hashes: Hashes) fails { std.Malformed } {
+    let n: u64 = bs.len()
+    let pos: u64 = 0
+    while pos < n {
+        let target: u64 = if pos + CHUNK_BYTES < n { pos + CHUNK_BYTES } else { n }
+        let hi: u64 = std.bytes.find_byte(bs, target, n, '\n')
+        let end: u64 = if hi < n { hi + 1 } else { n }
+        let chunk: str = std.bytes.to_str(bs[pos..end])?
+        parse_str(chunk, mut hashes)
+        pos = end
+    }
+}
+
+@overflow(wrap)
+priv fn combined_hash(h: Hashes) -> u64 {
+    let c: u64 = FNV_OFFSET
+    c = mix_u64(c, h.count)
+    c = mix_u64(c, h.scheme)
+    c = mix_u64(c, h.user)
+    c = mix_u64(c, h.pass)
+    c = mix_u64(c, h.host)
+    c = mix_u64(c, h.port)
+    c = mix_u64(c, h.path)
+    c = mix_u64(c, h.query)
+    mix_u64(c, h.frag)
+}
+
+pub fn run(path: str, use_read_text: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let hashes: Hashes = empty_hashes()
+
+    if use_read_text {
+        // Note: `Fs.read_text` in 0.0.12 reads into `Bytes` then copies into a second `str`.
+        try {
+            let data: str = std.sys.Fs.read_text(path)?
+            parse_str(data, mut hashes)
+        } catch {
+            std.sys.IoError { kind, path: p } => {
+                std.sys.Stdio.eprintln("url_bench: $p: $kind")
+                return 1
+            },
+            std.Malformed { at } => {
+                std.sys.Stdio.eprintln("url_bench: invalid utf-8 at $at")
+                return 1
+            }
+        }
+    } else {
+        // Read file once into a single `Bytes` buffer, then UTF-8 validate & borrow 64 KiB
+        // line-aligned `str` chunks (avoids `Fs.read_text`'s full-file second allocation).
+        let raw: std.bytes.Bytes = std.bytes.Bytes.new()
+        try {
+            std.sys.Fs.read_into(path, mut raw)?
+        } catch {
+            std.sys.IoError { kind, path: p } => {
+                std.sys.Stdio.eprintln("url_bench: $p: $kind")
+                return 1
+            }
+        }
+        try {
+            parse_chunked(raw, mut hashes)?
+        } catch {
+            std.Malformed { at } => {
+                std.sys.Stdio.eprintln("url_bench: invalid utf-8 at $at")
+                return 1
+            }
+        }
+    }
+
+    if hashes.errs != 0 {
+        std.sys.Stdio.eprintln("url_bench: ${hashes.errs} parse errors")
+        return 1
+    }
+    let ch: str = std.text.fmt_hex_u64(combined_hash(hashes), 16)
+    let sc: str = std.text.fmt_hex_u64(hashes.scheme, 16)
+    let us: str = std.text.fmt_hex_u64(hashes.user, 16)
+    let pa: str = std.text.fmt_hex_u64(hashes.pass, 16)
+    let ho: str = std.text.fmt_hex_u64(hashes.host, 16)
+    let po: str = std.text.fmt_hex_u64(hashes.port, 16)
+    let pt: str = std.text.fmt_hex_u64(hashes.path, 16)
+    let qu: str = std.text.fmt_hex_u64(hashes.query, 16)
+    let fr: str = std.text.fmt_hex_u64(hashes.frag, 16)
+    let out: str = "count=${hashes.count} hash=$ch scheme=$sc user=$us pass=$pa host=$ho port=$po path=$pt query=$qu frag=$fr\n"
+    try {
+        std.sys.Stdio.write_out(out)?
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            std.sys.Stdio.eprintln("url_bench: $p: $kind")
+            return 1
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let .Some(a0) = std.sys.Env.arg(0) else {
+            std.sys.Stdio.eprintln("usage: url_bench [--read-text] <file>")
+            return 2
+        }
+        if a0 == "--read-text" {
+            let .Some(path) = std.sys.Env.arg(1) else {
+                std.sys.Stdio.eprintln("usage: url_bench [--read-text] <file>")
+                return 2
+            }
+            run(path, true)
+        } else {
+            run(a0, false)
+        }
+    }
+}
+
+test "component hashes distinguish values and normalize defaults" {
+    let h1: Hashes = empty_hashes()
+    parse_str("http://example.com\n", mut h1)
+    let h2: Hashes = empty_hashes()
+    parse_str("HTTP://EXAMPLE.COM:80/\n", mut h2)
+    assert(h1.errs == 0 && h2.errs == 0)
+    assert(h1.count == 1 && h2.count == 1)
+    assert(combined_hash(h1) == combined_hash(h2))
+
+    // Equal-length different host/path/query/fragment/userinfo must produce distinct digests.
+    let base: Hashes = empty_hashes()
+    parse_str("https://alice:pw1@example.com:8443/ab?k=1#top\n", mut base)
+    let diff_host: Hashes = empty_hashes()
+    parse_str("https://alice:pw1@examplf.com:8443/ab?k=1#top\n", mut diff_host)
+    let diff_user: Hashes = empty_hashes()
+    parse_str("https://alica:pw1@example.com:8443/ab?k=1#top\n", mut diff_user)
+    let diff_pass: Hashes = empty_hashes()
+    parse_str("https://alice:pw2@example.com:8443/ab?k=1#top\n", mut diff_pass)
+    let diff_port: Hashes = empty_hashes()
+    parse_str("https://alice:pw1@example.com:8444/ab?k=1#top\n", mut diff_port)
+    let diff_path: Hashes = empty_hashes()
+    parse_str("https://alice:pw1@example.com:8443/ac?k=1#top\n", mut diff_path)
+    let diff_query: Hashes = empty_hashes()
+    parse_str("https://alice:pw1@example.com:8443/ab?k=2#top\n", mut diff_query)
+    let diff_frag: Hashes = empty_hashes()
+    parse_str("https://alice:pw1@example.com:8443/ab?k=1#bot\n", mut diff_frag)
+    assert(base.host != diff_host.host)
+    assert(base.user != diff_user.user)
+    assert(base.pass != diff_pass.pass)
+    assert(base.port != diff_port.port)
+    assert(base.path != diff_path.path)
+    assert(base.query != diff_query.query)
+    assert(base.frag != diff_frag.frag)
+
+    // Length framing prevents boundary ambiguity across adjacent lines.
+    let split_a: Hashes = empty_hashes()
+    parse_str("https://example.com/a\nhttps://example.com/bc\n", mut split_a)
+    let split_b: Hashes = empty_hashes()
+    parse_str("https://example.com/ab\nhttps://example.com/c\n", mut split_b)
+    assert(split_a.path != split_b.path)
+
+    // Explicit default ports hash the same as omitted ports; empty query/frag match absent.
+    let def_a: Hashes = empty_hashes()
+    parse_str("https://example.com:443/?#\n", mut def_a)
+    let def_b: Hashes = empty_hashes()
+    parse_str("https://example.com/\n", mut def_b)
+    assert(combined_hash(def_a) == combined_hash(def_b))
+}

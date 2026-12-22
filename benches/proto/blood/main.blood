@@ -1,0 +1,911 @@
+/// Protobuf benchmark harness for `pkg/proto` (canonical proto3 wire format, zero `unsafe`).
+///
+/// Subcommands:
+///   dump <count> <out_path>             Generate realistic LogBatch, write raw wire bytes (`-` for stdout).
+///   dump-long <count> <out_path>        Generate long-string (32-69 B, 0% SSO) LogBatch, write raw wire bytes.
+///   hash <path>                         Print file length and 64-hex BLAKE3 digest.
+///   verify <path>                       Decode, fold full every-byte field checksum, re-encode, verify byte equality.
+///   decode <path> <iters>               Decode `LogBatch` `iters` times (fresh allocation per iter).
+///   encode <count> <iters>              Build `LogBatch` once, encode `iters` times into a reused `proto.Writer`.
+///   encode-fresh <count> <iters>        Build `LogBatch` once, encode `iters` times into a fresh `proto.Writer`.
+///   encode-long <count> <iters>         Build long-string `LogBatch` once, encode `iters` times into a reused `proto.Writer`.
+///   roundtrip <path> <iters>            Decode + re-encode `LogBatch` `iters` times, verifying byte equality on final iter.
+namespace proto_bench;
+
+pub const SEED: u64 = 0x5052_4f54_4f5f_4231u64;
+pub const SEED_LONG: u64 = 0x5052_4f54_4f5f_4c31u64;
+pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325u64;
+
+@derive(std.Default)
+pub struct Source {
+    service: str = ""
+    host: str = ""
+    pid: i32 = 0i32
+    port: u32 = 0u32
+    r#region: str = ""
+    unknown: proto.UnknownFields = proto.UnknownFields.empty()
+}
+
+@derive(std.Default)
+pub struct KeyValue {
+    key: str = ""
+    value: str = ""
+    num_value: i64 = 0i64
+    is_sensitive: bool = false
+    unknown: proto.UnknownFields = proto.UnknownFields.empty()
+}
+
+@derive(std.Default)
+pub struct LogRecord {
+    seq_id: u64 = 0u64
+    timestamp_ns: u64 = 0u64
+    clock_delta_ns: i64 = 0i64
+    trace_id_hi: u64 = 0u64
+    trace_id_lo: u64 = 0u64
+    flags: u32 = 0u32
+    severity: i32 = 0i32
+    status_code: i32 = 0i32
+    sampled: bool = false
+    logger: str = ""
+    message: str = ""
+    payload: Vec<u8> = []
+    buckets: Vec<i32> = []
+    metrics: Vec<f64> = []
+    source: Option<Source> = .None
+    attrs: Vec<KeyValue> = []
+    tags: Vec<str> = []
+    unknown: proto.UnknownFields = proto.UnknownFields.empty()
+}
+
+@derive(std.Default)
+pub struct LogBatch {
+    batch_id: u64 = 0u64
+    collector: str = ""
+    records: Vec<LogRecord> = []
+    unknown: proto.UnknownFields = proto.UnknownFields.empty()
+}
+
+// ── Codec (matches pkg/proto_gen shape: encoded_len + write_message_header + write + merge) ─
+
+@inline(always)
+fn Source.encoded_len(m: Source) -> u64 {
+    let n: u64 = 0u64
+    if m.service.len() != 0u64 { n += 1u64 + proto.size_varint(m.service.len()) + m.service.len() }
+    if m.host.len() != 0u64 { n += 1u64 + proto.size_varint(m.host.len()) + m.host.len() }
+    if m.pid != 0i32 { n += 1u64 + proto.size_i32(m.pid) }
+    if m.port != 0u32 { n += 1u64 + proto.size_varint(m.port.to_u64()) }
+    if m.r#region.len() != 0u64 { n += 1u64 + proto.size_varint(m.r#region.len()) + m.r#region.len() }
+    n + m.unknown.len()
+}
+
+@inline(always)
+fn Source.write(m: Source, mut w: proto.Writer) {
+    w.string(1, m.service)
+    w.string(2, m.host)
+    w.int32(3, m.pid)
+    w.uint32(4, m.port)
+    w.string(5, m.r#region)
+    w.unknown_fields(m.unknown)
+}
+
+@inline(always)
+fn Source.merge_into(mut out: Source, mut r: proto.Reader, data: [u8]) fails { proto.Error } {
+    while r.next(data)? is .Some(f) {
+        match f.number() {
+            1u32 => out.service = r.string(data, f)?,
+            2u32 => out.host = r.string(data, f)?,
+            3u32 => out.pid = r.int32(data, f)?,
+            4u32 => out.port = r.uint32(data, f)?,
+            5u32 => out.r#region = r.string(data, f)?,
+            _ => r.keep_unknown(data, f, mut out.unknown)?,
+        }
+    }
+}
+
+@inline(always)
+fn KeyValue.encoded_len(m: KeyValue) -> u64 {
+    let n: u64 = 0u64
+    if m.key.len() != 0u64 { n += 1u64 + proto.size_varint(m.key.len()) + m.key.len() }
+    if m.value.len() != 0u64 { n += 1u64 + proto.size_varint(m.value.len()) + m.value.len() }
+    if m.num_value != 0i64 { n += 1u64 + proto.size_varint(m.num_value.to_u64()) }
+    if m.is_sensitive { n += 2u64 }
+    n + m.unknown.len()
+}
+
+@inline(always)
+fn KeyValue.write(m: KeyValue, mut w: proto.Writer) {
+    w.string(1, m.key)
+    w.string(2, m.value)
+    w.int64(3, m.num_value)
+    w.bool(4, m.is_sensitive)
+    w.unknown_fields(m.unknown)
+}
+
+@inline(always)
+fn KeyValue.merge_into(mut out: KeyValue, mut r: proto.Reader, data: [u8]) fails { proto.Error } {
+    while r.next(data)? is .Some(f) {
+        match f.number() {
+            1u32 => out.key = r.string(data, f)?,
+            2u32 => out.value = r.string(data, f)?,
+            3u32 => out.num_value = r.int64(data, f)?,
+            4u32 => out.is_sensitive = r.bool(data, f)?,
+            _ => r.keep_unknown(data, f, mut out.unknown)?,
+        }
+    }
+}
+
+fn LogRecord.encoded_len(m: LogRecord) -> u64 {
+    let n: u64 = 0u64
+    if m.seq_id != 0u64 { n += 1u64 + proto.size_varint(m.seq_id) }
+    if m.timestamp_ns != 0u64 { n += 1u64 + proto.size_varint(m.timestamp_ns) }
+    if m.clock_delta_ns != 0i64 { n += 1u64 + proto.size_sint64(m.clock_delta_ns) }
+    if m.trace_id_hi != 0u64 { n += 9u64 }
+    if m.trace_id_lo != 0u64 { n += 9u64 }
+    if m.flags != 0u32 { n += 5u64 }
+    if m.severity != 0i32 { n += 1u64 + proto.size_i32(m.severity) }
+    if m.status_code != 0i32 { n += 1u64 + proto.size_i32(m.status_code) }
+    if m.sampled { n += 2u64 }
+    if m.logger.len() != 0u64 { n += 1u64 + proto.size_varint(m.logger.len()) + m.logger.len() }
+    if m.message.len() != 0u64 { n += 1u64 + proto.size_varint(m.message.len()) + m.message.len() }
+    if m.payload.len() != 0u64 { n += 1u64 + proto.size_varint(m.payload.len()) + m.payload.len() }
+    if m.buckets.len() != 0u64 {
+        let ps: u64 = 0u64
+        for v in m.buckets { ps += proto.size_i32(v) }
+        n += 1u64 + proto.size_varint(ps) + ps
+    }
+    if m.metrics.len() != 0u64 {
+        let ps: u64 = m.metrics.len() * 8u64
+        n += 1u64 + proto.size_varint(ps) + ps
+    }
+    if m.source is .Some(s) {
+        let sl: u64 = Source.encoded_len(s)
+        n += 1u64 + proto.size_varint(sl) + sl
+    }
+    for i in 0..m.attrs.len() {
+        let al: u64 = KeyValue.encoded_len(m.attrs[i])
+        n += 2u64 + proto.size_varint(al) + al
+    }
+    for i in 0..m.tags.len() {
+        let tl: u64 = m.tags[i].len()
+        n += 2u64 + proto.size_varint(tl) + tl
+    }
+    n + m.unknown.len()
+}
+
+fn LogRecord.write(m: LogRecord, mut w: proto.Writer) {
+    w.uint64(1, m.seq_id)
+    w.uint64(2, m.timestamp_ns)
+    w.sint64(3, m.clock_delta_ns)
+    w.fixed64(4, m.trace_id_hi)
+    w.fixed64(5, m.trace_id_lo)
+    w.fixed32(6, m.flags)
+    w.enum_i32(7, m.severity)
+    w.int32(8, m.status_code)
+    w.bool(9, m.sampled)
+    w.string(10, m.logger)
+    w.string(11, m.message)
+    w.bytes(12, m.payload.view_of())
+    w.packed_int32(13, m.buckets.view_of())
+    w.packed_double(14, m.metrics.view_of())
+    if m.source is .Some(s) {
+        w.write_message_header(15, Source.encoded_len(s))
+        Source.write(s, mut w)
+    }
+    for i in 0..m.attrs.len() {
+        w.write_message_header(16, KeyValue.encoded_len(m.attrs[i]))
+        KeyValue.write(m.attrs[i], mut w)
+    }
+    for i in 0..m.tags.len() {
+        w.present_string(17, m.tags[i])
+    }
+    w.unknown_fields(m.unknown)
+}
+
+fn LogRecord.merge_into(mut out: LogRecord, mut r: proto.Reader, data: [u8]) fails { proto.Error } {
+    while r.next(data)? is .Some(f) {
+        match f.number() {
+            1u32 => out.seq_id = r.uint64(data, f)?,
+            2u32 => out.timestamp_ns = r.uint64(data, f)?,
+            3u32 => out.clock_delta_ns = r.sint64(data, f)?,
+            4u32 => out.trace_id_hi = r.fixed64(data, f)?,
+            5u32 => out.trace_id_lo = r.fixed64(data, f)?,
+            6u32 => out.flags = r.fixed32(data, f)?,
+            7u32 => out.severity = r.enum_i32(data, f)?,
+            8u32 => out.status_code = r.int32(data, f)?,
+            9u32 => out.sampled = r.bool(data, f)?,
+            10u32 => out.logger = r.string(data, f)?,
+            11u32 => out.message = r.string(data, f)?,
+            12u32 => out.payload = r.bytes(data, f)?,
+            13u32 => r.read_repeated_int32(data, f, mut out.buckets)?,
+            14u32 => r.read_repeated_double(data, f, mut out.metrics)?,
+            15u32 => {
+                let sub = r.child(data, f)?
+                let prev: Option<Source> = std.mem.take(mut out.source)
+                let s: Source = match move prev {
+                    .Some(base) => base,
+                    .None => Source {},
+                }
+                Source.merge_into(mut s, mut sub, data)?
+                out.source = .Some(move s)
+            },
+            16u32 => {
+                let sub = r.child(data, f)?
+                let kv: KeyValue = KeyValue {}
+                KeyValue.merge_into(mut kv, mut sub, data)?
+                out.attrs.push(move kv)
+            },
+            17u32 => {
+                let s: str = r.string(data, f)?
+                out.tags.push(move s)
+            },
+            _ => r.keep_unknown(data, f, mut out.unknown)?,
+        }
+    }
+}
+
+fn LogBatch.encoded_len(m: LogBatch) -> u64 {
+    let n: u64 = 0u64
+    if m.batch_id != 0u64 { n += 1u64 + proto.size_varint(m.batch_id) }
+    if m.collector.len() != 0u64 { n += 1u64 + proto.size_varint(m.collector.len()) + m.collector.len() }
+    for i in 0..m.records.len() {
+        let rl: u64 = LogRecord.encoded_len(m.records[i])
+        n += 1u64 + proto.size_varint(rl) + rl
+    }
+    n + m.unknown.len()
+}
+
+fn LogBatch.write(m: LogBatch, mut w: proto.Writer) {
+    w.uint64(1, m.batch_id)
+    w.string(2, m.collector)
+    for i in 0..m.records.len() {
+        w.write_message_header(3, LogRecord.encoded_len(m.records[i]))
+        LogRecord.write(m.records[i], mut w)
+    }
+    w.unknown_fields(m.unknown)
+}
+
+fn LogBatch.encode(m: LogBatch) -> Vec<u8> {
+    let w = proto.Writer.with_capacity(LogBatch.encoded_len(m))
+    LogBatch.write(m, mut w)
+    w.finish()
+}
+
+fn batch_options(len: u64) -> proto.Options {
+    let std_opts = proto.Options.standard()
+    let cap: u64 = if len > std_opts.max_message_bytes { len } else { std_opts.max_message_bytes }
+    proto.Options {
+        max_message_bytes: cap,
+        max_depth: 100u64,
+        max_fields: 1_048_576u64,
+        max_unknown_bytes: 4_194_304u64,
+        discard_unknown: false,
+    }
+}
+
+fn LogBatch.decode(data: [u8]) -> LogBatch fails { proto.Error } {
+    let out: LogBatch = LogBatch {}
+    let r = proto.Reader.new(data, batch_options(data.len()))?
+    while r.next(data)? is .Some(f) {
+        match f.number() {
+            1u32 => out.batch_id = r.uint64(data, f)?,
+            2u32 => out.collector = r.string(data, f)?,
+            3u32 => {
+                let sub = r.child(data, f)?
+                let rec: LogRecord = LogRecord {}
+                LogRecord.merge_into(mut rec, mut sub, data)?
+                out.records.push(move rec)
+            },
+            _ => r.keep_unknown(data, f, mut out.unknown)?,
+        }
+    }
+    out
+}
+
+// ── Deterministic generator (SplitMix64) ────────────────────────────────────────────────────
+
+@inline(always)
+@overflow(wrap)
+fn next_u64(mut state: u64) -> u64 {
+    state = state + 0x9e37_79b9_7f4a_7c15u64
+    let z: u64 = state
+    z = (z ^ (z >> 30u64)) * 0xbf58_476d_1ce4_e5b9u64
+    z = (z ^ (z >> 27u64)) * 0x94d0_49bb_1331_11ebu64
+    z ^ (z >> 31u64)
+}
+
+/// Materializes an owned copy matching `Reader.string` (inline SSO for `<= 23` bytes, distinct
+/// heap allocation for `>= 24` bytes) so `encode` does not alias `.rodata` string literals.
+fn own_str(s: str) -> str {
+    let bs: [u8] = s
+    if bs.len == 0u64 { return "" }
+    std.bytes.to_str(bs) catch { std.Malformed { at: _ } => s.clone() }
+}
+
+fn pick_service(idx: u64, long_mode: bool) -> str {
+    if long_mode {
+        match idx & 3u64 {
+            0u64 => own_str("prod.edge.telemetry-gateway-service-v2"),
+            1u64 => own_str("prod.core.authentication-verifier-svc"),
+            2u64 => own_str("prod.fin.billing-ledger-processor-v3"),
+            _ => own_str("prod.data.stream-ingestion-pipeline-v4"),
+        }
+    } else {
+        match idx & 7u64 {
+            0u64 => own_str("gateway"),
+            1u64 => own_str("auth-svc"),
+            2u64 => own_str("billing"),
+            3u64 => own_str("ingest-v2"),
+            4u64 => own_str("search"),
+            5u64 => own_str("indexer"),
+            6u64 => own_str("notify"),
+            _ => own_str("scheduler"),
+        }
+    }
+}
+
+fn pick_host(idx: u64, long_mode: bool) -> str {
+    if long_mode {
+        match idx & 3u64 {
+            0u64 => own_str("compute-worker-001.az-a.us-east-1.internal.example"),
+            1u64 => own_str("compute-worker-002.az-b.us-west-2.internal.example"),
+            2u64 => own_str("compute-worker-003.az-c.eu-west-1.internal.example"),
+            _ => own_str("compute-worker-004.az-a.ap-northeast-1.example"),
+        }
+    } else {
+        match idx & 7u64 {
+            0u64 => own_str("node-01.us-east"),
+            1u64 => own_str("node-02.us-east"),
+            2u64 => own_str("node-03.us-west"),
+            3u64 => own_str("node-04.eu-west"),
+            4u64 => own_str("node-05.eu-cent"),
+            5u64 => own_str("node-06.ap-east"),
+            6u64 => own_str("node-07.ap-south"),
+            _ => own_str("node-08.sa-east"),
+        }
+    }
+}
+
+fn pick_region(idx: u64, long_mode: bool) -> str {
+    if long_mode {
+        match idx & 3u64 {
+            0u64 => own_str("cloud-region-north-america-us-east-1a"),
+            1u64 => own_str("cloud-region-north-america-us-west-2b"),
+            2u64 => own_str("cloud-region-europe-central-eu-west-1c"),
+            _ => own_str("cloud-region-asia-pacific-ap-northeast-1"),
+        }
+    } else {
+        match idx & 3u64 {
+            0u64 => own_str("us-east-1"),
+            1u64 => own_str("us-west-2"),
+            2u64 => own_str("eu-west-1"),
+            _ => own_str("ap-northeast-1"),
+        }
+    }
+}
+
+fn pick_logger(idx: u64, long_mode: bool) -> str {
+    if long_mode {
+        match idx & 3u64 {
+            0u64 => own_str("org.telemetry.http.server.request_handler"),
+            1u64 => own_str("org.telemetry.grpc.dispatch.unary_invoker"),
+            2u64 => own_str("org.telemetry.storage.sql.connection_pool"),
+            _ => own_str("org.telemetry.pipeline.batch.flush_worker"),
+        }
+    } else {
+        match idx & 7u64 {
+            0u64 => own_str("http.server"),
+            1u64 => own_str("grpc.dispatch"),
+            2u64 => own_str("sql.pool"),
+            3u64 => own_str("cache.lru"),
+            4u64 => own_str("worker.queue"),
+            5u64 => own_str("tls.handshake"),
+            6u64 => own_str("auth.jwt"),
+            _ => own_str("metrics.flush"),
+        }
+    }
+}
+
+fn pick_message(idx: u64, long_mode: bool) -> str {
+    if long_mode {
+        match idx & 3u64 {
+            0u64 => own_str("completed downstream rpc call within deadline budget and emitted span"),
+            1u64 => own_str("scheduled exponential backoff retry after transient upstream timeout"),
+            2u64 => own_str("verified bearer token signature and refreshed session cache entry ✓"),
+            _ => own_str("flushed telemetry window latency 42μs for tenant café-eu-west-01"),
+        }
+    } else {
+        match idx & 7u64 {
+            0u64 => own_str("request completed"),
+            1u64 => own_str("upstream retry scheduled after backoff"),
+            2u64 => own_str("cache miss, loaded record from primary"),
+            3u64 => own_str("token verified for session"),
+            4u64 => "",
+            5u64 => own_str("query latency 42μs (café)"),
+            6u64 => own_str("batch flush ✓ committed"),
+            _ => own_str("connection reset by peer while streaming"),
+        }
+    }
+}
+
+fn pick_attr_key(idx: u64, long_mode: bool) -> str {
+    if long_mode {
+        match idx & 3u64 {
+            0u64 => own_str("telemetry.http.request.route.template"),
+            1u64 => own_str("telemetry.rpc.grpc.service.full_name"),
+            2u64 => own_str("telemetry.database.statement.cluster"),
+            _ => own_str("telemetry.deployment.environment.tier"),
+        }
+    } else {
+        match idx & 7u64 {
+            0u64 => own_str("http.method"),
+            1u64 => own_str("http.route"),
+            2u64 => own_str("user.tier"),
+            3u64 => own_str("req.id"),
+            4u64 => own_str("db.system"),
+            5u64 => own_str("rpc.service"),
+            6u64 => own_str("env"),
+            _ => own_str("retry.count"),
+        }
+    }
+}
+
+fn pick_attr_val(idx: u64, long_mode: bool) -> str {
+    if long_mode {
+        match idx & 3u64 {
+            0u64 => own_str("/api/v2/organizations/items/collections"),
+            1u64 => own_str("acme.telemetry.v2.IngestLogBatchService"),
+            2u64 => own_str("postgres-primary-cluster-01.production"),
+            _ => own_str("enterprise-dedicated-production-canary"),
+        }
+    } else {
+        match idx & 7u64 {
+            0u64 => own_str("GET"),
+            1u64 => own_str("POST"),
+            2u64 => own_str("/v1/items"),
+            3u64 => own_str("pro"),
+            4u64 => own_str("postgres"),
+            5u64 => own_str("telemetry.Ingest"),
+            6u64 => own_str("prod"),
+            _ => "",
+        }
+    }
+}
+
+fn pick_tag(idx: u64, long_mode: bool) -> str {
+    if long_mode {
+        match idx & 3u64 {
+            0u64 => own_str("routing-tier:public-edge-ingress"),
+            1u64 => own_str("release-channel:canary-rollout-02"),
+            2u64 => own_str("transport-security:mtls-strict-v13"),
+            _ => own_str("observability-class:audit-retained"),
+        }
+    } else {
+        match idx & 7u64 {
+            0u64 => own_str("edge"),
+            1u64 => own_str("canary"),
+            2u64 => own_str("v2"),
+            3u64 => own_str("internal"),
+            4u64 => own_str("tls"),
+            5u64 => own_str("grpc"),
+            6u64 => own_str("fast-path"),
+            _ => own_str("audit"),
+        }
+    }
+}
+
+@overflow(wrap)
+fn generate_batch(count: u64, long_mode: bool) -> LogBatch {
+    let st: u64 = if long_mode { SEED_LONG } else { SEED }
+    let records: Vec<LogRecord> = Vec.with_capacity<LogRecord>(count)
+    for i in 0..count {
+        let seq_id: u64 = if (i & 15u64) == 0u64 { 0u64 } else { i + 1u64 }
+        let r1: u64 = next_u64(mut st)
+        let timestamp_ns: u64 = 1_766_200_000_000_000_000u64 + (r1 & 0x00ff_ffff_ffffu64)
+        let r2: u64 = next_u64(mut st)
+        let clock_delta_ns: i64 = match r2 & 7u64 {
+            0u64 => 0i64,
+            1u64 | 2u64 => ((r2 >> 3u64) & 0x3fu64).to_i64(),
+            3u64 | 4u64 => 0i64 - (((r2 >> 3u64) & 0x3fu64) + 1u64).to_i64(),
+            5u64 => ((r2 >> 3u64) & 0xffff_ffffu64).to_i64(),
+            6u64 => 0i64 - (((r2 >> 3u64) & 0xffff_ffffu64) + 1u64).to_i64(),
+            _ => 0i64 - ((r2 >> 3u64) & 0x00ff_ffff_ffff_ffffu64).to_i64(),
+        }
+        let trace_id_hi: u64 = next_u64(mut st)
+        let trace_id_lo: u64 = next_u64(mut st)
+        let r3: u64 = next_u64(mut st)
+        let flags: u32 = if (r3 & 3u64) == 0u64 { 0u32 } else { (r3 >> 8u64).to_u32() }
+        let severity: i32 = (r3 % 6u64).to_i32()
+        let r4: u64 = next_u64(mut st)
+        let status_code: i32 = match r4 & 7u64 {
+            0u64 => 0i32,
+            1u64 | 2u64 | 3u64 => 200i32,
+            4u64 => 201i32,
+            5u64 => 404i32,
+            6u64 => 500i32,
+            _ => 0i32 - (((r4 >> 8u64) & 15u64).to_i32() + 1i32),
+        }
+        let sampled: bool = (r4 & 16u64) != 0u64
+        let logger: str = pick_logger(r4 >> 5u64, long_mode)
+        let message: str = pick_message(r4 >> 8u64, long_mode)
+
+        let r5: u64 = next_u64(mut st)
+        let payload_len: u64 = if long_mode {
+            48u64 + ((r5 >> 3u64) & 63u64)
+        } else if (r5 & 7u64) == 0u64 {
+            0u64
+        } else {
+            8u64 + ((r5 >> 3u64) & 31u64)
+        }
+        let payload: Vec<u8> = Vec.with_capacity<u8>(payload_len)
+        for j in 0..payload_len {
+            let b: u8 = ((r5 ^ (j * 0x9e37_79b9_7f4a_7c15u64)) >> ((j & 7u64) * 8u64)).to_u8()
+            payload.push(b)
+        }
+
+        let r6: u64 = next_u64(mut st)
+        let n_buckets: u64 = if long_mode { 8u64 + (r6 & 31u64) } else { r6 & 15u64 }
+        let buckets: Vec<i32> = Vec.with_capacity<i32>(n_buckets)
+        for _ in 0..n_buckets {
+            let rv: u64 = next_u64(mut st)
+            let v: i32 = if (rv & 15u64) == 0u64 {
+                0i32 - (((rv >> 4u64) & 31u64).to_i32() + 1i32)
+            } else if (rv & 3u64) == 0u64 {
+                ((rv >> 4u64) & 0x3fffu64).to_i32()
+            } else {
+                ((rv >> 4u64) & 127u64).to_i32()
+            }
+            buckets.push(v)
+        }
+
+        let n_metrics: u64 = if long_mode { 4u64 + ((r6 >> 5u64) & 15u64) } else { (r6 >> 4u64) & 7u64 }
+        let metrics: Vec<f64> = Vec.with_capacity<f64>(n_metrics)
+        for _ in 0..n_metrics {
+            let rv: u64 = next_u64(mut st)
+            let bits: u64 = if (rv & 15u64) == 0u64 {
+                0u64
+            } else {
+                let sign: u64 = (rv & 1u64) << 63u64
+                let exp: u64 = (1020u64 + ((rv >> 1u64) & 15u64)) << 52u64
+                let mant: u64 = (rv >> 5u64) & 0x000f_ffff_ffff_ffffu64
+                sign | exp | mant
+            }
+            metrics.push(std.f64.from_bits(bits))
+        }
+
+        let r7: u64 = next_u64(mut st)
+        let source: Option<Source> = if long_mode || (r7 % 10u64) != 0u64 {
+            .Some(Source {
+                service: pick_service(r7 >> 4u64, long_mode),
+                host: pick_host(r7 >> 7u64, long_mode),
+                pid: 1000i32 + ((r7 >> 10u64) & 32767u64).to_i32(),
+                port: 8000u32 + ((r7 >> 25u64) & 1023u64).to_u32(),
+                r#region: pick_region(r7 >> 35u64, long_mode),
+                unknown: proto.UnknownFields.empty(),
+            })
+        } else {
+            .None
+        }
+
+        let n_attrs: u64 = if long_mode { 2u64 + ((r7 >> 37u64) % 3u64) } else { (r7 >> 37u64) % 5u64 }
+        let attrs: Vec<KeyValue> = Vec.with_capacity<KeyValue>(n_attrs)
+        for _ in 0..n_attrs {
+            let ra: u64 = next_u64(mut st)
+            attrs.push(KeyValue {
+                key: pick_attr_key(ra, long_mode),
+                value: pick_attr_val(ra >> 3u64, long_mode),
+                num_value: if (ra & 64u64) == 0u64 { 0i64 } else { ((ra >> 7u64) & 0xfffffu64).to_i64() - 50000i64 },
+                is_sensitive: (ra & 128u64) != 0u64,
+                unknown: proto.UnknownFields.empty(),
+            })
+        }
+
+        let n_tags: u64 = if long_mode { 1u64 + ((r7 >> 40u64) & 3u64) } else { (r7 >> 40u64) & 3u64 }
+        let tags: Vec<str> = Vec.with_capacity<str>(n_tags)
+        for j in 0..n_tags {
+            tags.push(pick_tag(r7 >> (42u64 + j * 3u64), long_mode))
+        }
+
+        records.push(LogRecord {
+            seq_id,
+            timestamp_ns,
+            clock_delta_ns,
+            trace_id_hi,
+            trace_id_lo,
+            flags,
+            severity,
+            status_code,
+            sampled,
+            logger: move logger,
+            message: move message,
+            payload: move payload,
+            buckets: move buckets,
+            metrics: move metrics,
+            source: move source,
+            attrs: move attrs,
+            tags: move tags,
+            unknown: proto.UnknownFields.empty(),
+        })
+    }
+    let collector: str = if long_mode {
+        own_str("opentelemetry-collector-gateway-prod-01")
+    } else {
+        own_str("otel-collector-01")
+    }
+    LogBatch {
+        batch_id: if long_mode { 20_261_220_002u64 } else { 20_261_220_001u64 },
+        collector: move collector,
+        records: move records,
+        unknown: proto.UnknownFields.empty(),
+    }
+}
+
+// ── Deterministic checksums ─────────────────────────────────────────────────────────────────
+
+@inline(always)
+@overflow(wrap)
+fn mix(h: u64, v: u64) -> u64 {
+    let x: u64 = h ^ v
+    (((x << 13u64) | (x >> 51u64)) * 0x9e37_79b9_7f4a_7c15u64) ^ (x >> 7u64)
+}
+
+@inline(always)
+fn mix_bytes(h: u64, bs: [u8], full: bool) -> u64 {
+    let n: u64 = bs.len
+    let acc: u64 = mix(h, n)
+    if full {
+        for i in 0..n { acc = mix(acc, bs[i].to_u64()) }
+    } else if n > 0u64 {
+        acc = mix(acc, bs[0].to_u64())
+        acc = mix(acc, bs[n >> 1u64].to_u64())
+        acc = mix(acc, bs[n - 1u64].to_u64())
+    }
+    acc
+}
+
+@inline(always)
+fn i32_zext(v: i32) -> u64 { v.to_u32().to_u64() }
+
+fn checksum_batch(b: LogBatch, full: bool) -> u64 {
+    let h: u64 = FNV_OFFSET
+    h = mix(h, b.batch_id)
+    h = mix_bytes(h, b.collector, full)
+    h = mix(h, b.records.len())
+    for i in 0..b.records.len() {
+        let r = b.records[i]
+        h = mix(h, r.seq_id)
+        h = mix(h, r.timestamp_ns)
+        h = mix(h, r.clock_delta_ns.to_u64())
+        h = mix(h, r.trace_id_hi)
+        h = mix(h, r.trace_id_lo)
+        h = mix(h, r.flags.to_u64())
+        h = mix(h, i32_zext(r.severity))
+        h = mix(h, i32_zext(r.status_code))
+        h = mix(h, if r.sampled { 1u64 } else { 0u64 })
+        h = mix_bytes(h, r.logger, full)
+        h = mix_bytes(h, r.message, full)
+        h = mix_bytes(h, r.payload.view_of(), full)
+        h = mix(h, r.buckets.len())
+        for v in r.buckets { h = mix(h, i32_zext(v)) }
+        h = mix(h, r.metrics.len())
+        for v in r.metrics { h = mix(h, std.f64.to_bits(v)) }
+        if r.source is .Some(s) {
+            h = mix(h, 1u64)
+            h = mix_bytes(h, s.service, full)
+            h = mix_bytes(h, s.host, full)
+            h = mix(h, i32_zext(s.pid))
+            h = mix(h, s.port.to_u64())
+            h = mix_bytes(h, s.r#region, full)
+        } else {
+            h = mix(h, 0u64)
+        }
+        h = mix(h, r.attrs.len())
+        for j in 0..r.attrs.len() {
+            let a = r.attrs[j]
+            h = mix_bytes(h, a.key, full)
+            h = mix_bytes(h, a.value, full)
+            h = mix(h, a.num_value.to_u64())
+            h = mix(h, if a.is_sensitive { 1u64 } else { 0u64 })
+        }
+        h = mix(h, r.tags.len())
+        for j in 0..r.tags.len() {
+            h = mix_bytes(h, r.tags[j], full)
+        }
+    }
+    h
+}
+
+fn checksum_wire_fast(buf: [u8]) -> u64 {
+    let n: u64 = buf.len
+    let h: u64 = mix(FNV_OFFSET, n)
+    if n >= 8u64 {
+        let span: u64 = n - 8u64
+        for i in 0..16u64 {
+            let pos: u64 = (i * span) / 15u64
+            h = mix(h, std.bytes.load_u64_le(buf, pos))
+        }
+        h
+    } else {
+        mix_bytes(FNV_OFFSET, buf, true)
+    }
+}
+
+fn hex_u64(v: u64) -> str {
+    let buf: [u8; 8] = [0u8; 8]
+    std.bytes.store_u64_be_slice(mut buf, 0u64, v)
+    std.enc.hex_str(buf)
+}
+
+fn parse_u64_arg(s: str) -> u64 {
+    std.text.parse_u64(s) ?? 0u64
+}
+
+fn run_cmd(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, proto.Error } {
+    if args.len() < 1u64 {
+        std.sys.Stdio.eprintln("usage: proto-bench <dump|dump-long|hash|verify|decode|encode|encode-fresh|encode-long|roundtrip> ...")
+        return 2u8
+    }
+    let cmd: str = args[0].clone()
+    if (cmd == "dump" || cmd == "dump-long") && args.len() == 3u64 {
+        let long_mode: bool = cmd == "dump-long"
+        let count: u64 = parse_u64_arg(args[1])
+        let out_path: str = args[2].clone()
+        let batch: LogBatch = generate_batch(count, long_mode)
+        let wire: Vec<u8> = LogBatch.encode(batch)
+        if out_path == "-" {
+            std.sys.Stdio.write_out(wire.view_of())?
+        } else {
+            let n: u64 = wire.len()
+            let b3: [u8; 32] = std.hash.blake3(wire.view_of())
+            std.sys.Fs.write(out_path, wire)?
+            std.sys.Stdio.write_out("ok mode=${cmd} count=${count} bytes=${n} blake3=${std.enc.hex_32(b3)}\n")?
+        }
+        return 0u8
+    }
+    if cmd == "hash" && args.len() == 2u64 {
+        let data: Vec<u8> = std.sys.Fs.read(args[1])?
+        let b3: [u8; 32] = std.hash.blake3(data.view_of())
+        std.sys.Stdio.write_out("${std.enc.hex_32(b3)}  ${data.len()}\n")?
+        return 0u8
+    }
+    if cmd == "verify" && args.len() == 2u64 {
+        let data: Vec<u8> = std.sys.Fs.read(args[1])?
+        let batch: LogBatch = LogBatch.decode(data.view_of())?
+        let ck: u64 = checksum_batch(batch, true)
+        let wire: Vec<u8> = LogBatch.encode(batch)
+        if !std.bytes.eq(wire.view_of(), data.view_of()) {
+            std.sys.Stdio.eprintln("roundtrip mismatch: in=${data.len()} out=${wire.len()}")
+            return 1u8
+        }
+        std.sys.Stdio.write_out("ok mode=verify records=${batch.records.len()} bytes=${data.len()} checksum=${hex_u64(ck)} rt_eq=1\n")?
+        return 0u8
+    }
+    if cmd == "decode" && args.len() == 3u64 {
+        let data: Vec<u8> = std.sys.Fs.read(args[1])?
+        let iters: u64 = parse_u64_arg(args[2])
+        let acc: u64 = FNV_OFFSET
+        let n_rec: u64 = 0u64
+        for _ in 0..iters {
+            let batch: LogBatch = LogBatch.decode(data.view_of())?
+            n_rec = batch.records.len()
+            acc = mix(acc, checksum_batch(batch, false))
+        }
+        std.sys.Stdio.write_out("ok mode=decode records=${n_rec} iters=${iters} bytes=${data.len()} checksum=${hex_u64(acc)}\n")?
+        return 0u8
+    }
+    if (cmd == "encode" || cmd == "encode-long") && args.len() == 3u64 {
+        let long_mode: bool = cmd == "encode-long"
+        let count: u64 = parse_u64_arg(args[1])
+        let iters: u64 = parse_u64_arg(args[2])
+        let batch: LogBatch = generate_batch(count, long_mode)
+        let w = proto.Writer.new()
+        let acc: u64 = FNV_OFFSET
+        let last_len: u64 = 0u64
+        for _ in 0..iters {
+            w.clear()
+            w.reserve(LogBatch.encoded_len(batch))
+            LogBatch.write(batch, mut w)
+            last_len = w.len()
+            acc = mix(acc, checksum_wire_fast(w.view_of()))
+        }
+        std.sys.Stdio.write_out("ok mode=${cmd} records=${count} iters=${iters} bytes=${last_len} checksum=${hex_u64(acc)}\n")?
+        return 0u8
+    }
+    if cmd == "encode-fresh" && args.len() == 3u64 {
+        let count: u64 = parse_u64_arg(args[1])
+        let iters: u64 = parse_u64_arg(args[2])
+        let batch: LogBatch = generate_batch(count, false)
+        let acc: u64 = FNV_OFFSET
+        let last_len: u64 = 0u64
+        for _ in 0..iters {
+            let wire: Vec<u8> = LogBatch.encode(batch)
+            last_len = wire.len()
+            acc = mix(acc, checksum_wire_fast(wire.view_of()))
+        }
+        std.sys.Stdio.write_out("ok mode=encode-fresh records=${count} iters=${iters} bytes=${last_len} checksum=${hex_u64(acc)}\n")?
+        return 0u8
+    }
+    if cmd == "roundtrip" && args.len() == 3u64 {
+        let data: Vec<u8> = std.sys.Fs.read(args[1])?
+        let iters: u64 = parse_u64_arg(args[2])
+        let w = proto.Writer.new()
+        let acc: u64 = FNV_OFFSET
+        let n_rec: u64 = 0u64
+        for _ in 0..iters {
+            let batch: LogBatch = LogBatch.decode(data.view_of())?
+            n_rec = batch.records.len()
+            w.clear()
+            w.reserve(LogBatch.encoded_len(batch))
+            LogBatch.write(batch, mut w)
+            acc = mix(acc, checksum_wire_fast(w.view_of()))
+        }
+        if !std.bytes.eq(w.view_of(), data.view_of()) {
+            std.sys.Stdio.eprintln("roundtrip mismatch")
+            return 1u8
+        }
+        std.sys.Stdio.write_out("ok mode=roundtrip records=${n_rec} iters=${iters} bytes=${data.len()} checksum=${hex_u64(acc)} rt_eq=1\n")?
+        return 0u8
+    }
+    if cmd == "alloc-stats" && args.len() == 2u64 {
+        let data: Vec<u8> = std.sys.Fs.read(args[1])?
+        let a0: u64 = std.perf.heap_allocs()
+        let h0: u64 = std.perf.heap_bytes()
+        let batch: LogBatch = LogBatch.decode(data.view_of())?
+        let a1: u64 = std.perf.heap_allocs()
+        let h1: u64 = std.perf.heap_bytes()
+        std.sys.Stdio.write_out("records=${batch.records.len()} wire=${data.len()} allocs=${a1 - a0} heap_bytes=${h1 - h0} sz_rec=${std.mem.size_of<LogRecord>()} sz_src=${std.mem.size_of<Source>()} sz_kv=${std.mem.size_of<KeyValue>()} sz_unk=${std.mem.size_of<proto.UnknownFields>()}\n")?
+        return 0u8
+    }
+    std.sys.Stdio.eprintln("unknown command or wrong arg count: ${cmd}")
+    2u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args: Vec<str> = std.os.args()
+        run_cmd(args) catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("io error (${std.sys.IoKind.message(kind)}): ${path}")
+                1u8
+            },
+            proto.Error { at, fault } => {
+                std.sys.Stdio.eprintln("proto error at ${at}: ${fault}")
+                1u8
+            },
+        }
+    }
+}
+
+test "log batch roundtrip is byte-identical" {
+    let b: LogBatch = generate_batch(256u64, false)
+    let wire: Vec<u8> = LogBatch.encode(b)
+    assert wire.len() > 0u64
+    assert wire.len() == LogBatch.encoded_len(b)
+    let d: LogBatch = LogBatch.decode(wire.view_of()) catch { proto.Error { at: _, fault: _ } => { assert false; LogBatch {} } }
+    assert d.records.len() == 256u64
+    assert checksum_batch(b, true) == checksum_batch(d, true)
+    let wire2: Vec<u8> = LogBatch.encode(d)
+    assert std.bytes.eq(wire.view_of(), wire2.view_of())
+
+    let bl: LogBatch = generate_batch(64u64, true)
+    let wl: Vec<u8> = LogBatch.encode(bl)
+    let dl: LogBatch = LogBatch.decode(wl.view_of()) catch { proto.Error { at: _, fault: _ } => { assert false; LogBatch {} } }
+    assert dl.records.len() == 64u64
+    assert checksum_batch(bl, true) == checksum_batch(dl, true)
+}
+
+test "decoded strings are owned and survive buffer overwrite" {
+    let b: LogBatch = generate_batch(32u64, true)
+    let wire: Vec<u8> = LogBatch.encode(b)
+    let d: LogBatch = LogBatch.decode(wire.view_of()) catch { proto.Error { at: _, fault: _ } => { assert false; LogBatch {} } }
+    for i in 0..wire.len() { wire[i] = 0x58u8 }
+    assert d.collector == "opentelemetry-collector-gateway-prod-01"
+    assert checksum_batch(d, true) == checksum_batch(b, true)
+}
+
+test "invalid utf-8 string is rejected" {
+    // Field 2 (collector), wire type 2 (tag 0x12), len 2, invalid UTF-8 bytes 0xff 0xfe
+    let bad: [u8; 4] = [0x12u8, 0x02u8, 0xffu8, 0xfeu8]
+    let rejected: bool = false
+    let _ = LogBatch.decode(bad) catch { proto.Error { at: _, fault: _ } => { rejected = true; LogBatch {} } }
+    assert rejected
+}

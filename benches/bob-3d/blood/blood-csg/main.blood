@@ -1,0 +1,1778 @@
+namespace blood_csg
+
+const PI: f64 = 3.141592653589793
+const BIG: f64 = 1.0e300
+const U32_MAX: u32 = 4294967295u32
+const U64_MAX: u64 = 18446744073709551615u64
+
+const COPLANAR: u8 = 0
+const FRONT: u8 = 1
+const BACK: u8 = 2
+const SPANNING: u8 = 3
+
+const ON_NONE: u8 = 0
+const ON_SAME: u8 = 1
+const ON_OPP: u8 = 2
+
+const OP_UNION: u8 = 0
+const OP_SUB: u8 = 1
+const OP_INTER: u8 = 2
+
+@derive(Copy)
+struct V3 { x: f64, y: f64, z: f64 }
+
+@derive(Copy)
+struct V2 { x: f64, y: f64 }
+
+@derive(Copy)
+struct Plane { n: V3, w: f64 }
+
+@derive(Copy)
+struct Seg { a: V3, b: V3 }
+
+@derive(Copy)
+struct SplitPt { t: f64, p: V3 }
+
+@derive(Copy)
+struct DistIdx { d: f64, idx: u64 }
+
+@derive(Copy)
+struct HoleSort { mx: f64, idx: u64 }
+
+@inline fn v3(x: f64, y: f64, z: f64) -> V3 { V3 { x, y, z } }
+@inline fn v2(x: f64, y: f64) -> V2 { V2 { x, y } }
+@inline fn vzero() -> V3 { V3 { x: 0.0, y: 0.0, z: 0.0 } }
+@inline fn vsplat(a: f64) -> V3 { V3 { x: a, y: a, z: a } }
+@inline fn fmin(a: f64, b: f64) -> f64 { if b < a { b } else { a } }
+@inline fn fmax(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+@inline fn vadd(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+@inline fn vsub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+@inline fn vmul(a: V3, s: f64) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+@inline fn vneg(a: V3) -> V3 { v3(-a.x, -a.y, -a.z) }
+@inline fn vdot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline fn vcross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+@inline fn vlen2(a: V3) -> f64 { vdot(a, a) }
+@inline fn vlen(a: V3) -> f64 { std.f64.sqrt(vlen2(a)) }
+@inline fn vnorm(a: V3) -> V3 { let l = vlen(a); if l > 1.0e-300 { vmul(a, 1.0 / l) } else { v3(0.0, 0.0, 1.0) } }
+@inline fn vlerp(a: V3, b: V3, t: f64) -> V3 { vadd(a, vmul(vsub(b, a), t)) }
+@inline fn vmin(a: V3, b: V3) -> V3 { v3(fmin(a.x, b.x), fmin(a.y, b.y), fmin(a.z, b.z)) }
+@inline fn vmax(a: V3, b: V3) -> V3 { v3(fmax(a.x, b.x), fmax(a.y, b.y), fmax(a.z, b.z)) }
+@inline fn deg(d: f64) -> f64 { d * PI / 180.0 }
+
+@derive(Copy)
+struct BBox { lo: V3, hi: V3 }
+
+@inline fn boxes_overlap(a: BBox, b: BBox, pad: f64) -> bool {
+    a.lo.x <= b.hi.x + pad && a.hi.x >= b.lo.x - pad &&
+    a.lo.y <= b.hi.y + pad && a.hi.y >= b.lo.y - pad &&
+    a.lo.z <= b.hi.z + pad && a.hi.z >= b.lo.z - pad
+}
+
+@derive(Copy)
+struct TriIdx { a: u32, b: u32, c: u32 }
+
+@derive(Copy)
+struct Tri3 { a: V3, b: V3, c: V3 }
+
+struct Mesh {
+    verts: Vec<V3>,
+    idx: Vec<u32>,
+    off: Vec<u64>,
+    smooth: f64,
+}
+
+fn mesh_new() -> Mesh {
+    let off: Vec<u64> = Vec.with_capacity(64)
+    off.push(0)
+    Mesh { verts: Vec.with_capacity(64), idx: Vec.with_capacity(256), off, smooth: 0.0 }
+}
+
+fn mesh_push_tri(mut m: Mesh, a: u32, b: u32, c: u32) {
+    m.idx.push(a); m.idx.push(b); m.idx.push(c)
+    m.off.push(m.idx.len())
+}
+
+fn mesh_push_quad(mut m: Mesh, a: u32, b: u32, c: u32, d: u32) {
+    m.idx.push(a); m.idx.push(b); m.idx.push(c); m.idx.push(d)
+    m.off.push(m.idx.len())
+}
+
+fn mesh_nfaces(m: Mesh) -> u64 { m.off.len() - 1 }
+
+fn mesh_bbox(m: Mesh) -> BBox {
+    if m.verts.len() == 0 { return BBox { lo: vzero(), hi: vzero() } }
+    let lo = vsplat(BIG); let hi = vsplat(-BIG)
+    for p in m.verts { lo = vmin(lo, p); hi = vmax(hi, p) }
+    BBox { lo, hi }
+}
+
+fn mesh_translate(mut m: Mesh, dx: f64, dy: f64, dz: f64) {
+    for i in 0..m.verts.len() {
+        let p = m.verts[i]
+        m.verts[i] = v3(p.x + dx, p.y + dy, p.z + dz)
+    }
+}
+
+fn mesh_set_z0(mut m: Mesh, z0: f64) {
+    let bb = mesh_bbox(m)
+    mesh_translate(mut m, 0.0, 0.0, z0 - bb.lo.z)
+}
+
+fn mesh_rot_x(mut m: Mesh, deg_a: f64) {
+    let r = deg(deg_a); let c = std.f64.cos(r); let s = std.f64.sin(r)
+    for i in 0..m.verts.len() {
+        let p = m.verts[i]
+        m.verts[i] = v3(p.x, p.y * c - p.z * s, p.y * s + p.z * c)
+    }
+}
+
+fn mesh_rot_y(mut m: Mesh, deg_a: f64) {
+    let r = deg(deg_a); let c = std.f64.cos(r); let s = std.f64.sin(r)
+    for i in 0..m.verts.len() {
+        let p = m.verts[i]
+        m.verts[i] = v3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c)
+    }
+}
+
+fn mesh_rot_z(mut m: Mesh, deg_a: f64) {
+    let r = deg(deg_a); let c = std.f64.cos(r); let s = std.f64.sin(r)
+    for i in 0..m.verts.len() {
+        let p = m.verts[i]
+        m.verts[i] = v3(p.x * c - p.y * s, p.x * s + p.y * c, p.z)
+    }
+}
+
+fn mesh_append(mut dst: Mesh, src: Mesh) {
+    let base = dst.verts.len().to_u32()
+    for p in src.verts { dst.verts.push(p) }
+    let nf = src.off.len() - 1
+    for f in 0..nf {
+        let s = src.off[f]; let e = src.off[f + 1]
+        for k in s..e { dst.idx.push(src.idx[k] + base) }
+        dst.off.push(dst.idx.len())
+    }
+}
+
+fn make_box(sx: f64, sy: f64, sz: f64) -> Mesh {
+    let m = mesh_new()
+    let hx = sx * 0.5; let hy = sy * 0.5; let hz = sz * 0.5
+    for i in 0..8u64 {
+        let x = if (i & 1) != 0 { hx } else { -hx }
+        let y = if (i & 2) != 0 { hy } else { -hy }
+        let z = if (i & 4) != 0 { hz } else { -hz }
+        m.verts.push(v3(x, y, z))
+    }
+    mesh_push_quad(mut m, 0, 2, 3, 1)
+    mesh_push_quad(mut m, 4, 5, 7, 6)
+    mesh_push_quad(mut m, 0, 1, 5, 4)
+    mesh_push_quad(mut m, 2, 6, 7, 3)
+    mesh_push_quad(mut m, 0, 4, 6, 2)
+    mesh_push_quad(mut m, 1, 3, 7, 5)
+    m
+}
+
+@derive(Copy)
+struct RZ { r: f64, z: f64 }
+
+fn make_revolve(prof: [RZ], segs: u64) -> Mesh {
+    let m = mesh_new()
+    let n = prof.len()
+    let ring_start: Vec<i64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let pt = prof[i]
+        if std.f64.abs(pt.r) < 1.0e-12 {
+            let id = m.verts.len().to_i64()
+            m.verts.push(v3(0.0, 0.0, pt.z))
+            ring_start.push(-id - 1i64)
+        } else {
+            let base = m.verts.len().to_i64()
+            for j in 0..segs {
+                let a = 2.0 * PI * j.to_f64() / segs.to_f64()
+                m.verts.push(v3(pt.r * std.f64.cos(a), pt.r * std.f64.sin(a), pt.z))
+            }
+            ring_start.push(base)
+        }
+    }
+    for i in 0..(n - 1) {
+        let a = ring_start[i]; let b = ring_start[i + 1]
+        for j in 0..segs {
+            let jn = (j + 1) % segs
+            if a < 0 && b < 0 { break }
+            else if a < 0 {
+                let p = (-a - 1i64).to_u32()
+                mesh_push_tri(mut m, p, (b + jn.to_i64()).to_u32(), (b + j.to_i64()).to_u32())
+            } else if b < 0 {
+                let p = (-b - 1i64).to_u32()
+                mesh_push_tri(mut m, (a + j.to_i64()).to_u32(), (a + jn.to_i64()).to_u32(), p)
+            } else {
+                mesh_push_quad(mut m, (a + j.to_i64()).to_u32(), (a + jn.to_i64()).to_u32(), (b + jn.to_i64()).to_u32(), (b + j.to_i64()).to_u32())
+            }
+        }
+    }
+    let first = ring_start[0]
+    if first >= 0 {
+        for j0 in 0..segs {
+            let j = segs - 1 - j0
+            m.idx.push((first + j.to_i64()).to_u32())
+        }
+        m.off.push(m.idx.len())
+    }
+    let last = ring_start[n - 1]
+    if last >= 0 {
+        for j in 0..segs { m.idx.push((last + j.to_i64()).to_u32()) }
+        m.off.push(m.idx.len())
+    }
+    let vol = mesh_volume(m)
+    if vol < 0.0 {
+        let nf = m.off.len() - 1
+        for f in 0..nf {
+            let a = m.off[f]; let b = m.off[f + 1]
+            while a + 1 < b {
+                b -= 1
+                let tmp = m.idx[a]; m.idx[a] = m.idx[b]; m.idx[b] = tmp
+                a += 1
+            }
+        }
+    }
+    m
+}
+
+fn make_cyl(r: f64, h: f64, segs: u64) -> Mesh {
+    let p: [RZ; 2] = [RZ { r, z: -h * 0.5 }, RZ { r, z: h * 0.5 }]
+    make_revolve(p, segs)
+}
+
+fn make_sphere(r: f64, segs: u64, rings: u64) -> Mesh {
+    let prof: Vec<RZ> = Vec.with_capacity(rings + 1)
+    for i in 0..(rings + 1) {
+        let t = -PI * 0.5 + PI * i.to_f64() / rings.to_f64()
+        let rr = if i == 0 || i == rings { 0.0 } else { r * std.f64.cos(t) }
+        prof.push(RZ { r: rr, z: r * std.f64.sin(t) })
+    }
+    make_revolve(prof.view_of(), segs)
+}
+
+fn face_has_collinear(verts: [V3], idx: [u32], s: u64, e: u64) -> bool {
+    let k = e - s
+    if k <= 3 { return false }
+    for i in 0..k {
+        let a = verts[idx[s + i].to_u64()]
+        let b = verts[idx[s + (i + 1) % k].to_u64()]
+        let c = verts[idx[s + (i + 2) % k].to_u64()]
+        let cr = vcross(vsub(b, a), vsub(c, b))
+        let cl = vlen(cr)
+        let e1 = vlen(vsub(b, a)); let e2 = vlen(vsub(c, b))
+        if cl <= 1.0e-10 * e1 * e2 + 1.0e-16 { return true }
+    }
+    false
+}
+
+struct TriMesh { verts: Vec<V3>, tris: Vec<TriIdx> }
+
+fn triangulate_safe(m: Mesh) -> TriMesh {
+    let verts = m.verts.clone()
+    let nf = m.off.len() - 1
+    let out: Vec<TriIdx> = Vec.with_capacity(nf * 2)
+    for f in 0..nf {
+        let s = m.off[f]; let e = m.off[f + 1]
+        let k = e - s
+        if k < 3 { continue }
+        if k == 3 {
+            let v0 = m.idx[s]; let v1 = m.idx[s + 1]; let v2 = m.idx[s + 2]
+            if v0 != v1 && v1 != v2 && v2 != v0 { out.push(TriIdx { a: v0, b: v1, c: v2 }) }
+            continue
+        }
+        if face_has_collinear(m.verts.view_of(), m.idx.view_of(), s, e) {
+            let c = vzero()
+            for i in s..e { c = vadd(c, m.verts[m.idx[i].to_u64()]) }
+            let ci = verts.len().to_u32()
+            verts.push(vmul(c, 1.0 / k.to_f64()))
+            for i in 0..k {
+                let v1 = m.idx[s + i]; let v2 = m.idx[s + (i + 1) % k]
+                if v1 != v2 { out.push(TriIdx { a: ci, b: v1, c: v2 }) }
+            }
+        } else {
+            let v0 = m.idx[s]
+            let i = s + 1
+            while i + 1 < e {
+                let v1 = m.idx[i]; let v2 = m.idx[i + 1]
+                if v0 != v1 && v1 != v2 && v2 != v0 {
+                    out.push(TriIdx { a: v0, b: v1, c: v2 })
+                }
+                i += 1
+            }
+        }
+    }
+    TriMesh { verts, tris: out }
+}
+
+fn triangulate(m: Mesh) -> Vec<TriIdx> {
+    let nf = m.off.len() - 1
+    let out: Vec<TriIdx> = Vec.with_capacity(nf * 2)
+    for f in 0..nf {
+        let s = m.off[f]; let e = m.off[f + 1]
+        if e - s < 3 { continue }
+        let v0 = m.idx[s]
+        let i = s + 1
+        while i + 1 < e {
+            let v1 = m.idx[i]; let v2 = m.idx[i + 1]
+            if v0 != v1 && v1 != v2 && v2 != v0 {
+                out.push(TriIdx { a: v0, b: v1, c: v2 })
+            }
+            i += 1
+        }
+    }
+    out
+}
+
+fn mesh_volume(m: Mesh) -> f64 {
+    let nf = m.off.len() - 1
+    let vol: f64 = 0.0
+    for f in 0..nf {
+        let s = m.off[f]; let e = m.off[f + 1]
+        if e - s < 3 { continue }
+        let a = m.verts[m.idx[s].to_u64()]
+        let i = s + 1
+        while i + 1 < e {
+            let b = m.verts[m.idx[i].to_u64()]
+            let c = m.verts[m.idx[i + 1].to_u64()]
+            vol += vdot(a, vcross(b, c))
+            i += 1
+        }
+    }
+    vol / 6.0
+}
+
+@derive(Copy)
+struct PolyMeta { start: u64, len: u64, n: V3, w: f64, id: u32, tag: u8 }
+
+struct PolySet { vs: Vec<V3>, meta: Vec<PolyMeta> }
+
+fn ps_new(cap_p: u64) -> PolySet {
+    PolySet { vs: Vec.with_capacity(cap_p * 4), meta: Vec.with_capacity(cap_p) }
+}
+
+fn ps_push_from(mut dst: PolySet, src_v: [V3], n: V3, w: f64, id: u32, tag: u8) {
+    if src_v.len() < 3 { return }
+    let start = dst.vs.len()
+    for p in src_v { dst.vs.push(p) }
+    dst.meta.push(PolyMeta { start, len: src_v.len(), n, w, id, tag })
+}
+
+fn ps_push_from_flipped(mut dst: PolySet, src_v: [V3], n: V3, w: f64, id: u32, tag: u8) {
+    if src_v.len() < 3 { return }
+    let start = dst.vs.len()
+    let k = src_v.len()
+    for i0 in 0..k { dst.vs.push(src_v[k - 1 - i0]) }
+    dst.meta.push(PolyMeta { start, len: k, n: vneg(n), w: -w, id, tag })
+}
+
+fn ps_push_slice(mut dst: PolySet, src: PolySet, pi: u64) {
+    let pm = src.meta[pi]
+    let start = dst.vs.len()
+    for k in pm.start..(pm.start + pm.len) { dst.vs.push(src.vs[k]) }
+    dst.meta.push(PolyMeta { start, len: pm.len, n: pm.n, w: pm.w, id: pm.id, tag: pm.tag })
+}
+
+fn ps_push_flipped(mut dst: PolySet, src: PolySet, pi: u64) {
+    let pm = src.meta[pi]
+    let start = dst.vs.len()
+    for k0 in 0..pm.len {
+        let k = pm.start + pm.len - 1 - k0
+        dst.vs.push(src.vs[k])
+    }
+    dst.meta.push(PolyMeta { start, len: pm.len, n: vneg(pm.n), w: -pm.w, id: pm.id, tag: pm.tag })
+}
+
+fn ps_area(vs: [V3], pm: PolyMeta) -> f64 {
+    if pm.len < 3 { return 0.0 }
+    let a = vs[pm.start]
+    let s = vzero()
+    let i: u64 = 1
+    while i + 1 < pm.len {
+        s = vadd(s, vcross(vsub(vs[pm.start + i], a), vsub(vs[pm.start + i + 1], a)))
+        i += 1
+    }
+    vlen(s) * 0.5
+}
+
+fn ps_box(vs: [V3], pm: PolyMeta) -> BBox {
+    let lo = vsplat(BIG); let hi = vsplat(-BIG)
+    for k in pm.start..(pm.start + pm.len) {
+        let p = vs[k]
+        lo = vmin(lo, p); hi = vmax(hi, p)
+    }
+    BBox { lo, hi }
+}
+
+fn ps_centroid(vs: [V3], pm: PolyMeta) -> V3 {
+    if pm.len < 3 { return vzero() }
+    let a = vs[pm.start]
+    let c = vzero(); let aw: f64 = 0.0
+    let i: u64 = 1
+    while i + 1 < pm.len {
+        let b = vs[pm.start + i]; let d = vs[pm.start + i + 1]
+        let ar = vlen(vcross(vsub(b, a), vsub(d, a)))
+        c = vadd(c, vmul(vadd(vadd(a, b), d), ar / 3.0))
+        aw += ar
+        i += 1
+    }
+    if aw > 0.0 { return vmul(c, 1.0 / aw) }
+    let s = vzero()
+    for k in pm.start..(pm.start + pm.len) { s = vadd(s, vs[k]) }
+    vmul(s, 1.0 / pm.len.to_f64())
+}
+
+fn mesh_to_polys(m: Mesh) -> PolySet {
+    let nf = m.off.len() - 1
+    let ps = ps_new(nf)
+    for f in 0..nf {
+        let s = m.off[f]; let e = m.off[f + 1]
+        let k = e - s
+        if k < 3 { continue }
+        let n = vzero(); let c = vzero()
+        for i in 0..k {
+            let a = m.verts[m.idx[s + i].to_u64()]
+            let b = m.verts[m.idx[s + (i + 1) % k].to_u64()]
+            n.x += (a.y - b.y) * (a.z + b.z)
+            n.y += (a.z - b.z) * (a.x + b.x)
+            n.z += (a.x - b.x) * (a.y + b.y)
+            c = vadd(c, a)
+        }
+        if vlen(n) < 1.0e-20 { continue }
+        let nn = vnorm(n)
+        let cc = vmul(c, 1.0 / k.to_f64())
+        let start = ps.vs.len()
+        for i in 0..k { ps.vs.push(m.verts[m.idx[s + i].to_u64()]) }
+        let pid = ps.meta.len().to_u32()
+        ps.meta.push(PolyMeta { start, len: k, n: nn, w: vdot(nn, cc), id: pid, tag: ON_NONE })
+    }
+    ps
+}
+
+// 3D uniform CSR grid
+struct Grid3 { lo: V3, cell: V3, n: u64, start: Vec<u64>, idx: Vec<u32>, boxes: Vec<BBox> }
+
+@inline fn cell_of(v: f64, lo: f64, c: f64, n: u64) -> u64 {
+    let kf = std.f64.floor((v - lo) / c)
+    if kf <= 0.0 { 0 } else if kf >= (n - 1).to_f64() { n - 1 } else { kf.to_u64() }
+}
+
+fn grid3_new(boxes: [BBox]) -> Grid3 {
+    let lo = vsplat(BIG); let hi = vsplat(-BIG)
+    for b in boxes { lo = vmin(lo, b.lo); hi = vmax(hi, b.hi) }
+    let count = boxes.len()
+    let n: u64 = 1
+    while n * n * n < count && n < 48 { n += 1 }
+    let ext = vmax(vsub(hi, lo), vsplat(1.0e-9))
+    let cell = v3(ext.x / n.to_f64(), ext.y / n.to_f64(), ext.z / n.to_f64())
+    let nn = n * n * n
+    let start: Vec<u64> = Vec.with_capacity(nn + 1)
+    for _ in 0..(nn + 1) { start.push(0) }
+    for b in boxes {
+        let x0 = cell_of(b.lo.x, lo.x, cell.x, n); let x1 = cell_of(b.hi.x, lo.x, cell.x, n)
+        let y0 = cell_of(b.lo.y, lo.y, cell.y, n); let y1 = cell_of(b.hi.y, lo.y, cell.y, n)
+        let z0 = cell_of(b.lo.z, lo.z, cell.z, n); let z1 = cell_of(b.hi.z, lo.z, cell.z, n)
+        for z in z0..(z1 + 1) { for y in y0..(y1 + 1) { for x in x0..(x1 + 1) { start[(z * n + y) * n + x + 1] += 1 } } }
+    }
+    for c in 0..nn { start[c + 1] += start[c] }
+    let total = start[nn]
+    let idx: Vec<u32> = Vec.with_capacity(total); for _ in 0..total { idx.push(0u32) }
+    let fill: Vec<u64> = Vec.with_capacity(nn); for c in 0..nn { fill.push(start[c]) }
+    for i in 0..count {
+        let b = boxes[i]
+        let x0 = cell_of(b.lo.x, lo.x, cell.x, n); let x1 = cell_of(b.hi.x, lo.x, cell.x, n)
+        let y0 = cell_of(b.lo.y, lo.y, cell.y, n); let y1 = cell_of(b.hi.y, lo.y, cell.y, n)
+        let z0 = cell_of(b.lo.z, lo.z, cell.z, n); let z1 = cell_of(b.hi.z, lo.z, cell.z, n)
+        for z in z0..(z1 + 1) {
+            for y in y0..(y1 + 1) {
+                for x in x0..(x1 + 1) {
+                    let ci = (z * n + y) * n + x
+                    idx[fill[ci]] = i.to_u32(); fill[ci] += 1
+                }
+            }
+        }
+    }
+    let bv: Vec<BBox> = Vec.with_capacity(count); for b in boxes { bv.push(b) }
+    Grid3 { lo, cell, n, start, idx, boxes: bv }
+}
+
+fn grid3_query(g: Grid3, q: BBox, pad: f64, mut seen: [u32], stamp: u32, mut out: Vec<u32>) {
+    out.clear()
+    let glo = g.lo; let ghi = vadd(glo, vmul(g.cell, g.n.to_f64()))
+    if !boxes_overlap(q, BBox { lo: glo, hi: ghi }, pad) { return }
+    let n = g.n
+    let x0 = cell_of(q.lo.x - pad, glo.x, g.cell.x, n); let x1 = cell_of(q.hi.x + pad, glo.x, g.cell.x, n)
+    let y0 = cell_of(q.lo.y - pad, glo.y, g.cell.y, n); let y1 = cell_of(q.hi.y + pad, glo.y, g.cell.y, n)
+    let z0 = cell_of(q.lo.z - pad, glo.z, g.cell.z, n); let z1 = cell_of(q.hi.z + pad, glo.z, g.cell.z, n)
+    for z in z0..(z1 + 1) {
+        for y in y0..(y1 + 1) {
+            for x in x0..(x1 + 1) {
+                let ci = (z * n + y) * n + x
+                for k in g.start[ci]..g.start[ci + 1] {
+                    let id = g.idx[k]; let iu = id.to_u64()
+                    if seen[iu] != stamp {
+                        seen[iu] = stamp
+                        if boxes_overlap(q, g.boxes[iu], pad) { out.push(id) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 2D CSR RayGrid
+struct RayGrid { tris: Vec<Tri3>, lo: V3, cy: f64, cz: f64, n: u64, start: Vec<u64>, idx: Vec<u64>, off_y: f64, off_z: f64 }
+
+fn raygrid_new(m: Mesh) -> RayGrid {
+    let tidx = triangulate(m)
+    let tris: Vec<Tri3> = Vec.with_capacity(tidx.len())
+    for t in tidx { tris.push(Tri3 { a: m.verts[t.a.to_u64()], b: m.verts[t.b.to_u64()], c: m.verts[t.c.to_u64()] }) }
+    let bb = mesh_bbox(m)
+    let n: u64 = 1
+    while n * n < tris.len() / 2 && n < 128 { n += 1 }
+    let ext = vmax(vsub(bb.hi, bb.lo), vsplat(1.0e-9))
+    let cy = ext.y / n.to_f64(); let cz = ext.z / n.to_f64()
+    let nn = n * n
+    let start: Vec<u64> = Vec.with_capacity(nn + 1); for _ in 0..(nn + 1) { start.push(0) }
+    for t in tris {
+        let y0 = cell_of(fmin(t.a.y, fmin(t.b.y, t.c.y)), bb.lo.y, cy, n)
+        let y1 = cell_of(fmax(t.a.y, fmax(t.b.y, t.c.y)), bb.lo.y, cy, n)
+        let z0 = cell_of(fmin(t.a.z, fmin(t.b.z, t.c.z)), bb.lo.z, cz, n)
+        let z1 = cell_of(fmax(t.a.z, fmax(t.b.z, t.c.z)), bb.lo.z, cz, n)
+        for z in z0..(z1 + 1) { for y in y0..(y1 + 1) { start[z * n + y + 1] += 1 } }
+    }
+    for c in 0..nn { start[c + 1] += start[c] }
+    let total = start[nn]
+    let idx: Vec<u64> = Vec.with_capacity(total); for _ in 0..total { idx.push(0) }
+    let fill: Vec<u64> = Vec.with_capacity(nn); for c in 0..nn { fill.push(start[c]) }
+    for i in 0..tris.len() {
+        let t = tris[i]
+        let y0 = cell_of(fmin(t.a.y, fmin(t.b.y, t.c.y)), bb.lo.y, cy, n)
+        let y1 = cell_of(fmax(t.a.y, fmax(t.b.y, t.c.y)), bb.lo.y, cy, n)
+        let z0 = cell_of(fmin(t.a.z, fmin(t.b.z, t.c.z)), bb.lo.z, cz, n)
+        let z1 = cell_of(fmax(t.a.z, fmax(t.b.z, t.c.z)), bb.lo.z, cz, n)
+        for z in z0..(z1 + 1) { for y in y0..(y1 + 1) { let ci = z * n + y; idx[fill[ci]] = i; fill[ci] += 1 } }
+    }
+    let s = vlen(ext)
+    RayGrid { tris, lo: bb.lo, cy, cz, n, start, idx, off_y: 3.1415926e-7 * s, off_z: 2.7182818e-7 * s }
+}
+
+fn raygrid_inside(rg: RayGrid, p0: V3) -> bool {
+    let py = p0.y + rg.off_y; let pz = p0.z + rg.off_z
+    let y = cell_of(py, rg.lo.y, rg.cy, rg.n); let z = cell_of(pz, rg.lo.z, rg.cz, rg.n)
+    let cell = z * rg.n + y
+    let cnt: u64 = 0
+    for k in rg.start[cell]..rg.start[cell + 1] {
+        let t = rg.tris[rg.idx[k]]
+        let d1 = (py - t.b.y) * (t.a.z - t.b.z) - (t.a.y - t.b.y) * (pz - t.b.z)
+        let d2 = (py - t.c.y) * (t.b.z - t.c.z) - (t.b.y - t.c.y) * (pz - t.c.z)
+        let d3 = (py - t.a.y) * (t.c.z - t.a.z) - (t.c.y - t.a.y) * (pz - t.a.z)
+        let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0
+        let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0
+        if neg && pos { continue }
+        let n = vcross(vsub(t.b, t.a), vsub(t.c, t.a))
+        if std.f64.abs(n.x) < 1.0e-300 { continue }
+        let x = t.a.x - (n.y * (py - t.a.y) + n.z * (pz - t.a.z)) / n.x
+        if x > p0.x { cnt += 1 }
+    }
+    (cnt & 1) == 1
+}
+
+// Spatial hash vertex weld (PGrid)
+@derive(Copy)
+struct CellKey { x: i64, y: i64, z: i64 }
+
+@overflow(wrap) @inline fn hash_key(k: CellKey) -> u64 {
+    let h = k.x.to_u64() * 0x9E3779B185EBCA87u64
+    let h1 = h ^ (k.y.to_u64() * 0xC2B2AE3D27D4EB4Fu64)
+    let h2 = h1 ^ (k.z.to_u64() * 0x165667B19E3779F9u64)
+    h2 ^ (h2 >> 29)
+}
+
+@inline fn key_eq(a: CellKey, b: CellKey) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
+
+struct PGrid { inv: f64, slot: Vec<u32>, mask: u64, keys: Vec<CellKey>, head: Vec<u32>, next_v: Vec<u32> }
+
+fn pgrid_new(cell: f64, cap_v: u64) -> PGrid {
+    let cap: u64 = 16
+    while cap < cap_v * 2 { cap = cap * 2 }
+    let slot: Vec<u32> = Vec.with_capacity(cap); for _ in 0..cap { slot.push(U32_MAX) }
+    PGrid { inv: 1.0 / cell, slot, mask: cap - 1, keys: Vec.with_capacity(cap_v), head: Vec.with_capacity(cap_v), next_v: Vec.with_capacity(cap_v) }
+}
+
+@inline fn pgrid_key(g: PGrid, p: V3) -> CellKey {
+    CellKey {
+        x: std.f64.floor(p.x * g.inv).to_i64(),
+        y: std.f64.floor(p.y * g.inv).to_i64(),
+        z: std.f64.floor(p.z * g.inv).to_i64(),
+    }
+}
+
+fn pgrid_find(g: PGrid, k: CellKey) -> u64 {
+    let i = hash_key(k) & g.mask
+    while true {
+        let s = g.slot[i]
+        if s == U32_MAX || key_eq(g.keys[s.to_u64()], k) { return i }
+        i = (i + 1) & g.mask
+    }
+    0
+}
+
+fn pgrid_insert(mut g: PGrid, p: V3, id: u32) {
+    let k = pgrid_key(g, p)
+    let i = pgrid_find(g, k)
+    let s = g.slot[i]
+    if s != U32_MAX {
+        g.next_v.push(g.head[s.to_u64()])
+        g.head[s.to_u64()] = id
+        return
+    }
+    let bi = g.keys.len().to_u32()
+    g.slot[i] = bi
+    g.keys.push(k); g.head.push(id); g.next_v.push(U32_MAX)
+    if g.keys.len() * 2 > g.slot.len() {
+        let ncap = g.slot.len() * 2
+        let nslot: Vec<u32> = Vec.with_capacity(ncap); for _ in 0..ncap { nslot.push(U32_MAX) }
+        g.slot = nslot; g.mask = ncap - 1
+        for j in 0..g.keys.len() { g.slot[pgrid_find(g, g.keys[j])] = j.to_u32() }
+    }
+}
+
+fn pgrid_get_or_add(mut g: PGrid, mut pts: Vec<V3>, p: V3, tol: f64, tol2: f64) -> u32 {
+    let k0 = pgrid_key(g, vsub(p, vsplat(tol)))
+    let k1 = pgrid_key(g, vadd(p, vsplat(tol)))
+    let kx = k0.x
+    while kx <= k1.x {
+        let ky = k0.y
+        while ky <= k1.y {
+            let kz = k0.z
+            while kz <= k1.z {
+                let sl = g.slot[pgrid_find(g, CellKey { x: kx, y: ky, z: kz })]
+                if sl != U32_MAX {
+                    let cur = g.head[sl.to_u64()]
+                    while cur != U32_MAX {
+                        if vlen2(vsub(pts[cur.to_u64()], p)) <= tol2 { return cur }
+                        cur = g.next_v[cur.to_u64()]
+                    }
+                }
+                kz += 1i64
+            }
+            ky += 1i64
+        }
+        kx += 1i64
+    }
+    let id = pts.len().to_u32()
+    pts.push(p)
+    pgrid_insert(mut g, p, id)
+    id
+}
+
+// 2D geometry helpers & exact port of Bob's face_region / chain_region / triangulate_loops / ear_clip
+@inline fn proj2(p: V3, n: V3) -> V2 {
+    let ax = std.f64.abs(n.x); let ay = std.f64.abs(n.y); let az = std.f64.abs(n.z)
+    if az >= ax && az >= ay {
+        if n.z > 0.0 { v2(p.x, p.y) } else { v2(p.y, p.x) }
+    } else if ax >= ay {
+        if n.x > 0.0 { v2(p.y, p.z) } else { v2(p.z, p.y) }
+    } else if n.y > 0.0 {
+        v2(p.z, p.x)
+    } else {
+        v2(p.x, p.z)
+    }
+}
+
+@inline fn cross2(o: V2, a: V2, b: V2) -> f64 { (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) }
+
+fn seg_cross(a: V2, b: V2, c: V2, d: V2) -> bool {
+    let d1 = cross2(a, b, c); let d2 = cross2(a, b, d)
+    let d3 = cross2(c, d, a); let d4 = cross2(c, d, b)
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+}
+
+fn area2(l: [V2]) -> f64 {
+    let k = l.len()
+    let s: f64 = 0.0
+    for i in 0..k {
+        let a = l[i]; let b = l[(i + 1) % k]
+        s += a.x * b.y - b.x * a.y
+    }
+    s * 0.5
+}
+
+fn pt_in_loop(p: V2, l: [V2]) -> bool {
+    let k = l.len()
+    let c = false
+    for i in 0..k {
+        let a = l[i]; let b = l[(i + 1) % k]
+        if (a.y > p.y) != (b.y > p.y) {
+            let x = a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+            if x > p.x { c = !c }
+        }
+    }
+    c
+}
+
+fn ring2_is_convex(l: [V2]) -> bool {
+    let k = l.len()
+    if k < 3 { return false }
+    for i in 0..k {
+        if cross2(l[i], l[(i + 1) % k], l[(i + 2) % k]) < -1.0e-14 { return false }
+    }
+    true
+}
+
+fn pt_in_convex(c: V3, v: [V3], n: V3, tol: f64) -> bool {
+    let k = v.len()
+    for i in 0..k {
+        let a = v[i]; let b = v[(i + 1) % k]
+        let en = vcross(vsub(b, a), n)
+        let l = vlen(en)
+        if l > 0.0 && vdot(en, vsub(c, a)) / l > tol { return false }
+    }
+    true
+}
+
+fn ear_clip(ring2: [V2], mut out_tris: Vec<TriIdx>) -> bool {
+    out_tris.clear()
+    let n = ring2.len()
+    let idx: Vec<u32> = Vec.with_capacity(n)
+    for i in 0..n { idx.push(i.to_u32()) }
+    let guard: u64 = 0
+    while idx.len() > 3 {
+        guard += 1
+        if guard > 100000 { return false }
+        let k = idx.len()
+        let found = false
+        for i in 0..k {
+            let ia = idx[(i + k - 1) % k]; let ib = idx[i]; let ic = idx[(i + 1) % k]
+            let a = ring2[ia.to_u64()]; let b = ring2[ib.to_u64()]; let c = ring2[ic.to_u64()]
+            if cross2(a, b, c) > 0.0 {
+                let inside = false
+                for j in 0..k {
+                    let q = ring2[idx[j].to_u64()]
+                    let same = (q.x == a.x && q.y == a.y) || (q.x == b.x && q.y == b.y) || (q.x == c.x && q.y == c.y)
+                    if !same && cross2(a, b, q) >= 0.0 && cross2(b, c, q) >= 0.0 && cross2(c, a, q) >= 0.0 {
+                        inside = true; break
+                    }
+                }
+                if !inside {
+                    out_tris.push(TriIdx { a: ia, b: ib, c: ic })
+                    // Shift left from i
+                    let m = i
+                    while m + 1 < k { idx[m] = idx[m + 1]; m += 1 }
+                    let _ = idx.pop() catch { std.NotFound { .. } => 0u32 }
+                    found = true
+                    break
+                }
+            }
+        }
+        if !found { return false }
+    }
+    if idx.len() == 3 {
+        out_tris.push(TriIdx { a: idx[0], b: idx[1], c: idx[2] })
+    }
+    true
+}
+
+fn sort_split_pts(mut xs: [SplitPt]) {
+    let n = xs.len()
+    for i in 1..n {
+        let key = xs[i]
+        let j = i
+        while j > 0 && xs[j - 1].t > key.t { xs[j] = xs[j - 1]; j -= 1 }
+        xs[j] = key
+    }
+}
+
+fn sort_dist_idx(mut xs: [DistIdx]) {
+    let n = xs.len()
+    for i in 1..n {
+        let key = xs[i]
+        let j = i
+        while j > 0 && xs[j - 1].d > key.d { xs[j] = xs[j - 1]; j -= 1 }
+        xs[j] = key
+    }
+}
+
+fn sort_holes_desc(mut xs: [HoleSort]) {
+    let n = xs.len()
+    for i in 1..n {
+        let key = xs[i]
+        let j = i
+        while j > 0 && xs[j - 1].mx < key.mx { xs[j] = xs[j - 1]; j -= 1 }
+        xs[j] = key
+    }
+}
+
+fn bsearch_u64(sorted: [u64], key: u64) -> bool {
+    let lo: u64 = 0; let hi = sorted.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let v = sorted[mid]
+        if v == key { return true }
+        if v < key { lo = mid + 1 } else { hi = mid }
+    }
+    false
+}
+
+fn triangulate_loops(l3_vs: [V3], l3_off: [u64], np: V3, pw: f64, flip_out: bool, mut dst: PolySet) -> bool {
+    let nl0 = l3_off.len() - 1
+    // Drop collinear vertices and project to 2D
+    let c3_vs: Vec<V3> = Vec.with_capacity(l3_vs.len())
+    let c2_vs: Vec<V2> = Vec.with_capacity(l3_vs.len())
+    let c_off: Vec<u64> = Vec.with_capacity(nl0 + 1)
+    c_off.push(0)
+    for li in 0..nl0 {
+        let s = l3_off[li]; let e = l3_off[li + 1]; let k = e - s
+        if k < 3 { continue }
+        let start = c3_vs.len()
+        for i in 0..k {
+            let a = l3_vs[s + (i + k - 1) % k]; let b = l3_vs[s + i]; let c = l3_vs[s + (i + 1) % k]
+            let e1 = vsub(b, a); let e2 = vsub(c, b)
+            if vlen(vcross(e1, e2)) > 1.0e-12 * (vlen(e1) * vlen(e2) + 1.0e-30) {
+                c3_vs.push(b); c2_vs.push(proj2(b, np))
+            }
+        }
+        if c3_vs.len() - start >= 3 { c_off.push(c3_vs.len()) }
+        else {
+            while c3_vs.len() > start {
+                let _ = c3_vs.pop() catch { std.NotFound { .. } => vzero() }
+                let _ = c2_vs.pop() catch { std.NotFound { .. } => v2(0.0, 0.0) }
+            }
+        }
+    }
+    let nl = c_off.len() - 1
+    let areas: Vec<f64> = Vec.with_capacity(nl)
+    let outers: Vec<u64> = Vec.with_capacity(nl)
+    let holes: Vec<u64> = Vec.with_capacity(nl)
+    for i in 0..nl {
+        let a = area2(c2_vs[c_off[i]..c_off[i + 1]])
+        areas.push(a)
+        if a > 0.0 { outers.push(i) } else { holes.push(i) }
+    }
+    let assigned: Vec<u64> = Vec.with_capacity(nl); for _ in 0..nl { assigned.push(U64_MAX) }
+    for h in holes {
+        let hp0 = c2_vs[c_off[h]]
+        for o in outers {
+            if pt_in_loop(hp0, c2_vs[c_off[o]..c_off[o + 1]]) {
+                let cur = assigned[h]
+                if cur == U64_MAX || areas[o] < areas[cur] { assigned[h] = o }
+            }
+        }
+        if assigned[h] == U64_MAX { return false }
+    }
+    let tmp_tris: Vec<TriIdx> = Vec.with_capacity(64)
+    let tri_v: [V3; 3] = [vzero(); 3]
+    for o in outers {
+        let os = c_off[o]; let oe = c_off[o + 1]
+        let hs_s: Vec<HoleSort> = Vec.new()
+        for h in holes {
+            if assigned[h] == o {
+                let hs0 = c_off[h]; let he0 = c_off[h + 1]
+                let mx = c2_vs[hs0].x
+                for j in (hs0 + 1)..he0 { if c2_vs[j].x > mx { mx = c2_vs[j].x } }
+                hs_s.push(HoleSort { mx, idx: h })
+            }
+        }
+        if hs_s.len() == 0 && ring2_is_convex(c2_vs[os..oe]) {
+            if flip_out { ps_push_from_flipped(mut dst, c3_vs[os..oe], np, pw, U32_MAX, ON_NONE) }
+            else { ps_push_from(mut dst, c3_vs[os..oe], np, pw, U32_MAX, ON_NONE) }
+            continue
+        }
+        if hs_s.len() > 1 { sort_holes_desc(mut hs_s[..]) }
+        let ring3: Vec<V3> = Vec.with_capacity(oe - os + 64)
+        let ring2: Vec<V2> = Vec.with_capacity(oe - os + 64)
+        for j in os..oe { ring3.push(c3_vs[j]); ring2.push(c2_vs[j]) }
+        for hi in 0..hs_s.len() {
+            let h = hs_s[hi].idx
+            let hs0 = c_off[h]; let he0 = c_off[h + 1]; let hm = he0 - hs0
+            let hv: u64 = 0
+            for j in 1..hm { if c2_vs[hs0 + j].x > c2_vs[hs0 + hv].x { hv = j } }
+            let hp = c2_vs[hs0 + hv]
+            let rk = ring2.len()
+            let order: Vec<DistIdx> = Vec.with_capacity(rk)
+            for j in 0..rk {
+                let q = ring2[j]; let dx = q.x - hp.x; let dy = q.y - hp.y
+                order.push(DistIdx { d: dx * dx + dy * dy, idx: j })
+            }
+            sort_dist_idx(mut order[..])
+            let pick = U64_MAX
+            for oi in 0..rk {
+                let j = order[oi].idx
+                let q = ring2[j]
+                let pv = ring2[(j + rk - 1) % rk]; let nx = ring2[(j + 1) % rk]
+                let convex_q = cross2(pv, q, nx) > 0.0
+                let inside_cone = if convex_q { cross2(pv, q, hp) > 0.0 && cross2(q, nx, hp) > 0.0 }
+                    else { !(cross2(pv, q, hp) <= 0.0 && cross2(q, nx, hp) <= 0.0) }
+                if !inside_cone { continue }
+                let blocked = false
+                for e in 0..rk {
+                    if seg_cross(hp, q, ring2[e], ring2[(e + 1) % rk]) { blocked = true; break }
+                }
+                if !blocked {
+                    for hj in hi..hs_s.len() {
+                        let h2 = hs_s[hj].idx; let s2 = c_off[h2]; let m2 = c_off[h2 + 1] - s2
+                        for e in 0..m2 {
+                            if seg_cross(hp, q, c2_vs[s2 + e], c2_vs[s2 + (e + 1) % m2]) { blocked = true; break }
+                        }
+                        if blocked { break }
+                    }
+                }
+                if !blocked { pick = j; break }
+            }
+            if pick == U64_MAX { return false }
+            let n2: Vec<V2> = Vec.with_capacity(rk + hm + 2)
+            let n3: Vec<V3> = Vec.with_capacity(rk + hm + 2)
+            for j in 0..(pick + 1) { n2.push(ring2[j]); n3.push(ring3[j]) }
+            for t in 0..(hm + 1) { let u = (hv + t) % hm; n2.push(c2_vs[hs0 + u]); n3.push(c3_vs[hs0 + u]) }
+            for j in pick..rk { n2.push(ring2[j]); n3.push(ring3[j]) }
+            ring2 = n2; ring3 = n3
+        }
+        if !ear_clip(ring2.view_of(), mut tmp_tris) { return false }
+        for ti in tmp_tris {
+            tri_v[0] = ring3[ti.a.to_u64()]; tri_v[1] = ring3[ti.b.to_u64()]; tri_v[2] = ring3[ti.c.to_u64()]
+            if flip_out { ps_push_from_flipped(mut dst, tri_v, np, pw, U32_MAX, ON_NONE) }
+            else { ps_push_from(mut dst, tri_v, np, pw, U32_MAX, ON_NONE) }
+        }
+    }
+    true
+}
+
+fn chain_region(edges: [Seg], np: V3, pw: f64, tol: f64, flip_out: bool, mut dst: PolySet) -> bool {
+    let ne = edges.len()
+    let pts: Vec<V3> = Vec.with_capacity(ne * 2)
+    let g = pgrid_new(tol * 4.0, ne * 2 + 1)
+    let tol2 = tol * tol
+    let ks: Vec<u64> = Vec.with_capacity(ne)
+    for eg in edges {
+        let ia = pgrid_get_or_add(mut g, mut pts, eg.a, tol, tol2)
+        let ib = pgrid_get_or_add(mut g, mut pts, eg.b, tol, tol2)
+        if ia != ib { ks.push(pkey(ia, ib)) }
+    }
+    if ks.len() == 0 { return true }
+    std.slice.sort_u64(mut ks[..])
+    // Dedup
+    let ded: Vec<u64> = Vec.with_capacity(ks.len())
+    for k in ks { if ded.len() == 0 || ded[ded.len() - 1] != k { ded.push(k) } }
+    // Cancel opposite pairs
+    let de: Vec<u64> = Vec.with_capacity(ded.len())
+    for k in ded {
+        let a = (k >> 32).to_u32(); let b = (k & 0xffff_ffffu64).to_u32()
+        if !bsearch_u64(ded.view_of(), pkey(b, a)) { de.push(k) }
+    }
+    let nv = pts.len()
+    let nxt: Vec<u64> = Vec.with_capacity(nv); for _ in 0..nv { nxt.push(U64_MAX) }
+    let indeg: Vec<u32> = Vec.with_capacity(nv); for _ in 0..nv { indeg.push(0u32) }
+    for k in de {
+        let a = (k >> 32); let b = k & 0xffff_ffffu64
+        if nxt[a] != U64_MAX { return false }
+        nxt[a] = b; indeg[b] += 1u32
+    }
+    for k in de { if indeg[k >> 32] != 1u32 { return false } }
+    let used: Vec<bool> = Vec.with_capacity(nv); for _ in 0..nv { used.push(false) }
+    let l_vs: Vec<V3> = Vec.with_capacity(nv)
+    let l_off: Vec<u64> = Vec.with_capacity(16)
+    l_off.push(0)
+    for k in de {
+        let start = k >> 32
+        if used[start] { continue }
+        let cur = start
+        while true {
+            if cur == U64_MAX || used[cur] { return false }
+            used[cur] = true
+            l_vs.push(pts[cur])
+            cur = nxt[cur]
+            if cur == start { break }
+        }
+        l_off.push(l_vs.len())
+    }
+    triangulate_loops(l_vs.view_of(), l_off.view_of(), np, pw, flip_out, mut dst)
+}
+
+fn face_region(pv: [V3], pm: PolyMeta, other: PolySet, crossing: [u32], keep_outside: bool, keep_same: bool, keep_opp: bool, ray: RayGrid, eps: f64, flip_out: bool, mut dst: PolySet) -> bool {
+    let np = pm.n; let pw = pm.w; let k = pm.len
+    let p0 = pv[pm.start..(pm.start + k)]
+    let en: Vec<Plane> = Vec.with_capacity(k)
+    for i in 0..k {
+        let a = p0[i]; let b = p0[(i + 1) % k]
+        let n = vnorm(vcross(vsub(b, a), np))
+        en.push(Plane { n, w: vdot(n, a) })
+    }
+    let tol = eps * 10.0
+    let cands: Vec<Seg> = Vec.with_capacity(crossing.len() * 2)
+    let has_cover = false; let cover_keep = false
+    let ds: Vec<f64> = Vec.with_capacity(16)
+    let pts: [V3; 4] = [vzero(); 4]
+    for qid in crossing {
+        let qm = other.meta[qid.to_u64()]
+        let m = qm.len
+        ds.clear()
+        let any_off = false
+        for j in 0..m {
+            let d = vdot(np, other.vs[qm.start + j]) - pw
+            if std.f64.abs(d) > eps { any_off = true }
+            ds.push(d)
+        }
+        if !any_off {
+            let same = vdot(qm.n, np) > 0.0
+            let keep = if same { keep_same } else { keep_opp }
+            if pt_in_convex(ps_centroid(pv, pm), other.vs[qm.start..(qm.start + m)], np, tol) {
+                has_cover = true; cover_keep = keep
+            }
+            let fwd = same == keep
+            for j in 0..m {
+                let a = other.vs[qm.start + j]; let b = other.vs[qm.start + (j + 1) % m]
+                cands.push(if fwd { Seg { a, b } } else { Seg { a: b, b: a } })
+            }
+            continue
+        }
+        let npts: u64 = 0
+        for j in 0..m {
+            let jn = (j + 1) % m
+            let da = ds[j]; let db = ds[jn]
+            let a_up = da > eps; let b_up = db > eps
+            if a_up != b_up {
+                let below = if a_up { jn } else { j }
+                let pt = if std.f64.abs(ds[below]) <= eps {
+                    other.vs[qm.start + below]
+                } else {
+                    vlerp(other.vs[qm.start + j], other.vs[qm.start + jn], da / (da - db))
+                }
+                if npts < 4 { pts[npts] = pt }
+                npts += 1
+            }
+        }
+        if npts != 2 { continue }
+        let s0 = pts[0]; let s1 = pts[1]
+        let dir = if keep_outside { vcross(qm.n, np) } else { vneg(vcross(qm.n, np)) }
+        cands.push(if vdot(vsub(s1, s0), dir) < 0.0 { Seg { a: s1, b: s0 } } else { Seg { a: s0, b: s1 } })
+    }
+    let edges: Vec<Seg> = Vec.with_capacity(cands.len() + k)
+    // Store per-edge split points in a flat tagged list (most faces have 0..4 splits)
+    let sp_edge: Vec<u64> = Vec.with_capacity(16)
+    let sp_pt: Vec<SplitPt> = Vec.with_capacity(16)
+    for cd in cands {
+        let t0: f64 = 0.0; let t1: f64 = 1.0
+        let dv = vsub(cd.b, cd.a)
+        let empty = false
+        for e in 0..k {
+            let pl = en[e]
+            let f0 = vdot(pl.n, cd.a) - pl.w; let fd = vdot(pl.n, dv)
+            if std.f64.abs(fd) < 1.0e-300 {
+                if f0 > tol { empty = true; break }
+            } else {
+                let t = -f0 / fd
+                if fd > 0.0 { if t < t1 { t1 = t } } else { if t > t0 { t0 = t } }
+            }
+        }
+        if empty || t1 - t0 <= 0.0 { continue }
+        let a = vadd(cd.a, vmul(dv, t0)); let b = vadd(cd.a, vmul(dv, t1))
+        if vlen(vsub(b, a)) <= tol { continue }
+        let on_a = U64_MAX; let on_b = U64_MAX
+        for e in 0..k {
+            let pl = en[e]
+            let ea = p0[e]; let eb = p0[(e + 1) % k]; let eab = vsub(eb, ea); let l2 = vlen2(eab)
+            if std.f64.abs(vdot(pl.n, a) - pl.w) <= tol {
+                on_a = e
+                sp_edge.push(e); sp_pt.push(SplitPt { t: vdot(vsub(a, ea), eab) / l2, p: a })
+            }
+            if std.f64.abs(vdot(pl.n, b) - pl.w) <= tol {
+                on_b = e
+                sp_edge.push(e); sp_pt.push(SplitPt { t: vdot(vsub(b, ea), eab) / l2, p: b })
+            }
+            if on_a == e && on_b == e { return false }
+        }
+        edges.push(Seg { a, b })
+    }
+    if edges.len() == 0 {
+        let keep = if has_cover { cover_keep } else { raygrid_inside(ray, ps_centroid(pv, pm)) != keep_outside }
+        if keep {
+            if flip_out { ps_push_from_flipped(mut dst, p0, np, pw, U32_MAX, ON_NONE) }
+            else { ps_push_from(mut dst, p0, np, pw, U32_MAX, ON_NONE) }
+        }
+        return true
+    }
+    let has_splits = sp_edge.len() > 0
+    let local_sp: Vec<SplitPt> = Vec.with_capacity(8)
+    for e in 0..k {
+        let a = p0[e]; let b = p0[(e + 1) % k]
+        if !has_splits {
+            if vlen(vsub(b, a)) > tol && raygrid_inside(ray, vmul(vadd(a, b), 0.5)) != keep_outside {
+                edges.push(Seg { a, b })
+            }
+            continue
+        }
+        local_sp.clear()
+        for si in 0..sp_edge.len() { if sp_edge[si] == e { local_sp.push(sp_pt[si]) } }
+        if local_sp.len() > 1 { sort_split_pts(mut local_sp[..]) }
+        let prev = a
+        for si in 0..(local_sp.len() + 1) {
+            let nxt_p = if si < local_sp.len() { local_sp[si].p } else { b }
+            if vlen(vsub(nxt_p, prev)) > tol {
+                if raygrid_inside(ray, vmul(vadd(prev, nxt_p), 0.5)) != keep_outside {
+                    edges.push(Seg { a: prev, b: nxt_p })
+                }
+                prev = nxt_p
+            }
+        }
+    }
+    // Save dst len so if chain_region fails we roll back cleanly
+    let save_v = dst.vs.len(); let save_m = dst.meta.len()
+    if chain_region(edges.view_of(), np, pw, tol, flip_out, mut dst) { return true }
+    while dst.vs.len() > save_v { let _ = dst.vs.pop() catch { std.NotFound { .. } => vzero() } }
+    while dst.meta.len() > save_m { let _ = dst.meta.pop() catch { std.NotFound { .. } => PolyMeta { start: 0, len: 0, n: vzero(), w: 0.0, id: U32_MAX, tag: 0 } } }
+    false
+}
+
+fn may_cross(pv: [V3], pm: PolyMeta, pb: BBox, qv: [V3], qm: PolyMeta, qb: BBox, eps: f64) -> bool {
+    if !boxes_overlap(pb, qb, eps) { return false }
+    let f1 = false; let b1 = false
+    for k in pm.start..(pm.start + pm.len) {
+        let d = vdot(qm.n, pv[k]) - qm.w
+        if d > eps { f1 = true } else if d < -eps { b1 = true }
+    }
+    if (f1 && !b1) || (b1 && !f1) { return false }
+    let f2 = false; let b2 = false; let on2: u64 = 0
+    for k in qm.start..(qm.start + qm.len) {
+        let d = vdot(pm.n, qv[k]) - pm.w
+        if d > eps { f2 = true } else if d < -eps { b2 = true } else { on2 += 1 }
+    }
+    if on2 < 2 && ((f2 && !b2) || (b2 && !f2)) { return false }
+    true
+}
+
+fn split_poly_out_in(pln: V3, plw: f64, pv: [V3], pm: PolyMeta, eps: f64, mut out_p: PolySet, mut in_p: PolySet, mut types: Vec<u8>, mut fv: Vec<V3>, mut bv: Vec<V3>) {
+    types.clear()
+    let ptype: u8 = 0
+    for i in 0..pm.len {
+        let t = vdot(pln, pv[pm.start + i]) - plw
+        let ty: u8 = if t < -eps { BACK } else if t > eps { FRONT } else { COPLANAR }
+        ptype = ptype | ty; types.push(ty)
+    }
+    if ptype == COPLANAR || ptype == FRONT { ps_push_from(mut out_p, pv[pm.start..(pm.start + pm.len)], pm.n, pm.w, pm.id, pm.tag) }
+    else if ptype == BACK { ps_push_from(mut in_p, pv[pm.start..(pm.start + pm.len)], pm.n, pm.w, pm.id, pm.tag) }
+    else {
+        fv.clear(); bv.clear()
+        let k = pm.len
+        for i in 0..k {
+            let j = (i + 1) % k
+            let ti = types[i]; let tj = types[j]; let vi = pv[pm.start + i]; let vj = pv[pm.start + j]
+            if ti != BACK { fv.push(vi) }
+            if ti != FRONT { bv.push(vi) }
+            if (ti | tj) == SPANNING {
+                let v = vlerp(vi, vj, (plw - vdot(pln, vi)) / vdot(pln, vsub(vj, vi)))
+                fv.push(v); bv.push(v)
+            }
+        }
+        ps_push_from(mut out_p, fv.view_of(), pm.n, pm.w, pm.id, pm.tag)
+        ps_push_from(mut in_p, bv.view_of(), pm.n, pm.w, pm.id, pm.tag)
+    }
+}
+
+fn split_poly_all(pln: V3, plw: f64, pv: [V3], pm: PolyMeta, eps: f64, mut dst: PolySet, mut types: Vec<u8>, mut fv: Vec<V3>, mut bv: Vec<V3>) {
+    types.clear()
+    let ptype: u8 = 0
+    for i in 0..pm.len {
+        let t = vdot(pln, pv[pm.start + i]) - plw
+        let ty: u8 = if t < -eps { BACK } else if t > eps { FRONT } else { COPLANAR }
+        ptype = ptype | ty; types.push(ty)
+    }
+    if ptype != SPANNING { ps_push_from(mut dst, pv[pm.start..(pm.start + pm.len)], pm.n, pm.w, pm.id, pm.tag) }
+    else {
+        fv.clear(); bv.clear()
+        let k = pm.len
+        for i in 0..k {
+            let j = (i + 1) % k
+            let ti = types[i]; let tj = types[j]; let vi = pv[pm.start + i]; let vj = pv[pm.start + j]
+            if ti != BACK { fv.push(vi) }
+            if ti != FRONT { bv.push(vi) }
+            if (ti | tj) == SPANNING {
+                let v = vlerp(vi, vj, (plw - vdot(pln, vi)) / vdot(pln, vsub(vj, vi)))
+                fv.push(v); bv.push(v)
+            }
+        }
+        ps_push_from(mut dst, fv.view_of(), pm.n, pm.w, pm.id, pm.tag)
+        ps_push_from(mut dst, bv.view_of(), pm.n, pm.w, pm.id, pm.tag)
+    }
+}
+
+fn split_local(src: PolySet, pi: u64, other: PolySet, other_boxes: [BBox], crossing: [u32], eps: f64, seps: f64, mut types: Vec<u8>, mut fv: Vec<V3>, mut bv: Vec<V3>) -> PolySet {
+    let frags = ps_new(8); ps_push_slice(mut frags, src, pi); frags.meta[0].tag = ON_NONE
+    let next = ps_new(8); let rest = ps_new(8); let keep_in = ps_new(8); let outside = ps_new(8)
+    for qid in crossing {
+        let qi = qid.to_u64(); let qm = other.meta[qi]; let qb = other_boxes[qi]
+        next.vs.clear(); next.meta.clear()
+        for fi in 0..frags.meta.len() {
+            let fm = frags.meta[fi]; let fb = ps_box(frags.vs.view_of(), fm)
+            if !may_cross(frags.vs.view_of(), fm, fb, other.vs.view_of(), qm, qb, eps) { ps_push_slice(mut next, frags, fi); continue }
+            let maxd: f64 = 0.0
+            for k in fm.start..(fm.start + fm.len) {
+                let d = std.f64.abs(vdot(qm.n, frags.vs[k]) - qm.w)
+                if d > maxd { maxd = d }
+            }
+            if maxd <= eps {
+                if fm.tag != ON_NONE { ps_push_slice(mut next, frags, fi); continue }
+                rest.vs.clear(); rest.meta.clear(); outside.vs.clear(); outside.meta.clear()
+                ps_push_slice(mut rest, frags, fi)
+                for e in 0..qm.len {
+                    let a = other.vs[qm.start + e]; let b = other.vs[qm.start + (e + 1) % qm.len]
+                    let en = vnorm(vcross(vsub(b, a), qm.n)); let ew = vdot(en, a)
+                    keep_in.vs.clear(); keep_in.meta.clear()
+                    for ri in 0..rest.meta.len() {
+                        split_poly_out_in(en, ew, rest.vs.view_of(), rest.meta[ri], seps, mut outside, mut keep_in, mut types, mut fv, mut bv)
+                    }
+                    let tmp_r = rest; rest = keep_in; keep_in = tmp_r
+                }
+                let same: u8 = if rest.meta.len() == 0 { ON_NONE } else if vdot(rest.meta[0].n, qm.n) > 0.0 { ON_SAME } else { ON_OPP }
+                for ri in 0..rest.meta.len() {
+                    let pm = rest.meta[ri]
+                    ps_push_from(mut next, rest.vs[pm.start..(pm.start + pm.len)], pm.n, pm.w, pm.id, same)
+                }
+                for oi in 0..outside.meta.len() { ps_push_slice(mut next, outside, oi) }
+                continue
+            }
+            split_poly_all(qm.n, qm.w, frags.vs.view_of(), fm, seps, mut next, mut types, mut fv, mut bv)
+        }
+        let tmp = frags; frags = next; next = tmp
+    }
+    frags
+}
+
+fn polys_to_welded_mesh(ps: PolySet, eps: f64) -> Mesh {
+    let nv = ps.vs.len()
+    let g = pgrid_new(eps * 4.0, nv + 1)
+    let newv: Vec<V3> = Vec.with_capacity(nv)
+    let idx: Vec<u32> = Vec.with_capacity(nv)
+    let off: Vec<u64> = Vec.with_capacity(ps.meta.len() + 1); off.push(0)
+    let eps2 = eps * eps
+    let ring: Vec<u32> = Vec.with_capacity(16)
+    for pi in 0..ps.meta.len() {
+        let pm = ps.meta[pi]
+        ring.clear()
+        for k in pm.start..(pm.start + pm.len) {
+            let found = pgrid_get_or_add(mut g, mut newv, ps.vs[k], eps, eps2)
+            if ring.len() == 0 || ring[ring.len() - 1] != found { ring.push(found) }
+        }
+        while ring.len() > 1 && ring[0] == ring[ring.len() - 1] {
+            let _ = ring.pop() catch { std.NotFound { .. } => 0u32 }
+        }
+        if ring.len() >= 3 {
+            for r in ring { idx.push(r) }
+            off.push(idx.len())
+        }
+    }
+    Mesh { verts: newv, idx, off, smooth: 0.0 }
+}
+
+fn fix_tjunctions(mut m: Mesh, eps: f64) {
+    let nv = m.verts.len()
+    if nv == 0 { return }
+    let bb = mesh_bbox(m)
+    let ext = vmax(vsub(bb.hi, bb.lo), vsplat(1.0e-9))
+    let n: u64 = 1; while n * n * n < nv && n < 32 { n += 1 }
+    let cell = v3(ext.x / n.to_f64(), ext.y / n.to_f64(), ext.z / n.to_f64())
+    let nn = n * n * n
+    let start: Vec<u64> = Vec.with_capacity(nn + 1); for _ in 0..(nn + 1) { start.push(0) }
+    for p in m.verts {
+        start[(cell_of(p.z, bb.lo.z, cell.z, n) * n + cell_of(p.y, bb.lo.y, cell.y, n)) * n + cell_of(p.x, bb.lo.x, cell.x, n) + 1] += 1
+    }
+    for c in 0..nn { start[c + 1] += start[c] }
+    let vidx: Vec<u32> = Vec.with_capacity(nv); for _ in 0..nv { vidx.push(0u32) }
+    let fill: Vec<u64> = Vec.with_capacity(nn); for c in 0..nn { fill.push(start[c]) }
+    for i in 0..nv {
+        let p = m.verts[i]
+        let ci = (cell_of(p.z, bb.lo.z, cell.z, n) * n + cell_of(p.y, bb.lo.y, cell.y, n)) * n + cell_of(p.x, bb.lo.x, cell.x, n)
+        vidx[fill[ci]] = i.to_u32(); fill[ci] += 1
+    }
+    let eps2 = eps * eps
+    let eps2_4 = eps2 * 4.0
+    let eps3 = eps * 3.0
+    let nidx: Vec<u32> = Vec.with_capacity(m.idx.len() + 128)
+    let noff: Vec<u64> = Vec.with_capacity(m.off.len()); noff.push(0)
+    let hits_t: Vec<u64> = Vec.with_capacity(8)
+    let nf = m.off.len() - 1
+    for f in 0..nf {
+        let s = m.off[f]; let e = m.off[f + 1]; let k = e - s
+        for i in 0..k {
+            let ia = m.idx[s + i]; let ib = m.idx[s + (i + 1) % k]
+            nidx.push(ia)
+            let pa = m.verts[ia.to_u64()]; let pb = m.verts[ib.to_u64()]
+            let ab = vsub(pb, pa); let ab2 = vlen2(ab)
+            if ab2 <= eps2 { continue }
+            let elo = vmin(pa, pb); let ehi = vmax(pa, pb)
+            let x0 = cell_of(elo.x - eps3, bb.lo.x, cell.x, n); let x1 = cell_of(ehi.x + eps3, bb.lo.x, cell.x, n)
+            let y0 = cell_of(elo.y - eps3, bb.lo.y, cell.y, n); let y1 = cell_of(ehi.y + eps3, bb.lo.y, cell.y, n)
+            let z0 = cell_of(elo.z - eps3, bb.lo.z, cell.z, n); let z1 = cell_of(ehi.z + eps3, bb.lo.z, cell.z, n)
+            hits_t.clear()
+            for cz in z0..(z1 + 1) {
+                for cy in y0..(y1 + 1) {
+                    for cx in x0..(x1 + 1) {
+                        let ci = (cz * n + cy) * n + cx
+                        for q in start[ci]..start[ci + 1] {
+                            let iv = vidx[q]
+                            if iv == ia || iv == ib { continue }
+                            let pv = m.verts[iv.to_u64()]
+                            if pv.x < elo.x - eps3 || pv.x > ehi.x + eps3 || pv.y < elo.y - eps3 || pv.y > ehi.y + eps3 || pv.z < elo.z - eps3 || pv.z > ehi.z + eps3 { continue }
+                            let t = vdot(vsub(pv, pa), ab) / ab2
+                            if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 { continue }
+                            if vlen2(vsub(pv, vadd(pa, vmul(ab, t)))) <= eps2_4 {
+                                hits_t.push(((t * 4294967295.0).to_u64() << 32) | iv.to_u64())
+                            }
+                        }
+                    }
+                }
+            }
+            if hits_t.len() > 0 {
+                if hits_t.len() > 1 { std.slice.sort_u64(mut hits_t[..]) }
+                for h in hits_t {
+                    let iv = (h & 0xffff_ffffu64).to_u32()
+                    if nidx[nidx.len() - 1] != iv { nidx.push(iv) }
+                }
+            }
+        }
+        noff.push(nidx.len())
+    }
+    m.idx = nidx; m.off = noff
+}
+
+fn csg_boolean(a: Mesh, b: Mesh, op: u8) -> Mesh {
+    let bba = mesh_bbox(a); let bbb = mesh_bbox(b)
+    if !boxes_overlap(bba, bbb, 0.0) {
+        if op == OP_UNION { let r = a.clone(); mesh_append(mut r, b); return r }
+        if op == OP_SUB { return a.clone() }
+        return mesh_new()
+    }
+    let scale = 1.0 + vlen(vsub(bba.hi, bba.lo)) + vlen(vsub(bbb.hi, bbb.lo))
+    let eps = 1.0e-9 * scale
+    let pad = 1.0e-7 * scale
+    let seps = 1.0e-7 * fmin(1.0, scale - 1.0)
+    let pa = mesh_to_polys(a); let pb = mesh_to_polys(b)
+    let na = pa.meta.len(); let nb = pb.meta.len()
+    for i in 0..nb { pb.meta[i].id = (na + i).to_u32() }
+    let boxes_a: Vec<BBox> = Vec.with_capacity(na); for i in 0..na { boxes_a.push(ps_box(pa.vs.view_of(), pa.meta[i])) }
+    let boxes_b: Vec<BBox> = Vec.with_capacity(nb); for i in 0..nb { boxes_b.push(ps_box(pb.vs.view_of(), pb.meta[i])) }
+    let grid_a = grid3_new(boxes_a.view_of())
+    let grid_b = grid3_new(boxes_b.view_of())
+    let ray_a = raygrid_new(a)
+    let ray_b = raygrid_new(b)
+    let out = ps_new(na + nb)
+    let seen_b: Vec<u32> = Vec.with_capacity(nb); for _ in 0..nb { seen_b.push(0u32) }
+    let seen_a: Vec<u32> = Vec.with_capacity(na); for _ in 0..na { seen_a.push(0u32) }
+    let near: Vec<u32> = Vec.with_capacity(32)
+    let crossing: Vec<u32> = Vec.with_capacity(32)
+    let types: Vec<u8> = Vec.with_capacity(32)
+    let fv: Vec<V3> = Vec.with_capacity(32)
+    let bv: Vec<V3> = Vec.with_capacity(32)
+    let stamp: u32 = 1u32
+    // Side A
+    for i in 0..na {
+        let pm = pa.meta[i]; let pbx = boxes_a[i]
+        grid3_query(grid_b, pbx, pad, mut seen_b[..], stamp, mut near)
+        stamp += 1u32
+        crossing.clear()
+        for jid in near {
+            let j = jid.to_u64()
+            if may_cross(pa.vs.view_of(), pm, pbx, pb.vs.view_of(), pb.meta[j], boxes_b[j], eps) { crossing.push(jid) }
+        }
+        if crossing.len() > 0 {
+            if face_region(pa.vs.view_of(), pm, pb, crossing.view_of(), op != OP_INTER, op != OP_SUB, op == OP_SUB, ray_b, eps, false, mut out) {
+                continue
+            }
+        } else {
+            let ins = raygrid_inside(ray_b, ps_centroid(pa.vs.view_of(), pm))
+            if ins == (op == OP_INTER) { ps_push_slice(mut out, pa, i) }
+            continue
+        }
+        let frags = split_local(pa, i, pb, boxes_b.view_of(), crossing.view_of(), eps, seps, mut types, mut fv, mut bv)
+        for fi in 0..frags.meta.len() {
+            let fm = frags.meta[fi]
+            let keep = if fm.tag == ON_SAME { op == OP_UNION || op == OP_INTER }
+                else if fm.tag == ON_OPP { op == OP_SUB }
+                else {
+                    let ins = raygrid_inside(ray_b, ps_centroid(frags.vs.view_of(), fm))
+                    if op == OP_INTER { ins } else { !ins }
+                }
+            if keep { ps_push_slice(mut out, frags, fi) }
+        }
+    }
+    // Side B
+    stamp = 1u32
+    for i in 0..nb {
+        let pm = pb.meta[i]; let pbx = boxes_b[i]
+        grid3_query(grid_a, pbx, pad, mut seen_a[..], stamp, mut near)
+        stamp += 1u32
+        crossing.clear()
+        for jid in near {
+            let j = jid.to_u64()
+            if may_cross(pb.vs.view_of(), pm, pbx, pa.vs.view_of(), pa.meta[j], boxes_a[j], eps) { crossing.push(jid) }
+        }
+        if crossing.len() > 0 {
+            if face_region(pb.vs.view_of(), pm, pa, crossing.view_of(), op == OP_UNION, false, false, ray_a, eps, op == OP_SUB, mut out) {
+                continue
+            }
+        } else {
+            let ins = raygrid_inside(ray_a, ps_centroid(pb.vs.view_of(), pm))
+            if ins != (op == OP_UNION) {
+                if op == OP_SUB { ps_push_flipped(mut out, pb, i) } else { ps_push_slice(mut out, pb, i) }
+            }
+            continue
+        }
+        let frags = split_local(pb, i, pa, boxes_a.view_of(), crossing.view_of(), eps, seps, mut types, mut fv, mut bv)
+        for fi in 0..frags.meta.len() {
+            let fm = frags.meta[fi]
+            if fm.tag != ON_NONE { continue }
+            let ins = raygrid_inside(ray_a, ps_centroid(frags.vs.view_of(), fm))
+            if op == OP_UNION { if !ins { ps_push_slice(mut out, frags, fi) } }
+            else if op == OP_SUB { if ins { ps_push_flipped(mut out, frags, fi) } }
+            else { if ins { ps_push_slice(mut out, frags, fi) } }
+        }
+    }
+    let merged = merge_fragments(out, pa, pb)
+    let lo = vsplat(BIG); let hi = vsplat(-BIG)
+    for p in merged.vs { lo = vmin(lo, p); hi = vmax(hi, p) }
+    let diag = if merged.vs.len() > 0 { vlen(vsub(hi, lo)) } else { 0.0 }
+    let weps = if diag > 0.0 { 1.0e-7 * diag } else { 1.0e-7 }
+    let res = polys_to_welded_mesh(merged, weps)
+    fix_tjunctions(mut res, weps)
+    res
+}
+
+fn merge_fragments(ps: PolySet, pa: PolySet, pb: PolySet) -> PolySet {
+    let na = pa.meta.len(); let n = na + pb.meta.len()
+    let area: Vec<f64> = Vec.with_capacity(n); for _ in 0..n { area.push(0.0) }
+    let cnt: Vec<u32> = Vec.with_capacity(n); for _ in 0..n { cnt.push(0u32) }
+    let done: Vec<bool> = Vec.with_capacity(n); for _ in 0..n { done.push(false) }
+    for pi in 0..ps.meta.len() {
+        let pm = ps.meta[pi]; let id = pm.id.to_u64()
+        if id < n {
+            area[id] += ps_area(ps.vs.view_of(), pm)
+            cnt[id] += 1u32
+        }
+    }
+    let out = ps_new(ps.meta.len())
+    let g_keys: Vec<u64> = Vec.new()
+    for pi in 0..ps.meta.len() {
+        let pm = ps.meta[pi]; let id = pm.id.to_u64()
+        if id < n && cnt[id] > 1u32 {
+            let orig_area = if id < na { ps_area(pa.vs.view_of(), pa.meta[id]) } else { ps_area(pb.vs.view_of(), pb.meta[id - na]) }
+            if std.f64.abs(area[id] - orig_area) <= 1.0e-9 * fmax(orig_area, 1.0e-12) + 1.0e-15 {
+                if !done[id] {
+                    done[id] = true
+                    if id < na {
+                        if vdot(pa.meta[id].n, pm.n) < 0.0 { ps_push_flipped(mut out, pa, id) }
+                        else { ps_push_slice(mut out, pa, id) }
+                    } else {
+                        if vdot(pb.meta[id - na].n, pm.n) < 0.0 { ps_push_flipped(mut out, pb, id - na) }
+                        else { ps_push_slice(mut out, pb, id - na) }
+                    }
+                }
+                continue
+            }
+            g_keys.push((id << 32) | pi)
+            continue
+        }
+        ps_push_slice(mut out, ps, pi)
+    }
+    if g_keys.len() > 0 {
+        std.slice.sort_u64(mut g_keys[..])
+        let edges: Vec<Seg> = Vec.with_capacity(64)
+        let i: u64 = 0
+        while i < g_keys.len() {
+            let gid = g_keys[i] >> 32
+            let j = i + 1
+            while j < g_keys.len() && (g_keys[j] >> 32) == gid { j += 1 }
+            if j - i == 1 {
+                ps_push_slice(mut out, ps, g_keys[i] & 0xffff_ffffu64)
+                i = j; continue
+            }
+            let gm = ps_new(j - i)
+            let glo = vsplat(BIG); let ghi = vsplat(-BIG)
+            for k in i..j {
+                let pi = g_keys[k] & 0xffff_ffffu64
+                ps_push_slice(mut gm, ps, pi)
+                let pm = ps.meta[pi]
+                for v in pm.start..(pm.start + pm.len) { glo = vmin(glo, ps.vs[v]); ghi = vmax(ghi, ps.vs[v]) }
+            }
+            let geps = 1.0e-9 * fmax(1.0, vlen(vsub(ghi, glo)))
+            let wm = polys_to_welded_mesh(gm, geps)
+            fix_tjunctions(mut wm, geps)
+            edges.clear()
+            for f in 0..(wm.off.len() - 1) {
+                let s = wm.off[f]; let e = wm.off[f + 1]; let fl = e - s
+                for ei in 0..fl {
+                    edges.push(Seg { a: wm.verts[wm.idx[s + ei].to_u64()], b: wm.verts[wm.idx[s + (ei + 1) % fl].to_u64()] })
+                }
+            }
+            let pm0 = ps.meta[g_keys[i] & 0xffff_ffffu64]
+            let save_v = out.vs.len(); let save_m = out.meta.len()
+            if !chain_region(edges.view_of(), pm0.n, pm0.w, geps * 2.0, false, mut out) {
+                while out.vs.len() > save_v { let _ = out.vs.pop() catch { std.NotFound { .. } => vzero() } }
+                while out.meta.len() > save_m { let _ = out.meta.pop() catch { std.NotFound { .. } => PolyMeta { start: 0, len: 0, n: vzero(), w: 0.0, id: U32_MAX, tag: 0 } } }
+                for k in i..j { ps_push_slice(mut out, ps, g_keys[k] & 0xffff_ffffu64) }
+            }
+            i = j
+        }
+    }
+    out
+}
+
+@derive(Copy)
+struct Report { verts: u64, faces: u64, tris: u64, boundary: u64, nonman: u64, watertight: bool, shells: u64, genus: i64, volume: f64, area: f64 }
+
+@inline fn pkey(a: u32, b: u32) -> u64 { (a.to_u64() << 32) | b.to_u64() }
+
+fn uf_find(mut p: Vec<u64>, x0: u64) -> u64 {
+    let x = x0
+    while p[x] != x { p[x] = p[p[x]]; x = p[x] }
+    x
+}
+
+fn make_report(m: Mesh) -> Report {
+    let tm = triangulate_safe(m)
+    let tris = tm.tris; let mverts = tm.verts
+    let nv = mverts.len(); let nt = tris.len()
+    let fk: Vec<u64> = Vec.with_capacity(nt * 3)
+    let bk: Vec<u64> = Vec.with_capacity(nt * 3)
+    let vol: f64 = 0.0; let area: f64 = 0.0
+    for t in tris {
+        if t.a < t.b { fk.push(pkey(t.a, t.b)) } else { bk.push(pkey(t.b, t.a)) }
+        if t.b < t.c { fk.push(pkey(t.b, t.c)) } else { bk.push(pkey(t.c, t.b)) }
+        if t.c < t.a { fk.push(pkey(t.c, t.a)) } else { bk.push(pkey(t.a, t.c)) }
+        let pa = mverts[t.a.to_u64()]; let pb = mverts[t.b.to_u64()]; let pc = mverts[t.c.to_u64()]
+        vol += vdot(pa, vcross(pb, pc))
+        area += vlen(vcross(vsub(pb, pa), vsub(pc, pa)))
+    }
+    std.slice.sort_u64(mut fk[..])
+    std.slice.sort_u64(mut bk[..])
+    let boundary: u64 = 0; let nonman: u64 = 0; let nedges: i64 = 0
+    let i: u64 = 0; let j: u64 = 0
+    while i < fk.len() || j < bk.len() {
+        let key = if j >= bk.len() || (i < fk.len() && fk[i] <= bk[j]) { fk[i] } else { bk[j] }
+        let fw: u64 = 0; while i < fk.len() && fk[i] == key { fw += 1; i += 1 }
+        let bw: u64 = 0; while j < bk.len() && bk[j] == key { bw += 1; j += 1 }
+        nedges += 1
+        if fw + bw == 1 { boundary += 1 }
+        else if !(fw == 1 && bw == 1) { nonman += 1 }
+    }
+    let parent: Vec<u64> = Vec.with_capacity(nv); for k in 0..nv { parent.push(k) }
+    let used: Vec<bool> = Vec.with_capacity(nv); for _ in 0..nv { used.push(false) }
+    for t in tris {
+        used[t.a.to_u64()] = true; used[t.b.to_u64()] = true; used[t.c.to_u64()] = true
+        let ra = uf_find(mut parent, t.a.to_u64()); let rb = uf_find(mut parent, t.b.to_u64())
+        if ra != rb { parent[ra] = rb }
+        let ra2 = uf_find(mut parent, t.b.to_u64()); let rc = uf_find(mut parent, t.c.to_u64())
+        if ra2 != rc { parent[ra2] = rc }
+    }
+    let shells: u64 = 0; let nvu: i64 = 0
+    for k in 0..nv {
+        if used[k] { nvu += 1; if uf_find(mut parent, k) == k { shells += 1 } }
+    }
+    let chi = nvu - nedges + nt.to_i64()
+    let genus = if boundary == 0 && nonman == 0 { (2i64 * shells.to_i64() - chi) / 2i64 } else { 0i64 }
+    Report { verts: nv, faces: mesh_nfaces(m), tris: nt, boundary, nonman, watertight: boundary == 0 && nonman == 0 && nt > 0, shells, genus, volume: vol / 6.0, area: area * 0.5 }
+}
+
+@inline fn push_le32(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8) & 255u32).to_u8())
+    out.push(((v >> 16) & 255u32).to_u8())
+    out.push(((v >> 24) & 255u32).to_u8())
+}
+
+@inline fn push_f32_le(mut out: Vec<u8>, x: f64) { push_le32(mut out, std.f32.to_bits(x.to_f32())) }
+
+fn export_glb(m: Mesh) -> Vec<u8> {
+    let tm = triangulate_safe(m)
+    let tris = tm.tris; let mverts = tm.verts
+    let nt = tris.len(); let nv = mverts.len()
+    let smooth = m.smooth > 0.0
+    let vn: Vec<V3> = Vec.new()
+    if smooth {
+        for _ in 0..nv { vn.push(vzero()) }
+        for t in tris {
+            let pa = mverts[t.a.to_u64()]; let pb = mverts[t.b.to_u64()]; let pc = mverts[t.c.to_u64()]
+            let cr = vcross(vsub(pb, pa), vsub(pc, pa))
+            let ar = vlen(cr); let fnrm = vnorm(cr)
+            let e01 = vsub(pb, pa); let e02 = vsub(pc, pa)
+            let e12 = vsub(pc, pb); let e10 = vsub(pa, pb)
+            let e20 = vsub(pa, pc); let e21 = vsub(pb, pc)
+            vn[t.a.to_u64()] = vadd(vn[t.a.to_u64()], vmul(fnrm, ar * std.f64.atan2(vlen(vcross(e01, e02)), vdot(e01, e02))))
+            vn[t.b.to_u64()] = vadd(vn[t.b.to_u64()], vmul(fnrm, ar * std.f64.atan2(vlen(vcross(e12, e10)), vdot(e12, e10))))
+            vn[t.c.to_u64()] = vadd(vn[t.c.to_u64()], vmul(fnrm, ar * std.f64.atan2(vlen(vcross(e20, e21)), vdot(e20, e21))))
+        }
+        for i in 0..nv { if vlen2(vn[i]) > 0.0 { vn[i] = vnorm(vn[i]) } }
+    }
+    let ncorner = nt * 3
+    let len_p = ncorner * 12; let len_n = ncorner * 12; let len_i = ncorner * 4
+    let bin_raw = len_p + len_n + len_i
+    let bin_pad = (4 - (bin_raw % 4)) % 4
+    let bin_len = bin_raw + bin_pad
+    let lo = vsplat(BIG); let hi = vsplat(-BIG)
+    for t in tris {
+        let pa = mverts[t.a.to_u64()]; let qa = v3(pa.x, pa.z, -pa.y)
+        let pb = mverts[t.b.to_u64()]; let qb = v3(pb.x, pb.z, -pb.y)
+        let pc = mverts[t.c.to_u64()]; let qc = v3(pc.x, pc.z, -pc.y)
+        lo = vmin(lo, vmin(qa, vmin(qb, qc))); hi = vmax(hi, vmax(qa, vmax(qb, qc)))
+    }
+    let json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"blood-csg\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"part\",\"mesh\":0}],\"meshes\":[{\"name\":\"part\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":0}]}],\"materials\":[{\"name\":\"default\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.8,0.8,1],\"metallicFactor\":0,\"roughnessFactor\":0.5},\"emissiveFactor\":[0,0,0]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":${ncorner},\"type\":\"VEC3\",\"min\":[${lo.x},${lo.y},${lo.z}],\"max\":[${hi.x},${hi.y},${hi.z}]},{\"bufferView\":1,\"componentType\":5126,\"count\":${ncorner},\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5125,\"count\":${ncorner},\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":${len_p},\"target\":34962},{\"buffer\":0,\"byteOffset\":${len_p},\"byteLength\":${len_n},\"target\":34962},{\"buffer\":0,\"byteOffset\":${len_p + len_n},\"byteLength\":${len_i},\"target\":34963}],\"buffers\":[{\"byteLength\":${bin_raw}}]}"
+    let jb = std.bytes.of_str(json)
+    let jpad = (4 - (jb.len() % 4)) % 4
+    let jlen = jb.len() + jpad
+    let total = 12 + 8 + jlen + 8 + bin_len
+    let out: Vec<u8> = Vec.with_capacity(total)
+    push_le32(mut out, 0x46546C67u32); push_le32(mut out, 2u32); push_le32(mut out, total.to_u32())
+    push_le32(mut out, jlen.to_u32()); push_le32(mut out, 0x4E4F534Au32)
+    for b in jb { out.push(b) }
+    for _ in 0..jpad { out.push(32u8) }
+    push_le32(mut out, bin_len.to_u32()); push_le32(mut out, 0x004E4942u32)
+    for t in tris {
+        let pa = mverts[t.a.to_u64()]; push_f32_le(mut out, pa.x); push_f32_le(mut out, pa.z); push_f32_le(mut out, -pa.y)
+        let pb = mverts[t.b.to_u64()]; push_f32_le(mut out, pb.x); push_f32_le(mut out, pb.z); push_f32_le(mut out, -pb.y)
+        let pc = mverts[t.c.to_u64()]; push_f32_le(mut out, pc.x); push_f32_le(mut out, pc.z); push_f32_le(mut out, -pc.y)
+    }
+    if smooth {
+        for t in tris {
+            let na = vn[t.a.to_u64()]; push_f32_le(mut out, na.x); push_f32_le(mut out, na.z); push_f32_le(mut out, -na.y)
+            let nb = vn[t.b.to_u64()]; push_f32_le(mut out, nb.x); push_f32_le(mut out, nb.z); push_f32_le(mut out, -nb.y)
+            let nc = vn[t.c.to_u64()]; push_f32_le(mut out, nc.x); push_f32_le(mut out, nc.z); push_f32_le(mut out, -nc.y)
+        }
+    } else {
+        for t in tris {
+            let pa = mverts[t.a.to_u64()]; let pb = mverts[t.b.to_u64()]; let pc = mverts[t.c.to_u64()]
+            let n = vnorm(vcross(vsub(pb, pa), vsub(pc, pa)))
+            let nx = std.f32.to_bits(n.x.to_f32()); let ny = std.f32.to_bits(n.z.to_f32()); let nz = std.f32.to_bits((-n.y).to_f32())
+            push_le32(mut out, nx); push_le32(mut out, ny); push_le32(mut out, nz)
+            push_le32(mut out, nx); push_le32(mut out, ny); push_le32(mut out, nz)
+            push_le32(mut out, nx); push_le32(mut out, ny); push_le32(mut out, nz)
+        }
+    }
+    for i in 0..ncorner { push_le32(mut out, i.to_u32()) }
+    for _ in 0..bin_pad { out.push(0u8) }
+    out
+}
+
+fn build_task(name: str) -> Mesh {
+    if name == "pedestal_bowl" {
+        let p: [RZ; 9] = [
+            RZ { r: 0.55, z: 0.0 }, RZ { r: 0.55, z: 0.15 }, RZ { r: 0.22, z: 0.15 },
+            RZ { r: 0.22, z: 0.60 }, RZ { r: 0.35, z: 0.60 }, RZ { r: 1.0, z: 1.30 },
+            RZ { r: 0.9, z: 1.30 }, RZ { r: 0.27, z: 0.70 }, RZ { r: 0.0, z: 0.70 },
+        ]
+        return make_revolve(p, 64)
+    } else if name == "stepped_shaft" {
+        let p: [RZ; 11] = [
+            RZ { r: 0.9, z: 0.0 }, RZ { r: 0.9, z: 0.4 }, RZ { r: 0.5, z: 0.4 },
+            RZ { r: 0.5, z: 1.6 }, RZ { r: 0.75, z: 1.6 }, RZ { r: 0.75, z: 2.2 },
+            RZ { r: 0.4, z: 2.2 }, RZ { r: 0.4, z: 3.2 }, RZ { r: 0.25, z: 3.2 },
+            RZ { r: 0.25, z: 3.6 }, RZ { r: 0.0, z: 3.6 },
+        ]
+        return make_revolve(p, 64)
+    } else if name == "big_sphere_flat" {
+        return make_sphere(1.0, 256, 128)
+    } else if name == "big_sphere_smooth" {
+        let m = make_sphere(1.0, 256, 128); m.smooth = 180.0; return m
+    } else if name == "step_block" {
+        let s1 = make_box(3.0, 1.0, 0.3); mesh_set_z0(mut s1, 0.0)
+        let s2 = make_box(2.0, 1.0, 0.3); mesh_set_z0(mut s2, 0.3); mesh_translate(mut s2, 0.5, 0.0, 0.0)
+        let s3 = make_box(1.0, 1.0, 0.3); mesh_set_z0(mut s3, 0.6); mesh_translate(mut s3, 1.0, 0.0, 0.0)
+        return csg_boolean(csg_boolean(s1, s2, OP_UNION), s3, OP_UNION)
+    } else if name == "hollow_cube" {
+        let b = make_box(2.0, 2.0, 2.0)
+        let b1 = csg_boolean(b, make_box(1.6, 1.6, 3.0), OP_SUB)
+        let b2 = csg_boolean(b1, make_box(3.0, 1.6, 1.6), OP_SUB)
+        return csg_boolean(b2, make_box(1.6, 3.0, 1.6), OP_SUB)
+    } else if name == "table_frame" {
+        let top = make_box(2.4, 1.4, 0.12); mesh_set_z0(mut top, 0.88)
+        let legs = mesh_new()
+        let xs: [f64; 4] = [-1.04, -1.04, 1.04, 1.04]
+        let ys: [f64; 4] = [-0.54, 0.54, -0.54, 0.54]
+        for i in 0..4u64 {
+            let leg = make_box(0.12, 0.12, 0.88); mesh_set_z0(mut leg, 0.0); mesh_translate(mut leg, xs[i], ys[i], 0.0)
+            mesh_append(mut legs, leg)
+        }
+        return csg_boolean(top, legs, OP_UNION)
+    } else if name == "vent_panel" {
+        let panel = make_box(3.0, 1.6, 0.1)
+        let slots = mesh_new()
+        for i in 0..10u64 {
+            let s = make_box(0.1, 1.2, 0.4); mesh_translate(mut s, -1.125 + i.to_f64() * 0.25, 0.0, 0.0)
+            mesh_append(mut slots, s)
+        }
+        return csg_boolean(panel, slots, OP_SUB)
+    } else if name == "washer" {
+        return csg_boolean(make_cyl(0.8, 0.12, 64), make_cyl(0.4, 0.3, 64), OP_SUB)
+    } else if name == "crossed_cyls" {
+        let a = make_cyl(0.5, 2.0, 48); mesh_rot_y(mut a, 90.0)
+        let b = make_cyl(0.5, 2.0, 48); mesh_rot_x(mut b, -90.0)
+        return csg_boolean(a, b, OP_INTER)
+    } else if name == "pipe_tee" {
+        let mo = make_cyl(0.6, 4.0, 96); mesh_rot_y(mut mo, 90.0)
+        let bo = make_cyl(0.5, 2.0, 96); mesh_set_z0(mut bo, 0.0)
+        let mb = make_cyl(0.4, 4.2, 96); mesh_rot_y(mut mb, 90.0)
+        let bb = make_cyl(0.32, 2.1, 96); mesh_set_z0(mut bb, 0.0)
+        let r1 = csg_boolean(mo, bo, OP_UNION)
+        let r2 = csg_boolean(r1, mb, OP_SUB)
+        return csg_boolean(r2, bb, OP_SUB)
+    } else if name == "flange_plate" {
+        let cur = csg_boolean(make_box(4.0, 2.0, 0.4), make_cyl(0.5, 0.6, 48), OP_SUB)
+        let holes = mesh_new()
+        let xs: [f64; 4] = [1.4, -1.4, 1.4, -1.4]
+        let ys: [f64; 4] = [0.5, 0.5, -0.5, -0.5]
+        for i in 0..4u64 {
+            let h = make_cyl(0.25, 0.6, 32); mesh_translate(mut h, xs[i], ys[i], 0.0)
+            mesh_append(mut holes, h)
+        }
+        return csg_boolean(cur, holes, OP_SUB)
+    } else if name == "pegboard" {
+        let cur = make_box(3.0, 2.0, 0.2)
+        for row in 0..2u64 {
+            let yy = if row == 0 { -0.7 } else { 0.7 }
+            let holes = mesh_new()
+            for i in 0..7u64 {
+                let h = make_cyl(0.08, 0.4, 16); mesh_translate(mut h, -1.2 + i.to_f64() * 0.4, yy, 0.0)
+                mesh_append(mut holes, h)
+            }
+            cur = csg_boolean(cur, holes, OP_SUB)
+        }
+        return cur
+    } else if name == "gear_blank" {
+        let hub = make_cyl(1.0, 0.4, 64)
+        let teeth = mesh_new()
+        for i in 0..16u64 {
+            let t = make_box(0.3, 0.2, 0.4); mesh_translate(mut t, 1.05, 0.0, 0.0); mesh_rot_z(mut t, 360.0 * i.to_f64() / 16.0)
+            mesh_append(mut teeth, t)
+        }
+        let cur = csg_boolean(hub, teeth, OP_UNION)
+        return csg_boolean(cur, make_cyl(0.25, 0.6, 32), OP_SUB)
+    }
+    mesh_new()
+}
+
+fn write_stdout(s: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out(s) catch { std.sys.IoError { .. } => () }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let task = "step_block"
+    let out_path = "/tmp/b7-bob2/out/b.glb"
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) {
+        if a == "version" { write_stdout("blood-csg 0.1.0\n"); return 0 }
+        else if a == "--task" { if std.sys.Env.arg(i + 1) is .Some(v) { task = v; i += 2; continue } }
+        else if a == "--out" { if std.sys.Env.arg(i + 1) is .Some(v) { out_path = v; i += 2; continue } }
+        i += 1
+    }
+    let t0 = std.time.Timer.start()
+    let m = build_task(task)
+    let eval_us = t0.elapsed_ns() / 1000
+    let rep = make_report(m)
+    let glb = export_glb(m)
+    let glb_len = glb.len()
+    let _ = std.sys.Fs.write_atomic(out_path, glb.view_of()) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: write failed"); return 1 }
+    }
+    let total_us = t0.elapsed_ns() / 1000
+    write_stdout("{\"task\":\"${task}\",\"eval_us\":${eval_us},\"total_us\":${total_us},\"verts\":${rep.verts},\"faces\":${rep.faces},\"tris\":${rep.tris},\"watertight\":${rep.watertight},\"boundary\":${rep.boundary},\"nonman\":${rep.nonman},\"shells\":${rep.shells},\"genus\":${rep.genus},\"volume\":${rep.volume},\"area\":${rep.area},\"glb\":${glb_len}}\n")
+    0
+}

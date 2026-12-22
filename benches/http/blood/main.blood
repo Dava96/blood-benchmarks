@@ -1,0 +1,405 @@
+/// TechEmpower-style HTTP/1.1 loopback server and in-process parse+route driver
+/// built on `pkg/http` (`http.Router`, `http.PreparedReply`, `http.serve_handler`,
+/// and `http.serve_sharded_until`). Zero `unsafe`, zero raw FFI.
+namespace httpbench
+
+@derive(std.Json)
+struct Message {
+    message: str,
+}
+
+const FNV_OFFSET: u64 = 14695981039346656037u64
+const FNV_PRIME: u64 = 1099511628211u64
+const EMPTY_SPAN: http.ParamSpan = http.ParamSpan { off: 0u32, len: 0u32 }
+
+priv fn fnv_byte(h: u64, b: u8) -> u64 {
+    std.u64.wrapping_mul(h ^ b.to_u64(), FNV_PRIME)
+}
+
+priv fn fnv_bytes(mut h: u64, xs: [u8]) -> u64 {
+    for i in 0..xs.len {
+        h = fnv_byte(h, xs[i])
+    }
+    h
+}
+
+priv fn push_hex_u64(mut out: std.bytes.Bytes, v: u64) {
+    let digits: [u8] = b"0123456789abcdef"
+    let i: u64 = 0u64
+    while i < 16u64 {
+        let shift: u64 = (15u64 - i) * 4u64
+        let nib: u64 = (v >> shift) & 0xfu64
+        out.push_byte(digits[nib])
+        i += 1u64
+    }
+}
+
+priv fn build_router() -> http.Router fails { http.RouteConflict } {
+    let routes: Vec<http.Endpoint> = [
+        http.get_route("/plaintext"),
+        http.get_route("/json"),
+        http.get_route("/users/{id}/posts/{pid}"),
+    ]
+    http.Router.compile(routes.view_of())?
+}
+
+priv fn make_plaintext_reply() -> http.PreparedReply {
+    let body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
+    body.push_str("Hello, World!")
+    http.PreparedReply.new(200u16, "text/plain", move body)
+}
+
+@derive(Copy)
+priv struct ReplyOpts {
+    close: bool,
+    head_only: bool,
+}
+
+priv struct BenchHandler {
+    router: http.Router,
+    plaintext: http.PreparedReply,
+    json_w: std.json.Writer,
+    dyn_buf: std.bytes.Bytes,
+    spans: [http.ParamSpan; 16],
+}
+
+priv fn new_handler(move router: http.Router) -> BenchHandler {
+    BenchHandler {
+        router,
+        plaintext: make_plaintext_reply(),
+        json_w: std.json.Writer.with_capacity(64u64),
+        dyn_buf: std.bytes.Bytes.with_capacity(128u64),
+        spans: [EMPTY_SPAN; 16],
+    }
+}
+
+priv fn write_json_reply(mut tx: std.bytes.Bytes, date: [u8], opts: ReplyOpts, body: [u8]) {
+    let r: http.ResponseWriter = http.begin_response(mut tx, 200u16, date)
+    tx.push_str("Server: blood\r\nContent-Type: application/json\r\n")
+    if opts.close { tx.push_str("Connection: close\r\n") }
+    tx.push_str("Content-Length: ")
+    tx.push_u64(body.len)
+    tx.push_str("\r\n")
+    http.finish_headers(mut tx, move r)
+    if !opts.head_only && body.len > 0u64 {
+        tx.push_bytes(body)
+    }
+}
+
+priv fn write_empty_reply(mut tx: std.bytes.Bytes, status: u16, allow: [u8], date: [u8], close: bool) {
+    let r: http.ResponseWriter = http.begin_response(mut tx, status, date)
+    tx.push_str("Server: blood\r\n")
+    if allow.len > 0u64 {
+        tx.push_str("Allow: ")
+        tx.push_bytes(allow)
+        tx.push_str("\r\n")
+    }
+    if close { tx.push_str("Connection: close\r\n") }
+    tx.push_str("Content-Length: 0\r\n")
+    http.finish_headers(mut tx, move r)
+}
+
+impl http.Handler for BenchHandler {
+    fn check_head(mut _h: Self, _head: http.RequestHead, _rx: [u8], _date: [u8], mut _tx: std.bytes.Bytes) -> bool {
+        true
+    }
+
+    fn handle(mut h: Self, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        let head_only: bool = req.head.method is http.Method.Head
+        let opts: ReplyOpts = ReplyOpts { close, head_only }
+        let path: [u8] = http.path_bytes(rx, req.head)
+        match h.router.match_bytes(req.head.method, path, mut h.spans) {
+            http.MatchResult.Found { index, param_count: _ } => {
+                if index == 0u64 {
+                    let mode: http.BodyMode = if head_only { http.BodyMode.HeadOnly } else { http.BodyMode.Full }
+                    h.plaintext.write(mut tx, date, close, mode)
+                } else if index == 1u64 {
+                    h.json_w.clear()
+                    h.json_w.value(Message { message: "Hello, World!" })
+                    write_json_reply(mut tx, date, opts, h.json_w.view_of())
+                } else if index == 2u64 {
+                    let s0: http.ParamSpan = h.spans[0]
+                    let s1: http.ParamSpan = h.spans[1]
+                    let o0: u64 = s0.off.to_u64()
+                    let e0: u64 = o0 + s0.len.to_u64()
+                    let o1: u64 = s1.off.to_u64()
+                    let e1: u64 = o1 + s1.len.to_u64()
+                    let id_b: [u8] = if e0 <= path.len { path[o0..e0] } else { b"" }
+                    let pid_b: [u8] = if e1 <= path.len { path[o1..e1] } else { b"" }
+                    h.dyn_buf.clear()
+                    h.dyn_buf.push_str("{\"user\":")
+                    std.json.push_str_bytes(mut h.dyn_buf, id_b)
+                    h.dyn_buf.push_str(",\"post\":")
+                    std.json.push_str_bytes(mut h.dyn_buf, pid_b)
+                    h.dyn_buf.push_byte(125u8)
+                    write_json_reply(mut tx, date, opts, h.dyn_buf.view_of())
+                } else {
+                    write_empty_reply(mut tx, 404u16, b"", date, close)
+                }
+            }
+            http.MatchResult.WrongMethod { allow } => {
+                write_empty_reply(mut tx, 405u16, allow, date, close)
+            }
+            http.MatchResult.NotFound => {
+                write_empty_reply(mut tx, 404u16, b"", date, close)
+            }
+        }
+    }
+}
+
+priv fn parse_u64_arg(idx: u64, fallback: u64) -> u64 needs { std.sys.Env } {
+    match std.sys.Env.arg(idx) {
+        .Some(s) => std.num.parse_u64(s) catch {
+            std.Malformed { .. } => fallback,
+            std.Overflow { .. } => fallback,
+        },
+        .None => fallback,
+    }
+}
+
+priv fn cmd_serve() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let port_u64: u64 = parse_u64_arg(1u64, 18080u64)
+    let shards: u64 = parse_u64_arg(2u64, 1u64)
+    let max_conns: u64 = parse_u64_arg(3u64, 10000u64)
+    let port: u16 = if port_u64 == 0u64 || port_u64 > 65535u64 { 18080u16 } else { port_u64.to_u16() }
+
+    let sig_guard: std.sys.SigpipeGuard = std.sys.ignore_sigpipe_scoped() catch {
+        err => {
+            std.sys.Stdio.eprintln("error: failed to ignore SIGPIPE (errno=${err.code})")
+            return 1u8
+        }
+    }
+    defer sig_guard.restore()
+
+    let ok: bool = if shards <= 1u64 {
+        let router: http.Router = build_router() catch {
+            err => {
+                std.sys.Stdio.eprintln("error: failed to compile router: $err")
+                return 1u8
+            }
+        }
+        let listener: std.os.Fd = http.listen_on(http.LOOPBACK, port) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: failed to listen on port $port")
+                return 1u8
+            }
+        }
+        let handler: BenchHandler = new_handler(move router)
+        let res: bool = try {
+            http.serve_handler<BenchHandler>(listener, mut handler, http.Config {}, max_conns)?
+            true
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: serve_handler failed")
+                false
+            }
+        }
+        std.sys.Net.close(move listener) ?? ()
+        res
+    } else {
+        // Pre-validate static routes once before starting shard threads.
+        let _probe: http.Router = build_router() catch {
+            err => {
+                std.sys.Stdio.eprintln("error: failed to compile router: $err")
+                return 1u8
+            }
+        }
+        let listeners: http.ListenerShards = http.listen_shards(http.LOOPBACK, port, shards) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: failed to listen_shards on port $port")
+                return 1u8
+            }
+        }
+        let borrowed: Vec<std.os.BorrowedFd> = listeners.borrowed()
+        let stop: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+        let res: bool = try {
+            http.serve_sharded_until<BenchHandler>(
+                borrowed,
+                stop,
+                1000u64,
+                |_sid: u64| -> BenchHandler {
+                    let r: http.Router = loop {
+                        if (try build_router()) is .Ok(compiled) { break compiled }
+                        assert false
+                    }
+                    new_handler(move r)
+                },
+                |move _h: BenchHandler| -> () {},
+            )?
+            true
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: serve_sharded_until failed")
+                false
+            }
+        }
+        listeners.close()
+        let _ = std.sync.Atomic.into_inner<bool>(move stop)
+        res
+    }
+    if ok { 0u8 } else { 1u8 }
+}
+
+priv fn cmd_parse() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let .Some(corpus_path) = std.sys.Env.arg(1u64) else {
+        std.sys.Stdio.eprintln("usage: httpbench parse <corpus.bin> <iters>")
+        return 2u8
+    }
+    let iters: u64 = parse_u64_arg(2u64, 1u64)
+    let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(65536u64)
+    std.sys.Fs.read_into(corpus_path, mut raw) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: failed to read corpus")
+            return 1u8
+        }
+    }
+    let router: http.Router = build_router() catch {
+        err => {
+            std.sys.Stdio.eprintln("error: failed to compile router: $err")
+            return 1u8
+        }
+    }
+    let data: [u8] = raw.view_of()
+    let n: u64 = data.len
+
+    let ok_count: u64 = 0u64
+    let r0: u64 = 0u64
+    let r1: u64 = 0u64
+    let r2: u64 = 0u64
+    let nf: u64 = 0u64
+    let wm: u64 = 0u64
+    let hdrs: u64 = 0u64
+    let hash: u64 = FNV_OFFSET
+    let spans: [http.ParamSpan; 16] = [EMPTY_SPAN; 16]
+
+    let it: u64 = 0u64
+    while it < iters {
+        let pos: u64 = 0u64
+        while pos + 4u64 <= n {
+            let rlen: u64 = std.bytes.load_u32_le(data, pos).to_u64()
+            pos += 4u64
+            if pos + rlen > n { break }
+            let slice: [u8] = data[pos..pos + rlen]
+            pos += rlen
+            let scan: u64 = 0u64
+            if http.next_head(slice, mut scan) is http.HeadStep.Whole { head, .. } {
+                ok_count += 1u64
+                hdrs += head.header_count.to_u64()
+                let p: [u8] = http.path_bytes(slice, head)
+                match router.match_bytes(head.method, p, mut spans) {
+                    http.MatchResult.Found { index, param_count: _ } => {
+                        if index == 0u64 { r0 += 1u64 }
+                        else if index == 1u64 { r1 += 1u64 }
+                        else if index == 2u64 {
+                            r2 += 1u64
+                            let s0: http.ParamSpan = spans[0]
+                            let s1: http.ParamSpan = spans[1]
+                            let o0: u64 = s0.off.to_u64()
+                            let e0: u64 = o0 + s0.len.to_u64()
+                            let o1: u64 = s1.off.to_u64()
+                            let e1: u64 = o1 + s1.len.to_u64()
+                            if e0 <= p.len { hash = fnv_bytes(mut hash, p[o0..e0]) }
+                            hash = fnv_byte(hash, 47u8)
+                            if e1 <= p.len { hash = fnv_bytes(mut hash, p[o1..e1]) }
+                            hash = fnv_byte(hash, 10u8)
+                        }
+                    }
+                    http.MatchResult.WrongMethod { allow: _ } => { wm += 1u64 }
+                    http.MatchResult.NotFound => { nf += 1u64 }
+                }
+            }
+        }
+        it += 1u64
+    }
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
+    out.push_str("ok=")
+    out.push_u64(ok_count)
+    out.push_str(" r0=")
+    out.push_u64(r0)
+    out.push_str(" r1=")
+    out.push_u64(r1)
+    out.push_str(" r2=")
+    out.push_u64(r2)
+    out.push_str(" nf=")
+    out.push_u64(nf)
+    out.push_str(" wm=")
+    out.push_u64(wm)
+    out.push_str(" hdrs=")
+    out.push_u64(hdrs)
+    out.push_str(" hash=")
+    push_hex_u64(mut out, hash)
+    out.push_byte(10u8)
+    std.sys.Stdio.write_out(out.view_of()) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: failed to write stdout")
+            return 1u8
+        }
+    }
+    0u8
+}
+
+priv fn cmd_selftest() -> u8 needs { std.sys.Stdio } {
+    let router: http.Router = build_router() catch {
+        err => {
+            std.sys.Stdio.eprintln("selftest router error: $err")
+            return 1u8
+        }
+    }
+    let h: BenchHandler = new_handler(move router)
+    let date: [u8] = b"Date: Sat, 19 Dec 2026 00:00:00 GMT\r\n"
+    let tx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+
+    let cases: Vec<([u8], [u8], [u8])> = [
+        (b"GET /plaintext HTTP/1.1\r\nHost: localhost\r\n\r\n", b"HTTP/1.1 200 OK\r\n", b"\r\n\r\nHello, World!"),
+        (b"GET /json HTTP/1.1\r\nHost: localhost\r\n\r\n", b"HTTP/1.1 200 OK\r\n", b"\r\n\r\n{\"message\":\"Hello, World!\"}"),
+        (b"GET /users/42/posts/100 HTTP/1.1\r\nHost: localhost\r\n\r\n", b"HTTP/1.1 200 OK\r\n", b"\r\n\r\n{\"user\":\"42\",\"post\":\"100\"}"),
+        (b"HEAD /plaintext HTTP/1.1\r\nHost: localhost\r\n\r\n", b"HTTP/1.1 200 OK\r\n", b"Content-Length: 13\r\nDate: Sat, 19 Dec 2026 00:00:00 GMT\r\nConnection: keep-alive\r\n\r\n"),
+        (b"GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n", b"HTTP/1.1 404 Not Found\r\n", b"\r\n\r\n"),
+        (b"POST /plaintext HTTP/1.1\r\nHost: localhost\r\n\r\n", b"HTTP/1.1 405 Method Not Allowed\r\n", b"\r\n\r\n"),
+    ]
+    for c in cases {
+        let (raw, prefix, suffix) = c
+        let scan: u64 = 0u64
+        let (head, end): (http.RequestHead, u64) = match http.next_head(raw, mut scan) {
+            http.HeadStep.Whole { head, end } => (head, end),
+            http.HeadStep.More => return 10u8,
+            http.HeadStep.Refused { .. } => return 11u8,
+        }
+        let req: http.WireRequest = http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: 0u32 } }
+        tx.clear()
+        h.handle(req, raw, date, false, mut tx)
+        let got: [u8] = tx.view_of()
+        if got.len < prefix.len || !std.bytes.eq(got[0u64..prefix.len], prefix) {
+            std.sys.Stdio.eprintln("selftest prefix mismatch")
+            return 12u8
+        }
+        if got.len < suffix.len || !std.bytes.eq(got[got.len - suffix.len..got.len], suffix) {
+            std.sys.Stdio.eprintln("selftest suffix mismatch")
+            return 13u8
+        }
+    }
+    std.sys.Stdio.write_out(b"selftest ok (6/6)\n") catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("selftest stdout error")
+            return 1u8
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let sub: str = std.sys.Env.arg(0u64) ?? "serve"
+        if sub == "serve" {
+            cmd_serve()
+        } else if sub == "parse" {
+            cmd_parse()
+        } else if sub == "selftest" {
+            cmd_selftest()
+        } else {
+            std.sys.Stdio.eprintln("usage: httpbench <serve [port] [shards] [max_conns] | parse <corpus> <iters> | selftest>")
+            2u8
+        }
+    }
+}

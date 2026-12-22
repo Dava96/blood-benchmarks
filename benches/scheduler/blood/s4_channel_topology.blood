@@ -1,0 +1,81 @@
+namespace bench.sched;
+
+const S4_TOTAL: u64 = 40_000
+
+fn s4_produce(ch: std.sync.Channel<u64>, p: u64, count: u64, close: bool) {
+    for i in 0..count { let _ = ch.send(p * 100_000 + i + 1) }
+    if close { ch.close() }
+}
+
+// A zero quota drains through close, allowing uneven shares in the SPMC case.
+fn s4_consume(ch: std.sync.Channel<u64>, quota: u64) -> Tally {
+    let t = Tally {}
+    let n: u64 = 0
+    while quota == 0 || n < quota {
+        let v = ch.recv() ?? break
+        t.add(v)
+        n += 1
+    }
+    t
+}
+
+fn s4_stage(input: std.sync.Channel<u64>, output: std.sync.Channel<u64>, k: u64) {
+    loop {
+        let v = input.recv() ?? break
+        let _ = output.send(mix(v ^ k))
+    }
+    output.close()
+}
+
+fn s4_pipe(depth: u64) -> Metrics needs { std.tasks.Tasks, CpuClock } {
+    let channels: Vec<std.sync.Channel<u64>> = Vec.with_capacity(depth + 1)
+    for _ in 0..(depth + 1) { channels.push_linear(std.sync.Channel.new<u64>(64)) }
+    let mark = Mark.begin()
+    let tally = scope {
+        let source: std.tasks.Task<(), std.tasks.NoError> = fork { s4_produce(channels[0], 0, S4_TOTAL / 2, true) }
+        let stages: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.with_capacity(depth)
+        for k in 0..depth {
+            let stage: std.tasks.Task<(), std.tasks.NoError> = fork { s4_stage(channels[k], channels[k + 1], k) }
+            stages.push_linear(move stage)
+        }
+        let sink: std.tasks.Task<Tally, std.tasks.NoError> = fork { s4_consume(channels[depth], 0) }
+        let _ = std.tasks.Task.join(move source)
+        for stage in move stages { let _ = std.tasks.Task.join(move stage) }
+        sink.join_ok()
+    }
+    let m = mark.finish(S4_TOTAL / 2, tally.checksum())
+    for ch in move channels { ch.release() }
+    m
+}
+
+fn s4_channel_topology(mode: str, size: u64) -> Metrics needs { std.tasks.Tasks, CpuClock } {
+    if mode == "pipe" { return s4_pipe(size) }
+    let producers: u64 = if mode == "mpmc" || mode == "mpsc" { 4 } else { 1 }
+    let consumers: u64 = if mode == "mpmc" || mode == "spmc" { 4 } else { 1 }
+    let drain = mode == "spmc"
+    let quota: u64 = if drain { 0 } else { S4_TOTAL / consumers }
+    let ch = std.sync.Channel.new<u64>(size)
+    let mark = Mark.begin()
+    let tally = scope {
+        let senders: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.with_capacity(producers)
+        let readers: Vec<std.tasks.Task<Tally, std.tasks.NoError>> = Vec.with_capacity(consumers)
+        // Interleave both ends so work can start at narrow pool widths.
+        for i in 0..4 {
+            if i < producers {
+                let tx: std.tasks.Task<(), std.tasks.NoError> = fork { s4_produce(ch, i, S4_TOTAL / producers, drain) }
+                senders.push_linear(move tx)
+            }
+            if i < consumers {
+                let rx: std.tasks.Task<Tally, std.tasks.NoError> = fork { s4_consume(ch, quota) }
+                readers.push_linear(move rx)
+            }
+        }
+        for tx in move senders { let _ = std.tasks.Task.join(move tx) }
+        let all = Tally {}
+        for rx in move readers { all.merge(rx.join_ok()) }
+        all
+    }
+    let m = mark.finish(S4_TOTAL, tally.checksum())
+    ch.release()
+    m
+}

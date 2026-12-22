@@ -1,0 +1,13 @@
+/// `order_book_imm`: zero-report-buffering C-ABI cdylib wrapping `order_book_core`.
+Package {
+    name: "order_book_imm"
+    src: "src"
+    deps: [Dep { name: "order_book_core" }]
+    ffi: .Some { value: Ffi {
+        symbols: ["ob_*"]
+        common: Link {
+            libs: ["ob_imm_sink"]
+            ld_flags: ["-Llib"]
+        }
+    } }
+}

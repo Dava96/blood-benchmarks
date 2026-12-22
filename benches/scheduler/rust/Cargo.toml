@@ -1,0 +1,17 @@
+[package]
+name = "scheduler-bench"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[[bin]]
+name = "scheduler-bench"
+path = "src/main.rs"
+
+[dependencies]
+rayon = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
+
+[profile.release]
+opt-level = 3

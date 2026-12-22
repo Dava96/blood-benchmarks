@@ -1,0 +1,32 @@
+namespace bench.sched;
+
+fn r2_rpc(w: u64, i: u64) -> (u64, u64) needs { std.sys.Clock } {
+    let start = std.perf.now_ns()
+    let value = spin(w * 10_000 + i + 1, 2000)
+    let delay: u64 = if (w * 31 + i) % 100 == 0 { 5_000_000 } else { 500_000 }
+    std.sys.Clock.sleep(std.time.nanos(delay))
+    (value, std.perf.now_ns() - start)
+}
+
+fn r2_fanout_rpc(n: u64, waves: u64) -> Metrics needs { std.tasks.Tasks, std.sys.Clock, CpuClock } {
+    let samples: Vec<u64> = Vec.with_capacity(n * waves)
+    let acc: u64 = 0
+    let mark = Mark.begin()
+    for w in 0..waves {
+        scope {
+            let jobs: Vec<std.tasks.Task<(u64, u64), std.tasks.NoError>> = Vec.with_capacity(n)
+            for i in 0..n {
+                let job: std.tasks.Task<(u64, u64), std.tasks.NoError> = fork { r2_rpc(w, i) }
+                jobs.push_linear(move job)
+            }
+            for job in move jobs {
+                let (value, latency) = job.join_ok()
+                acc = fold(acc, value)
+                samples.push(latency)
+            }
+        }
+    }
+    let m = mark.finish(n * waves, acc)
+    m.latencies(mut samples)
+    m
+}

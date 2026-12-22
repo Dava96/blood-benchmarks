@@ -1,0 +1,199 @@
+/// Zero-unsafe Snappy raw block decompressor plus Parquet page codec dispatch
+/// (`UNCOMPRESSED`, `SNAPPY`, `ZSTD`, `GZIP`).
+namespace bparquet
+
+/// Inner Snappy decode loop running over `SpareWriter` with upfront explicit bounds checks.
+/// Returns `true` if the stream was malformed.
+@inline(always)
+@overflow(wrap)
+fn snappy_decode_loop(src: [u8], pos_in: u64, mut w: std.bytes.SpareWriter) -> bool {
+    let p: u64 = pos_in
+    let slen: u64 = src.len()
+    while p < slen {
+        let tag: u8 = src[p]
+        p += 1
+        let kind: u8 = tag & 3
+        if kind == 0 {
+            let code: u64 = (tag >> 2).to_u64()
+            let lit_len: u64 = if code < 60 {
+                code + 1
+            } else {
+                let extra: u64 = code - 59
+                if extra > slen - p {
+                    return true
+                }
+                let n: u64 = if extra == 1 {
+                    src[p].to_u64()
+                } else if extra == 2 {
+                    std.bytes.load_u16_le(src, p).to_u64()
+                } else if extra == 3 {
+                    std.bytes.load_u24_le(src, p).to_u64()
+                } else {
+                    std.bytes.load_u32_le(src, p).to_u64()
+                }
+                p += extra
+                n + 1
+            }
+            if lit_len == 0 || lit_len > slen - p || lit_len > w.remaining() {
+                return true
+            }
+            w.push_bytes(src[p..p + lit_len])
+            p += lit_len
+        } else if kind == 1 {
+            if p >= slen {
+                return true
+            }
+            let copy_len: u64 = ((tag >> 2) & 7).to_u64() + 4
+            let offset: u64 = ((tag & 0xe0).to_u64() << 3) | src[p].to_u64()
+            p += 1
+            if offset == 0 || offset > w.written_len() || copy_len > w.remaining() {
+                return true
+            }
+            w.copy_within(offset, copy_len)
+        } else if kind == 2 {
+            if slen - p < 2 {
+                return true
+            }
+            let copy_len: u64 = (tag >> 2).to_u64() + 1
+            let offset: u64 = std.bytes.load_u16_le(src, p).to_u64()
+            p += 2
+            if offset == 0 || offset > w.written_len() || copy_len > w.remaining() {
+                return true
+            }
+            w.copy_within(offset, copy_len)
+        } else {
+            if slen - p < 4 {
+                return true
+            }
+            let copy_len: u64 = (tag >> 2).to_u64() + 1
+            let offset: u64 = std.bytes.load_u32_le(src, p).to_u64()
+            p += 4
+            if offset == 0 || offset > w.written_len() || copy_len > w.remaining() {
+                return true
+            }
+            w.copy_within(offset, copy_len)
+        }
+    }
+    false
+}
+
+/// Decode a Snappy raw block (with leading varint uncompressed length) into `out`.
+///
+/// Clears `out` before decoding, enforces `uncompressed_len <= max_out`, and when
+/// `has_expected` is true requires `uncompressed_len == expected`.
+pub fn snappy_decompress_into(
+    src: [u8],
+    max_out: u64,
+    expected: u64,
+    has_expected: bool,
+    mut out: Vec<u8>,
+) -> u64 fails { ParquetError } {
+    let src_len: u64 = src.len()
+    if src_len == 0 {
+        fail .InvalidSnappy
+    }
+    // Decode 32-bit Snappy uncompressed length varint (at most 5 bytes).
+    let pos: u64 = 0
+    let target_len: u64 = 0
+    let shift: u64 = 0
+    loop {
+        if pos >= src_len || shift >= 35 {
+            fail .InvalidSnappy
+        }
+        let b: u8 = src[pos]
+        pos += 1
+        if shift == 28 && b > 0x0f {
+            fail .InvalidSnappy
+        }
+        target_len |= (b & 0x7f).to_u64() << shift
+        if (b & 0x80) == 0 {
+            break
+        }
+        shift += 7
+    }
+    let limit: u64 = if max_out < MAX_PAGE_BYTES { max_out } else { MAX_PAGE_BYTES }
+    if target_len > limit {
+        fail .SizeLimit
+    }
+    // Snappy's theoretical maximum expansion is 64/3 (~21.33x, copy-2 of 64B from 3B);
+    // reject any declared length beyond 22 * src_len + 64 up front before allocating.
+    let max_ratio: u64 = if src_len > (std.u64.MAX - 64) / 22 {
+        std.u64.MAX
+    } else {
+        src_len * 22 + 64
+    }
+    if target_len > max_ratio {
+        fail .SizeLimit
+    }
+    if has_expected && target_len != expected {
+        fail .InvalidSnappy
+    }
+    out.clear()
+    if target_len == 0 {
+        if pos != src_len {
+            fail .InvalidSnappy
+        }
+        return 0
+    }
+    // Reserve 32 extra slack bytes so SpareWriter.copy_within takes its SIMD/u64 fast path.
+    out.reserve_u8(target_len + 32)
+    let bad: bool = false
+    let written: u64 = out.write_spare_u8(target_len, |mut w| {
+        bad = snappy_decode_loop(src, pos, mut w)
+    })
+    if bad || written != target_len {
+        out.clear()
+        fail .InvalidSnappy
+    }
+    written
+}
+
+/// Decompress a compressed Parquet page payload into `out`, verifying exact output length.
+///
+/// For `Uncompressed`, callers should borrow `src` directly to avoid copying; if invoked
+/// here, `Uncompressed` verifies length and copies into `out`.
+pub fn decompress_page_into(
+    codec: CompressionCodec,
+    src: [u8],
+    expected_len: u64,
+    mut zstd_scratch: std.compress.zstd.DecompressScratch,
+    mut out: Vec<u8>,
+) fails { ParquetError } {
+    if expected_len > MAX_PAGE_BYTES {
+        fail .SizeLimit
+    }
+    match codec {
+        .Uncompressed => {
+            if src.len() != expected_len {
+                fail .InvalidPage
+            }
+            out.clear()
+            out.reserve_u8(expected_len)
+            out.push_bytes(src)
+        },
+        .Snappy => {
+            let _ = snappy_decompress_into(src, MAX_PAGE_BYTES, expected_len, true, mut out)?
+        },
+        .Zstd => {
+            out.clear()
+            let got: u64 = std.compress.zstd.decompress_with_scratch_into(src, expected_len, mut zstd_scratch, mut out) catch {
+                _ => fail .InvalidZstd,
+            }
+            if got != expected_len {
+                out.clear()
+                fail .InvalidZstd
+            }
+        },
+        .Gzip => {
+            out.clear()
+            let got: u64 = std.compress.gzip.decompress_into(src, expected_len, mut out) catch {
+                _ => fail .InvalidGzip,
+            }
+            if got != expected_len {
+                out.clear()
+                fail .InvalidGzip
+            }
+        },
+        other => fail .UnsupportedCodec { code: codec_code(other) },
+    }
+}

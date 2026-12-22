@@ -1,0 +1,1650 @@
+namespace bninja
+
+pub struct BuildOpts {
+    max_jobs: u64,
+    max_fail: u64,
+    dry_run: bool,
+    verbose: bool,
+    explain: bool,
+    keep_rsp: bool,
+    base_dir: str,
+    status_fmt: str,
+}
+
+fn write_out_checked(data: [u8]) needs { std.sys.Stdio } fails { NinjaErr } {
+    std.sys.Stdio.write_out(data) catch {
+        std.sys.IoError { kind, path } => fail fail_msg(io_err_str("write", path, kind)),
+    }
+}
+
+fn flush_if_large(mut out: std.bytes.Bytes) needs { std.sys.Stdio } fails { NinjaErr } {
+    if out.len() >= 262144u64 {
+        write_out_checked(out)?
+        out.clear()
+    }
+}
+
+// --- Tools (-t) ---
+
+fn targets_depth_rec(g: Graph, nid: NodeId, depth: u64, indent: u64, mut out: std.bytes.Bytes) needs { std.sys.Stdio } fails { NinjaErr } {
+    let k: u64 = 0u64
+    while k < indent {
+        out.push_bytes(b"  "[..])
+        k += 1u64
+    }
+    let node = g.nodes[nid.raw.to_u64()]
+    push_span_closed(mut out, g, node.path)
+    if node.gen != NONE_U32 {
+        let e = g.edges[node.gen.to_u64()]
+        out.push_bytes(b": "[..])
+        push_span_closed(mut out, g, g.rules[e.rule.raw.to_u64()].name)
+        out.push_byte('\n')
+        flush_if_large(mut out)?
+        if depth != 1u64 {
+            let next_d = if depth == 0u64 { 0u64 } else { depth - 1u64 }
+            let i: u32 = 0u32
+            while i < e.in_len {
+                let in_nid = g.edge_nodes[(e.in_start + i).to_u64()]
+                targets_depth_rec(g, in_nid, next_d, indent + 1u64, mut out)?
+                i += 1u32
+            }
+        }
+    } else {
+        out.push_byte('\n')
+        flush_if_large(mut out)?
+    }
+}
+
+pub fn run_tool_targets(g: Graph, args: Vec<str>) needs { std.sys.Stdio } fails { NinjaErr } {
+    let argc = args.len()
+    if argc > 2u64 {
+        fail fail_usage("usage: bninja -t targets [depth [maxdepth] | rule [rulename] | all]")
+    }
+    let mode = if argc == 0u64 { "depth" } else { args[0u64] }
+    let cap = g.edges.len() * 40u64 + 256u64
+    let init_cap = if cap > 4194304u64 { 4194304u64 } else { cap }
+    let out = std.bytes.Bytes.with_capacity(init_cap)
+
+    if mode == "all" {
+        if argc != 1u64 {
+            fail fail_usage("usage: bninja -t targets all")
+        }
+        let ne = g.edges.len()
+        let ei: u64 = 0u64
+        while ei < ne {
+            let e = g.edges[ei]
+            let rname = g.rules[e.rule.raw.to_u64()].name
+            let os = e.out_start.to_u64()
+            let oe = os + e.out_len.to_u64()
+            let oi = os
+            while oi < oe {
+                let nid = g.edge_nodes[oi]
+                push_span_closed(mut out, g, g.nodes[nid.raw.to_u64()].path)
+                out.push_bytes(b": "[..])
+                push_span_closed(mut out, g, rname)
+                out.push_byte('\n')
+                oi += 1u64
+            }
+            if out.len() >= 2097152u64 {
+                write_out_checked(out)?
+                out.clear()
+            }
+            ei += 1u64
+        }
+    } else if mode == "depth" {
+        let depth: u64 = 1u64
+        if argc == 2u64 {
+            depth = std.num.parse_u64(args[1u64]) catch {
+                _ => fail fail_usage("usage: bninja -t targets depth [maxdepth]"),
+            }
+        }
+        let ne = g.edges.len()
+        let ei: u64 = 0u64
+        while ei < ne {
+            let e = g.edges[ei]
+            let oi: u32 = 0u32
+            while oi < e.out_len {
+                let nid = g.edge_nodes[(e.out_start + oi).to_u64()]
+                if !g.nodes[nid.raw.to_u64()].has_use {
+                    targets_depth_rec(g, nid, depth, 0u64, mut out)?
+                }
+                oi += 1u32
+            }
+            ei += 1u64
+        }
+    } else if mode == "rule" {
+        if argc == 1u64 {
+            let ne = g.edges.len()
+            let ei: u64 = 0u64
+            while ei < ne {
+                let e = g.edges[ei]
+                let ii: u32 = 0u32
+                while ii < e.in_len {
+                    let nid = g.edge_nodes[(e.in_start + ii).to_u64()]
+                    if g.nodes[nid.raw.to_u64()].gen == NONE_U32 {
+                        push_span_closed(mut out, g, g.nodes[nid.raw.to_u64()].path)
+                        out.push_byte('\n')
+                    }
+                    ii += 1u32
+                }
+                flush_if_large(mut out)?
+                ei += 1u64
+            }
+        } else {
+            let target_rule = args[1u64]
+            let target_bytes = std.bytes.of_str(target_rule)
+            let ne = g.edges.len()
+            let ei: u64 = 0u64
+            while ei < ne {
+                let e = g.edges[ei]
+                if span_eq_closed(g, g.rules[e.rule.raw.to_u64()].name, target_bytes) {
+                    let oi: u32 = 0u32
+                    while oi < e.out_len {
+                        let nid = g.edge_nodes[(e.out_start + oi).to_u64()]
+                        push_span_closed(mut out, g, g.nodes[nid.raw.to_u64()].path)
+                        out.push_byte('\n')
+                        oi += 1u32
+                    }
+                    flush_if_large(mut out)?
+                }
+                ei += 1u64
+            }
+        }
+    } else {
+        fail fail_usage("usage: bninja -t targets [depth [maxdepth] | rule [rulename] | all]")
+    }
+    if out.len() > 0u64 {
+        write_out_checked(out)?
+    }
+}
+
+fn push_json_escaped(mut dst: std.bytes.Bytes, s: [u8], join_newlines: bool) {
+    let n = s.len()
+    let i: u64 = 0u64
+    let seg: u64 = 0u64
+    while i < n {
+        let c = s[i]
+        if c == '"' || c == '\\' || (c < 32u8) {
+            if i > seg {
+                dst.push_bytes(s[seg..i])
+            }
+            if c == '"' {
+                dst.push_bytes(b"\\\""[..])
+            } else if c == '\\' {
+                dst.push_bytes(b"\\\\"[..])
+            } else if c == '\n' {
+                if join_newlines {
+                    dst.push_byte(' ')
+                } else {
+                    dst.push_bytes(b"\\n"[..])
+                }
+            } else if c == '\r' {
+                dst.push_bytes(b"\\r"[..])
+            } else if c == '\t' {
+                dst.push_bytes(b"\\t"[..])
+            } else {
+                dst.push_bytes(b"\\u00"[..])
+                dst.push_hex(c.to_u64(), 2u64, std.enc.Case.Lower)
+            }
+            i += 1u64
+            seg = i
+        } else {
+            i += 1u64
+        }
+    }
+    if n > seg {
+        dst.push_bytes(s[seg..n])
+    }
+}
+
+pub fn run_tool_compdb(g: Graph, args: Vec<str>, base_dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { NinjaErr } {
+    let expand_rsp = false
+    let filter_rules: Vec<Vec<u8>> = Vec.new()
+    let ai: u64 = 0u64
+    while ai < args.len() {
+        let a = args[ai]
+        if a == "-x" && filter_rules.len() == 0u64 {
+            expand_rsp = true
+        } else {
+            filter_rules.push(std.bytes.of_str(a))
+        }
+        ai += 1u64
+    }
+    let dir_arg = if base_dir.len() == 0u64 { "." } else { base_dir }
+    let cwd = std.sys.Fs.resolve(dir_arg) catch {
+        std.sys.IoError { kind, path } => fail fail_msg(io_err_str("getcwd", path, kind)),
+    }
+    let cwd_bytes = std.bytes.of_str(cwd)
+    let cmd_hash = rapidhashv1(b"command"[..])
+    let rsp_hash = rapidhashv1(b"rspfile"[..])
+    let rspc_hash = rapidhashv1(b"rspfile_content"[..])
+
+    let out = std.bytes.Bytes.with_capacity(65536u64)
+    let cmd_buf = std.bytes.Bytes.with_capacity(512u64)
+    let rsp_buf = std.bytes.Bytes.with_capacity(256u64)
+    let rspc_buf = std.bytes.Bytes.with_capacity(512u64)
+    let path_buf = std.bytes.Bytes.with_capacity(256u64)
+    let first = true
+    out.push_byte('[')
+
+    let ne = g.edges.len()
+    let ei: u64 = 0u64
+    while ei < ne {
+        let e = g.edges[ei]
+        if e.in_len > 0u32 && e.out_len > 0u32 {
+            let r = g.rules[e.rule.raw.to_u64()]
+            let matched = filter_rules.len() == 0u64
+            if !matched {
+                let fi: u64 = 0u64
+                while fi < filter_rules.len() {
+                    if span_eq_closed(g, r.name, filter_rules[fi]) {
+                        matched = true
+                        break
+                    }
+                    fi += 1u64
+                }
+            }
+            if matched {
+                cmd_buf.clear()
+                let _ = eval_cached_rule_var(g, edge_id(ei.to_u32()), r.cmd_idx, b"command"[..], cmd_hash, true, mut cmd_buf)?
+                rsp_buf.clear()
+                if expand_rsp {
+                    let has_rsp = eval_cached_rule_var(g, edge_id(ei.to_u32()), r.rsp_idx, b"rspfile"[..], rsp_hash, true, mut rsp_buf)?
+                    if has_rsp && rsp_buf.len() > 0u64 {
+                        let at = std.bytes.find(cmd_buf, 0u64, cmd_buf.len(), rsp_buf)
+                        if at > 0u64 && at < cmd_buf.len() && cmd_buf.view_range(at - 1u64, at)[0u64] == '@' {
+                            rspc_buf.clear()
+                            rspc_buf.push_bytes(cmd_buf.view_range(0u64, at - 1u64))
+                            let c_start = rspc_buf.len()
+                            let _ = eval_cached_rule_var(g, edge_id(ei.to_u32()), r.rsp_content_idx, b"rspfile_content"[..], rspc_hash, true, mut rspc_buf)?
+                            let ci = c_start
+                            let clen = rspc_buf.len()
+                            // Replace newlines in rspfile content with spaces (matching Ninja/Samurai).
+                            path_buf.clear()
+                            while ci < clen {
+                                let b = rspc_buf.view_range(ci, ci + 1u64)[0u64]
+                                path_buf.push_byte(if b == '\n' { ' ' } else { b })
+                                ci += 1u64
+                            }
+                            let tail = at + rsp_buf.len()
+                            path_buf.push_bytes(cmd_buf.view_range(tail, cmd_buf.len()))
+                            cmd_buf.clear()
+                            cmd_buf.push_bytes(rspc_buf.view_range(0u64, c_start))
+                            cmd_buf.push_bytes(path_buf)
+                        }
+                    }
+                }
+                let out_nid = g.edge_nodes[e.out_start.to_u64()]
+                let ii: u32 = 0u32
+                while ii < e.in_len {
+                    if first {
+                        first = false
+                    } else {
+                        out.push_byte(',')
+                    }
+                    out.push_str("\n  {\n    \"directory\": \"")
+                    push_json_escaped(mut out, cwd_bytes, false)
+                    out.push_str("\",\n    \"command\": \"")
+                    push_json_escaped(mut out, cmd_buf, false)
+                    out.push_str("\",\n    \"file\": \"")
+                    path_buf.clear()
+                    push_span_closed(mut path_buf, g, g.nodes[g.edge_nodes[(e.in_start + ii).to_u64()].raw.to_u64()].path)
+                    push_json_escaped(mut out, path_buf, false)
+                    out.push_str("\",\n    \"output\": \"")
+                    path_buf.clear()
+                    push_span_closed(mut path_buf, g, g.nodes[out_nid.raw.to_u64()].path)
+                    push_json_escaped(mut out, path_buf, false)
+                    out.push_str("\"\n  }")
+                    flush_if_large(mut out)?
+                    ii += 1u32
+                }
+            }
+        }
+        ei += 1u64
+    }
+    out.push_str("\n]\n")
+    write_out_checked(out)?
+}
+
+fn collect_targets(g: Graph, targets: Vec<str>) -> Vec<NodeId> fails { NinjaErr } {
+    let out: Vec<NodeId> = Vec.with_capacity(if targets.len() > 0u64 { targets.len() } else { g.defaults.len() + 8u64 })
+    if targets.len() > 0u64 {
+        let tmp = std.bytes.Bytes.with_capacity(256u64)
+        let i: u64 = 0u64
+        while i < targets.len() {
+            let t = targets[i]
+            let tb = std.bytes.of_str(t)
+            let found = if !needs_canon(tb) {
+                find_node_closed(g, tb)
+            } else {
+                tmp.clear()
+                let _ = canon_path_into(tb, mut tmp)?
+                find_node_closed(g, tmp)
+            }
+            match found {
+                .Some(nid) => out.push(nid),
+                .None => fail fail_msg("unknown target '$t'"),
+            }
+            i += 1u64
+        }
+    } else if g.defaults.len() > 0u64 {
+        let i: u64 = 0u64
+        while i < g.defaults.len() {
+            out.push(g.defaults[i])
+            i += 1u64
+        }
+    } else {
+        let ne = g.edges.len()
+        let ei: u64 = 0u64
+        while ei < ne {
+            let e = g.edges[ei]
+            let oi: u32 = 0u32
+            while oi < e.out_len {
+                let nid = g.edge_nodes[(e.out_start + oi).to_u64()]
+                if !g.nodes[nid.raw.to_u64()].has_use {
+                    out.push(nid)
+                }
+                oi += 1u32
+            }
+            ei += 1u64
+        }
+        if out.len() == 0u64 && ne > 0u64 {
+            fail fail_msg("could not determine root nodes of build graph")
+        }
+    }
+    out
+}
+
+pub fn run_tool_commands(g: Graph, args: Vec<str>) needs { std.sys.Stdio } fails { NinjaErr } {
+    let roots = collect_targets(g, args)?
+    let visited = Vec.filled(g.edges.len(), false)
+    let out = std.bytes.Bytes.with_capacity(65536u64)
+    let cmd_buf = std.bytes.Bytes.with_capacity(512u64)
+    let cmd_hash = rapidhashv1(b"command"[..])
+    // Explicit stack: (edge_idx, next_input_idx)
+    let stk_edge: Vec<u32> = Vec.with_capacity(128u64)
+    let stk_in: Vec<u32> = Vec.with_capacity(128u64)
+    let ri: u64 = 0u64
+    while ri < roots.len() {
+        let g_idx = g.nodes[roots[ri].raw.to_u64()].gen
+        if g_idx != NONE_U32 && !visited[g_idx.to_u64()] {
+            visited[g_idx.to_u64()] = true
+            stk_edge.push(g_idx)
+            stk_in.push(0u32)
+            while stk_edge.len() > 0u64 {
+                let top = stk_edge.len() - 1u64
+                let ei = stk_edge[top]
+                let ii = stk_in[top]
+                let e = g.edges[ei.to_u64()]
+                if ii < e.in_len {
+                    stk_in[top] = ii + 1u32
+                    let in_nid = g.edge_nodes[(e.in_start + ii).to_u64()]
+                    let cg = g.nodes[in_nid.raw.to_u64()].gen
+                    if cg != NONE_U32 && !visited[cg.to_u64()] {
+                        visited[cg.to_u64()] = true
+                        stk_edge.push(cg)
+                        stk_in.push(0u32)
+                    }
+                } else {
+                    let _ = stk_edge.pop() catch { std.NotFound { .. } => 0u32 }
+                    let _ = stk_in.pop() catch { std.NotFound { .. } => 0u32 }
+                    let r = g.rules[e.rule.raw.to_u64()]
+                    cmd_buf.clear()
+                    let has = eval_cached_rule_var(g, edge_id(ei), r.cmd_idx, b"command"[..], cmd_hash, true, mut cmd_buf)?
+                    if has && cmd_buf.len() > 0u64 {
+                        out.push_bytes(cmd_buf)
+                        out.push_byte('\n')
+                        flush_if_large(mut out)?
+                    }
+                }
+            }
+        }
+        ri += 1u64
+    }
+    if out.len() > 0u64 {
+        write_out_checked(out)?
+    }
+}
+
+pub fn run_tool_list() needs { std.sys.Stdio } fails { NinjaErr } {
+    write_out_checked(b"ninja subtools:\n  commands  list all commands required to rebuild given targets\n  compdb    dump JSON compilation database to stdout\n  list      list subtools\n  targets   list targets by their rule or depth in the DAG\n"[..])?
+}
+
+// --- .ninja_log v7 ---
+
+@derive(Copy)
+struct LogState {
+    existed: bool,
+    needs_rewrite: bool,
+}
+
+@derive(Copy)
+struct TabFields5 {
+    t1: u64,
+    t2: u64,
+    t3: u64,
+    t4: u64,
+}
+
+@inline
+fn split_tab_fields(line: [u8]) -> Option<TabFields5> {
+    let n = line.len()
+    let t1 = std.bytes.find_byte(line, 0u64, n, '\t')
+    if t1 >= n { return .None }
+    let t2 = std.bytes.find_byte(line, t1 + 1u64, n, '\t')
+    if t2 >= n { return .None }
+    let t3 = std.bytes.find_byte(line, t2 + 1u64, n, '\t')
+    if t3 >= n { return .None }
+    let t4 = std.bytes.find_byte(line, t3 + 1u64, n, '\t')
+    if t4 >= n { return .None }
+    .Some(TabFields5 { t1, t2, t3, t4 })
+}
+
+@inline
+fn parse_u64_radix(s: [u8], radix: u8) -> Option<u64> {
+    if s.len() == 0u64 { return .None }
+    let adv: u64 = 0u64
+    let v = std.bytes.parse_u64(s, radix, mut adv) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    if adv == s.len() { .Some(v) } else { .None }
+}
+
+@inline
+fn parse_i64_dec(s: [u8]) -> Option<i64> {
+    if s.len() == 0u64 { return .None }
+    let neg = s[0u64] == '-'
+    let digits = if neg { s[1u64..s.len()] } else { s }
+    let .Some(u) = parse_u64_radix(digits, 10u8) else { return .None }
+    .Some(if neg { -(u.to_i64()) } else { u.to_i64() })
+}
+
+fn load_ninja_log(
+    g: Graph,
+    log_path: str,
+    mut log_start: Vec<u64>,
+    mut log_end: Vec<u64>,
+    mut log_mtime: Vec<i64>,
+    mut log_hash: Vec<u64>,
+) -> LogState needs { std.sys.Fs } fails { NinjaErr } {
+    let buf = std.bytes.Bytes.with_capacity(4096u64)
+    let existed = true
+    std.sys.Fs.read_into(log_path, mut buf) catch {
+        std.sys.IoError { kind, path } => match kind {
+            std.sys.IoKind.NotFound => { existed = false },
+            _ => fail fail_msg(io_err_str("open", path, kind)),
+        },
+    }
+    if !existed {
+        return LogState { existed: false, needs_rewrite: true }
+    }
+    let header = b"# ninja log v7\n"[..]
+    let n = buf.len()
+    if n < header.len() || !std.bytes.eq(buf.view_range(0u64, header.len()), header) {
+        return LogState { existed: true, needs_rewrite: true }
+    }
+    let pos = header.len()
+    let nline: u64 = 0u64
+    let nentry: u64 = 0u64
+    while pos < n {
+        let line_start = pos
+        let eol = std.bytes.find_byte(buf, pos, n, '\n')
+        pos = if eol < n { eol + 1u64 } else { n }
+        let line_end = if eol > line_start && buf.view_range(eol - 1u64, eol)[0u64] == '\r' {
+            eol - 1u64
+        } else {
+            eol
+        }
+        if line_end <= line_start { continue }
+        nline += 1u64
+        let line = buf.view_range(line_start, line_end)
+        let .Some(tf) = split_tab_fields(line) else { continue }
+        let .Some(nid) = find_node_closed(g, line[tf.t3 + 1u64..tf.t4]) else { continue }
+        let nidx = nid.raw.to_u64()
+        if g.nodes[nidx].gen == NONE_U32 { continue }
+        let .Some(mt) = parse_i64_dec(line[tf.t2 + 1u64..tf.t3]) else { continue }
+        let .Some(hv) = parse_u64_radix(line[tf.t4 + 1u64..line.len()], 16u8) else { continue }
+        if log_mtime[nidx] == MTIME_MISSING {
+            nentry += 1u64
+        }
+        log_start[nidx] = parse_u64_radix(line[0u64..tf.t1], 10u8) ?? 0u64
+        log_end[nidx] = parse_u64_radix(line[tf.t1 + 1u64..tf.t2], 10u8) ?? 0u64
+        log_mtime[nidx] = mt
+        log_hash[nidx] = hv
+    }
+    let rewrite = nline > 100u64 && nline > 3u64 * nentry
+    LogState { existed: true, needs_rewrite: rewrite }
+}
+
+fn push_log_entry(
+    mut dst: std.bytes.Bytes,
+    g: Graph,
+    nid: NodeId,
+    start_ms: u64,
+    end_ms: u64,
+    mtime: i64,
+    hash: u64,
+) {
+    dst.push_u64(start_ms)
+    dst.push_byte('\t')
+    dst.push_u64(end_ms)
+    dst.push_byte('\t')
+    dst.push_i64(mtime)
+    dst.push_byte('\t')
+    push_span_closed(mut dst, g, g.nodes[nid.raw.to_u64()].path)
+    dst.push_byte('\t')
+    dst.push_hex(hash, 1u64, std.enc.Case.Lower)
+    dst.push_byte('\n')
+}
+
+fn save_ninja_log(
+    g: Graph,
+    log_path: str,
+    state: LogState,
+    ps: PlanState,
+    pending: [u8],
+) needs { std.sys.Fs } fails { NinjaErr } {
+    if state.needs_rewrite || !state.existed {
+        let out = std.bytes.Bytes.with_capacity(g.nodes.len() * 48u64 + 64u64)
+        out.push_bytes(b"# ninja log v7\n"[..])
+        let ne = g.edges.len()
+        let ei: u64 = 0u64
+        while ei < ne {
+            let e = g.edges[ei]
+            if e.rule != PHONY_RULE {
+                let oi: u32 = 0u32
+                while oi < e.out_len {
+                    let nid = g.edge_nodes[(e.out_start + oi).to_u64()]
+                    let nidx = nid.raw.to_u64()
+                    if ps.log_mtime[nidx] != MTIME_MISSING {
+                        push_log_entry(mut out, g, nid, ps.log_start[nidx], ps.log_end[nidx], ps.log_mtime[nidx], ps.log_hash[nidx])
+                    }
+                    oi += 1u32
+                }
+            }
+            ei += 1u64
+        }
+        std.sys.Fs.write_atomic(log_path, out) catch {
+            std.sys.IoError { kind, path } => fail fail_msg(io_err_str("write", path, kind)),
+        }
+    } else if pending.len() > 0u64 {
+        let fd = std.sys.Fs.open(log_path, std.sys.OpenHow.Append) catch {
+            std.sys.IoError { kind, path } => fail fail_msg(io_err_str("open", path, kind)),
+        }
+        let werr = false
+        let wmsg = ""
+        std.sys.Fs.write_all(fd, pending) catch {
+            std.sys.IoError { kind, path } => {
+                werr = true
+                wmsg = io_err_str("write", path, kind)
+            },
+        }
+        std.sys.Fs.close(move fd) catch {
+            std.sys.IoError { kind, path } => if !werr {
+                werr = true
+                wmsg = io_err_str("close", path, kind)
+            },
+        }
+        if werr {
+            fail fail_msg(wmsg)
+        }
+    }
+}
+
+// --- Filesystem stat & helpers ---
+
+@inline
+fn stat_node_path(g: Graph, nid: NodeId, base_dir: str, mut tmp: std.bytes.Bytes) -> i64 needs { std.sys.Fs } fails { NinjaErr } {
+    let sp = g.nodes[nid.raw.to_u64()].path
+    let os_path = if base_dir.len() == 0u64 {
+        if sp.len == 0u32 {
+            return MTIME_MISSING
+        }
+        let a = sp.off.to_u64()
+        let b = a + sp.len.to_u64()
+        if sp.buf == 0u32 {
+            std.path.OsPath.from_bytes(g.pool.view_range(a, b))
+        } else {
+            match g.files.get_view((sp.buf - 1u32).to_u64()) {
+                .Some(fb) => std.path.OsPath.from_bytes(fb.view_range(a, b)),
+                .None => std.path.OsPath.new(),
+            }
+        }
+    } else {
+        tmp.clear()
+        let is_abs = if sp.len > 0u32 {
+            let a = sp.off.to_u64()
+            if sp.buf == 0u32 {
+                g.pool.view_range(a, a + 1u64)[0u64] == '/'
+            } else {
+                match g.files.get_view((sp.buf - 1u32).to_u64()) {
+                    .Some(fb) => fb.view_range(a, a + 1u64)[0u64] == '/',
+                    .None => false,
+                }
+            }
+        } else {
+            false
+        }
+        if !is_abs {
+            tmp.push_str(base_dir)
+            if base_dir.byte(base_dir.len() - 1u64) != '/' {
+                tmp.push_byte('/')
+            }
+        }
+        push_span_closed(mut tmp, g, sp)
+        std.path.OsPath.from_bytes(tmp)
+    }
+    let st = std.sys.Fs.stat_follow_os(os_path) catch {
+        std.sys.IoError { kind, path } => match kind {
+            std.sys.IoKind.NotFound => return MTIME_MISSING,
+            std.sys.IoKind.NotDir => return MTIME_MISSING,
+            _ => fail fail_msg(io_err_str("stat", path, kind)),
+        },
+    }
+    let ns = st.modified.ns
+    if ns <= MTIME_MISSING { 0i64 } else { ns }
+}
+
+fn ensure_parent_dir(g: Graph, nid: NodeId, base_dir: str, mut created: Map<str, bool>, mut tmp: std.bytes.Bytes) needs { std.sys.Fs } fails { NinjaErr } {
+    tmp.clear()
+    push_span_closed(mut tmp, g, g.nodes[nid.raw.to_u64()].path)
+    if std.bytes.rfind_byte(tmp, '/') is .Some(slash) {
+        if slash == 0u64 {
+            return
+        }
+        let parent_rel = std.text.from_utf8_lossy(tmp.view_range(0u64, slash))
+        let parent_full = join_base(base_dir, parent_rel)
+        if created.contains_str(parent_full) {
+            return
+        }
+        std.sys.Fs.make_dir_all(parent_full) catch {
+            std.sys.IoError { kind, path } => fail fail_msg(io_err_str("mkdir", path, kind)),
+        }
+        created.insert(parent_full, true)
+    }
+}
+
+// --- Edge command hashing & status formatting ---
+
+fn compute_edge_hash(
+    g: Graph,
+    eid: EdgeId,
+    cmd_hash: u64,
+    rspc_hash: u64,
+    mut edge_hash: Vec<u64>,
+    mut edge_flags: Vec<u8>,
+    mut buf: std.bytes.Bytes,
+) -> u64 fails { NinjaErr } {
+    let eidx = eid.raw.to_u64()
+    let e = g.edges[eidx]
+    if (edge_flags[eidx] & FLAG_HASH) != 0u8 {
+        return edge_hash[eidx]
+    }
+    let r = g.rules[e.rule.raw.to_u64()]
+    buf.clear()
+    let _ = eval_cached_rule_var(g, eid, r.cmd_idx, b"command"[..], cmd_hash, true, mut buf)?
+    let rsp_start = buf.len()
+    buf.push_bytes(b";rspfile="[..])
+    let after_sep = buf.len()
+    let has_rsp = eval_cached_rule_var(g, eid, r.rsp_content_idx, b"rspfile_content"[..], rspc_hash, true, mut buf)?
+    let h = if has_rsp && buf.len() > after_sep {
+        rapidhashv1(buf)
+    } else {
+        rapidhashv1(buf.view_range(0u64, rsp_start))
+    }
+    edge_hash[eidx] = h
+    edge_flags[eidx] = edge_flags[eidx] | FLAG_HASH
+    h
+}
+
+fn push_status_line(
+    mut out: std.bytes.Bytes,
+    g: Graph,
+    eid: EdgeId,
+    status_fmt: str,
+    verbose: bool,
+    nstarted: u64,
+    nfinished: u64,
+    ntotal: u64,
+    cmd_hash: u64,
+    desc_hash: u64,
+) fails { NinjaErr } {
+    let flen = status_fmt.len()
+    let i: u64 = 0u64
+    while i < flen {
+        let c = status_fmt.byte(i)
+        if c == '%' && i + 1u64 < flen {
+            let nc = status_fmt.byte(i + 1u64)
+            if nc == '%' {
+                out.push_byte('%')
+            } else if nc == 's' {
+                out.push_u64(nstarted)
+            } else if nc == 'f' {
+                out.push_u64(nfinished)
+            } else if nc == 't' {
+                out.push_u64(ntotal)
+            } else if nc == 'r' {
+                out.push_u64(if nstarted >= nfinished { nstarted - nfinished } else { 0u64 })
+            } else if nc == 'u' {
+                out.push_u64(if ntotal >= nstarted { ntotal - nstarted } else { 0u64 })
+            } else if nc == 'p' {
+                let pct = if ntotal == 0u64 { 100u64 } else { (100u64 * nfinished) / ntotal }
+                if pct < 10u64 {
+                    out.push_bytes(b"  "[..])
+                } else if pct < 100u64 {
+                    out.push_byte(' ')
+                }
+                out.push_u64(pct)
+                out.push_byte('%')
+            } else {
+                out.push_byte('?')
+            }
+            i += 2u64
+        } else {
+            out.push_byte(c)
+            i += 1u64
+        }
+    }
+    let e = g.edges[eid.raw.to_u64()]
+    let r = g.rules[e.rule.raw.to_u64()]
+    let before = out.len()
+    if !verbose && (r.desc_idx != NONE_U32 || e.bind_len > 0u32) {
+        let _ = eval_cached_rule_var(g, eid, r.desc_idx, b"description"[..], desc_hash, true, mut out)?
+    }
+    if out.len() == before {
+        let _ = eval_cached_rule_var(g, eid, r.cmd_idx, b"command"[..], cmd_hash, true, mut out)?
+    }
+    out.push_byte('\n')
+}
+
+// --- Iterative DFS planning (`build_add`) ---
+
+struct PlanState {
+    mtime: Vec<i64>,
+    log_start: Vec<u64>,
+    log_end: Vec<u64>,
+    log_mtime: Vec<i64>,
+    log_hash: Vec<u64>,
+    dirty: Vec<bool>,
+    edge_hash: Vec<u64>,
+    edge_nblock: Vec<u32>,
+    edge_nprune: Vec<u32>,
+    edge_flags: Vec<u8>,
+    ready: Vec<EdgeId>,
+    ntotal: u64,
+}
+
+priv fn is_output_dirty(
+    g: Graph,
+    nid: NodeId,
+    eid: EdgeId,
+    has_newest: bool,
+    newest_mtime: i64,
+    is_gen: bool,
+    is_restat: bool,
+    cmd_hash: u64,
+    rspc_hash: u64,
+    mut ps: PlanState,
+    explain: bool,
+    mut tmp: std.bytes.Bytes,
+) -> bool needs { std.sys.Stdio } fails { NinjaErr } {
+    let nidx = nid.raw.to_u64()
+    let e = g.edges[eid.raw.to_u64()]
+    if e.rule == PHONY_RULE {
+        if ps.mtime[nidx] == MTIME_MISSING {
+            if e.in_len == 0u32 {
+                if explain {
+                    let pstr = span_to_str_closed(g, g.nodes[nidx].path)
+                    std.sys.Stdio.eprintln("bninja: explain output $pstr is a phony target with no inputs")
+                }
+                return true
+            }
+            if has_newest {
+                ps.mtime[nidx] = newest_mtime
+            }
+        }
+        return false
+    }
+    let mt = ps.mtime[nidx]
+    if mt == MTIME_MISSING {
+        if explain {
+            let pstr = span_to_str_closed(g, g.nodes[nidx].path)
+            std.sys.Stdio.eprintln("bninja: explain output $pstr doesn't exist")
+        }
+        return true
+    }
+    let lmt = ps.log_mtime[nidx]
+    if has_newest && newest_mtime > mt && (!is_restat || lmt == MTIME_MISSING) {
+        if explain {
+            let pstr = span_to_str_closed(g, g.nodes[nidx].path)
+            std.sys.Stdio.eprintln("bninja: explain output $pstr older than most recent input")
+        }
+        return true
+    }
+    if lmt == MTIME_MISSING {
+        if !is_gen {
+            if explain {
+                let pstr = span_to_str_closed(g, g.nodes[nidx].path)
+                std.sys.Stdio.eprintln("bninja: explain edge $pstr has no record in .ninja_log")
+            }
+            return true
+        }
+    } else if has_newest && lmt < newest_mtime {
+        if explain {
+            let pstr = span_to_str_closed(g, g.nodes[nidx].path)
+            std.sys.Stdio.eprintln("bninja: explain recorded mtime of $pstr older than most recent input")
+        }
+        return true
+    }
+    if is_gen {
+        return false
+    }
+    let eh = compute_edge_hash(g, eid, cmd_hash, rspc_hash, mut ps.edge_hash, mut ps.edge_flags, mut tmp)?
+    if eh == ps.log_hash[nidx] {
+        return false
+    }
+    if explain {
+        let pstr = span_to_str_closed(g, g.nodes[nidx].path)
+        std.sys.Stdio.eprintln("bninja: explain command line changed for $pstr")
+    }
+    true
+}
+
+fn plan_add_node(
+    g: Graph,
+    root: NodeId,
+    opts: BuildOpts,
+    cmd_hash: u64,
+    rspc_hash: u64,
+    gen_hash: u64,
+    restat_hash: u64,
+    mut ps: PlanState,
+    mut tmp: std.bytes.Bytes,
+) needs { std.sys.Fs, std.sys.Stdio } fails { NinjaErr } {
+    let ridx = root.raw.to_u64()
+    let rgen = g.nodes[ridx].gen
+    if rgen == NONE_U32 {
+        if ps.mtime[ridx] == MTIME_UNKNOWN {
+            ps.mtime[ridx] = stat_node_path(g, root, opts.base_dir, mut tmp)?
+        }
+        if ps.mtime[ridx] == MTIME_MISSING {
+            let pstr = span_to_str_closed(g, g.nodes[ridx].path)
+            fail fail_msg("'$pstr', needed by target, missing and no known rule to make it")
+        }
+        ps.dirty[ridx] = false
+        return
+    }
+    if (ps.edge_flags[rgen.to_u64()] & FLAG_WORK) != 0u8 {
+        return
+    }
+
+    // Explicit DFS stack.
+    let stk_edge: Vec<u32> = Vec.with_capacity(128u64)
+    let stk_in: Vec<u32> = Vec.with_capacity(128u64)
+    let stk_has_new: Vec<bool> = Vec.with_capacity(128u64)
+    let stk_new_mt: Vec<i64> = Vec.with_capacity(128u64)
+
+    ps.edge_flags[rgen.to_u64()] = ps.edge_flags[rgen.to_u64()] | FLAG_CYCLE | FLAG_WORK
+    ps.edge_nblock[rgen.to_u64()] = 0u32
+    ps.edge_nprune[rgen.to_u64()] = 0u32
+    let re = g.edges[rgen.to_u64()]
+    let oi: u32 = 0u32
+    while oi < re.out_len {
+        let onid = g.edge_nodes[(re.out_start + oi).to_u64()]
+        let oidx = onid.raw.to_u64()
+        ps.dirty[oidx] = false
+        if ps.mtime[oidx] == MTIME_UNKNOWN {
+            ps.mtime[oidx] = stat_node_path(g, onid, opts.base_dir, mut tmp)?
+        }
+        oi += 1u32
+    }
+    stk_edge.push(rgen)
+    stk_in.push(0u32)
+    stk_has_new.push(false)
+    stk_new_mt.push(0i64)
+
+    while stk_edge.len() > 0u64 {
+        let top = stk_edge.len() - 1u64
+        let ei = stk_edge[top]
+        let ii = stk_in[top]
+        let e = g.edges[ei.to_u64()]
+        if ii < e.in_len {
+            let in_nid = g.edge_nodes[(e.in_start + ii).to_u64()]
+            let iidx = in_nid.raw.to_u64()
+            let cgen = g.nodes[iidx].gen
+            if cgen == NONE_U32 {
+                if ps.mtime[iidx] == MTIME_UNKNOWN {
+                    ps.mtime[iidx] = stat_node_path(g, in_nid, opts.base_dir, mut tmp)?
+                }
+                if ps.mtime[iidx] == MTIME_MISSING {
+                    let pstr = span_to_str_closed(g, g.nodes[iidx].path)
+                    fail fail_msg("'$pstr', missing and no known rule to make it")
+                }
+                ps.dirty[iidx] = false
+            } else {
+                let cflags = ps.edge_flags[cgen.to_u64()]
+                if (cflags & FLAG_CYCLE) != 0u8 {
+                    let pstr = span_to_str_closed(g, g.nodes[iidx].path)
+                    fail fail_msg("dependency cycle involving '$pstr'")
+                }
+                if (cflags & FLAG_WORK) == 0u8 {
+                    // Push child edge and revisit current input once child completes.
+                    ps.edge_flags[cgen.to_u64()] = cflags | FLAG_CYCLE | FLAG_WORK
+                    ps.edge_nblock[cgen.to_u64()] = 0u32
+                    ps.edge_nprune[cgen.to_u64()] = 0u32
+                    let ce = g.edges[cgen.to_u64()]
+                    let coi: u32 = 0u32
+                    while coi < ce.out_len {
+                        let onid = g.edge_nodes[(ce.out_start + coi).to_u64()]
+                        let oidx = onid.raw.to_u64()
+                        ps.dirty[oidx] = false
+                        if ps.mtime[oidx] == MTIME_UNKNOWN {
+                            ps.mtime[oidx] = stat_node_path(g, onid, opts.base_dir, mut tmp)?
+                        }
+                        coi += 1u32
+                    }
+                    stk_edge.push(cgen)
+                    stk_in.push(0u32)
+                    stk_has_new.push(false)
+                    stk_new_mt.push(0i64)
+                    continue
+                }
+            }
+            // Input `in_nid` is now fully planned.
+            stk_in[top] = ii + 1u32
+            let in_order_idx = e.in_exp + e.in_imp
+            if ii < in_order_idx {
+                if ps.dirty[iidx] {
+                    ps.edge_flags[ei.to_u64()] = ps.edge_flags[ei.to_u64()] | FLAG_DIRTY_IN
+                }
+                let imt = ps.mtime[iidx]
+                if imt != MTIME_MISSING && (!stk_has_new[top] || imt >= stk_new_mt[top]) {
+                    stk_has_new[top] = true
+                    stk_new_mt[top] = imt
+                }
+            }
+            let cblock = if cgen != NONE_U32 { ps.edge_nblock[cgen.to_u64()] } else { 0u32 }
+            if ps.dirty[iidx] || cblock > 0u32 {
+                ps.edge_nblock[ei.to_u64()] = ps.edge_nblock[ei.to_u64()] + 1u32
+            }
+        } else {
+            // Post-order finish for edge `ei`.
+            let has_newest = stk_has_new[top]
+            let newest_mt = stk_new_mt[top]
+            let _ = stk_edge.pop() catch { std.NotFound { .. } => 0u32 }
+            let _ = stk_in.pop() catch { std.NotFound { .. } => 0u32 }
+            let _ = stk_has_new.pop() catch { std.NotFound { .. } => false }
+            let _ = stk_new_mt.pop() catch { std.NotFound { .. } => 0i64 }
+
+            let eid = edge_id(ei)
+            let r = g.rules[e.rule.raw.to_u64()]
+            let is_gen = edge_is_var_truthy(g, eid, r.gen_idx, b"generator"[..], gen_hash, mut tmp)?
+            let is_restat = edge_is_var_truthy(g, eid, r.restat_idx, b"restat"[..], restat_hash, mut tmp)?
+            let oi2: u32 = 0u32
+            while oi2 < e.out_len && (ps.edge_flags[ei.to_u64()] & FLAG_DIRTY_OUT) == 0u8 {
+                let onid = g.edge_nodes[(e.out_start + oi2).to_u64()]
+                let dirty = is_output_dirty(
+                    g, onid, eid, has_newest, newest_mt, is_gen, is_restat,
+                    cmd_hash, rspc_hash, mut ps, opts.explain, mut tmp,
+                )?
+                if dirty {
+                    ps.dirty[onid.raw.to_u64()] = true
+                    ps.edge_flags[ei.to_u64()] = ps.edge_flags[ei.to_u64()] | FLAG_DIRTY_OUT
+                }
+                oi2 += 1u32
+            }
+            let ef = ps.edge_flags[ei.to_u64()]
+            if (ef & FLAG_DIRTY) != 0u8 {
+                let oi3: u32 = 0u32
+                while oi3 < e.out_len {
+                    let onid = g.edge_nodes[(e.out_start + oi3).to_u64()]
+                    ps.dirty[onid.raw.to_u64()] = true
+                    oi3 += 1u32
+                }
+            }
+            if (ef & FLAG_DIRTY_OUT) == 0u8 {
+                ps.edge_nprune[ei.to_u64()] = ps.edge_nblock[ei.to_u64()]
+            }
+            if (ef & FLAG_DIRTY) != 0u8 {
+                if ps.edge_nblock[ei.to_u64()] == 0u32 {
+                    ps.ready.push(eid)
+                }
+                if e.rule != PHONY_RULE {
+                    ps.ntotal += 1u64
+                }
+            }
+            ps.edge_flags[ei.to_u64()] = ps.edge_flags[ei.to_u64()] & (255u8 ^ FLAG_CYCLE)
+        }
+    }
+}
+
+struct UseCsr {
+    off: Vec<u32>,
+    edges: Vec<EdgeId>,
+}
+
+fn build_use_csr(g: Graph, edge_flags: Vec<u8>) -> UseCsr {
+    let nn = g.nodes.len()
+    let ne = g.edges.len()
+    let off = Vec.filled(nn + 1u64, 0u32)
+    let ei: u64 = 0u64
+    while ei < ne {
+        let e = g.edges[ei]
+        if (edge_flags[ei] & FLAG_WORK) != 0u8 {
+            let ii: u32 = 0u32
+            while ii < e.in_len {
+                let nid = g.edge_nodes[(e.in_start + ii).to_u64()]
+                let k = nid.raw.to_u64() + 1u64
+                off[k] = off[k] + 1u32
+                ii += 1u32
+            }
+        }
+        ei += 1u64
+    }
+    let i: u64 = 0u64
+    while i < nn {
+        off[i + 1u64] = off[i + 1u64] + off[i]
+        i += 1u64
+    }
+    let total = off[nn].to_u64()
+    let edges = Vec.filled(total, edge_id(0u32))
+    let cursor = Vec.with_capacity(nn)
+    let j: u64 = 0u64
+    while j < nn {
+        cursor.push(off[j])
+        j += 1u64
+    }
+    let ei2: u64 = 0u64
+    while ei2 < ne {
+        let e = g.edges[ei2]
+        if (edge_flags[ei2] & FLAG_WORK) != 0u8 {
+            let ii: u32 = 0u32
+            while ii < e.in_len {
+                let nid = g.edge_nodes[(e.in_start + ii).to_u64()]
+                let ni = nid.raw.to_u64()
+                let pos = cursor[ni].to_u64()
+                cursor[ni] = cursor[ni] + 1u32
+                edges[pos] = edge_id(ei2.to_u32())
+                ii += 1u32
+            }
+        }
+        ei2 += 1u64
+    }
+    UseCsr { off: move off, edges: move edges }
+}
+
+fn mark_node_done(
+    g: Graph,
+    csr: UseCsr,
+    root_nid: NodeId,
+    root_prune: bool,
+    edge_flags: Vec<u8>,
+    mut edge_nblock: Vec<u32>,
+    mut edge_nprune: Vec<u32>,
+    mut ready: Vec<EdgeId>,
+    mut ntotal: u64,
+) {
+    let stk_n: Vec<NodeId> = Vec.with_capacity(16u64)
+    let stk_p: Vec<bool> = Vec.with_capacity(16u64)
+    stk_n.push(root_nid)
+    stk_p.push(root_prune)
+    while stk_n.len() > 0u64 {
+        let nid = stk_n.pop() catch { std.NotFound { .. } => root_nid }
+        let prune = stk_p.pop() catch { std.NotFound { .. } => false }
+        let ni = nid.raw.to_u64()
+        let s = csr.off[ni].to_u64()
+        let end = csr.off[ni + 1u64].to_u64()
+        let k = s
+        while k < end {
+            let eid = csr.edges[k]
+            let ei = eid.raw.to_u64()
+            let ef = edge_flags[ei]
+            if (ef & FLAG_WORK) != 0u8 {
+                let mask = if prune { FLAG_DIRTY_OUT } else { FLAG_DIRTY }
+                let did_prune = false
+                if (ef & mask) == 0u8 && edge_nprune[ei] > 0u32 {
+                    let np = edge_nprune[ei] - 1u32
+                    edge_nprune[ei] = np
+                    if np == 0u32 {
+                        did_prune = true
+                        let e = g.edges[ei]
+                        let oi: u32 = 0u32
+                        while oi < e.out_len {
+                            stk_n.push(g.edge_nodes[(e.out_start + oi).to_u64()])
+                            stk_p.push(true)
+                            oi += 1u32
+                        }
+                        if (ef & FLAG_DIRTY) != 0u8 && e.rule != PHONY_RULE && ntotal > 0u64 {
+                            ntotal -= 1u64
+                        }
+                    }
+                }
+                if !did_prune && edge_nblock[ei] > 0u32 {
+                    let nb = edge_nblock[ei] - 1u32
+                    edge_nblock[ei] = nb
+                    if nb == 0u32 && (ef & FLAG_DIRTY) != 0u8 {
+                        ready.push(eid)
+                    }
+                }
+            }
+            k += 1u64
+        }
+    }
+}
+
+@derive(Copy)
+struct RuleHashes {
+    cmd: u64,
+    desc: u64,
+    rsp: u64,
+    rspc: u64,
+    gen: u64,
+    restat: u64,
+}
+
+fn rule_hashes_new() -> RuleHashes {
+    RuleHashes {
+        cmd: rapidhashv1(b"command"[..]),
+        desc: rapidhashv1(b"description"[..]),
+        rsp: rapidhashv1(b"rspfile"[..]),
+        rspc: rapidhashv1(b"rspfile_content"[..]),
+        gen: rapidhashv1(b"generator"[..]),
+        restat: rapidhashv1(b"restat"[..]),
+    }
+}
+
+struct BuildPlan {
+    log_path: str,
+    log_state: LogState,
+    ps: PlanState,
+}
+
+struct ExecState {
+    log_pending: std.bytes.Bytes,
+    created_dirs: Map<str, bool>,
+    nstarted: u64,
+    nfinished: u64,
+    num_fail: u64,
+    max_fail: u64,
+    max_jobs: u64,
+    start_ns: u64,
+    status_buf: std.bytes.Bytes,
+    cmd_buf: std.bytes.Bytes,
+    rsp_buf: std.bytes.Bytes,
+    rspc_buf: std.bytes.Bytes,
+}
+
+struct WaveRun {
+    cmds: Vec<std.sys.Command>,
+    rsp_paths: Vec<str>,
+    outputs: Vec<std.sys.Output>,
+    end_ms: Vec<u64>,
+    dur_ms: Vec<u64>,
+    spawn_err: Option<str>,
+}
+
+@inline
+fn elapsed_since_ms(start_ns: u64) -> u64 {
+    let now = std.perf.now_ns()
+    if now >= start_ns { (now - start_ns) / 1000000u64 } else { 0u64 }
+}
+
+fn finish_edge(
+    g: Graph,
+    eid: EdgeId,
+    csr: UseCsr,
+    opts: BuildOpts,
+    hashes: RuleHashes,
+    start_ms: u64,
+    end_ms: u64,
+    mut ps: PlanState,
+    mut log_pending: std.bytes.Bytes,
+    mut tmp: std.bytes.Bytes,
+) needs { std.sys.Fs } fails { NinjaErr } {
+    let e = g.edges[eid.raw.to_u64()]
+    let r = g.rules[e.rule.raw.to_u64()]
+    let is_restat = edge_is_var_truthy(g, eid, r.restat_idx, b"restat"[..], hashes.restat, mut tmp)?
+    let oi: u32 = 0u32
+    while oi < e.out_len {
+        let onid = g.edge_nodes[(e.out_start + oi).to_u64()]
+        let oidx = onid.raw.to_u64()
+        let old_mt = ps.mtime[oidx]
+        let new_mt = stat_node_path(g, onid, opts.base_dir, mut tmp)?
+        ps.mtime[oidx] = new_mt
+        ps.log_mtime[oidx] = if new_mt == MTIME_MISSING { 0i64 } else { new_mt }
+        let prune = false
+        if is_restat && old_mt != MTIME_MISSING && old_mt == new_mt {
+            let newest: i64 = MTIME_MISSING
+            let in_ord = e.in_exp + e.in_imp
+            let ii: u32 = 0u32
+            while ii < in_ord {
+                let inid = g.edge_nodes[(e.in_start + ii).to_u64()]
+                let imt = stat_node_path(g, inid, opts.base_dir, mut tmp)?
+                ps.mtime[inid.raw.to_u64()] = imt
+                if imt != MTIME_MISSING && (newest == MTIME_MISSING || imt > newest) {
+                    newest = imt
+                }
+                ii += 1u32
+            }
+            if newest != MTIME_MISSING {
+                ps.log_mtime[oidx] = newest
+            }
+            prune = true
+        }
+        mark_node_done(g, csr, onid, prune, ps.edge_flags, mut ps.edge_nblock, mut ps.edge_nprune, mut ps.ready, mut ps.ntotal)
+        oi += 1u32
+    }
+    let eh = compute_edge_hash(g, eid, hashes.cmd, hashes.rspc, mut ps.edge_hash, mut ps.edge_flags, mut tmp)?
+    let oi2: u32 = 0u32
+    while oi2 < e.out_len {
+        let onid = g.edge_nodes[(e.out_start + oi2).to_u64()]
+        let oidx = onid.raw.to_u64()
+        ps.log_start[oidx] = start_ms
+        ps.log_end[oidx] = end_ms
+        ps.log_hash[oidx] = eh
+        push_log_entry(mut log_pending, g, onid, start_ms, end_ms, ps.log_mtime[oidx], eh)
+        oi2 += 1u32
+    }
+}
+
+fn plan(
+    g: Graph,
+    targets: Vec<str>,
+    opts: BuildOpts,
+    hashes: RuleHashes,
+    mut tmp: std.bytes.Bytes,
+) -> BuildPlan needs { std.sys.Fs, std.sys.Stdio } fails { NinjaErr } {
+    let roots = collect_targets(g, targets)?
+    let nn = g.nodes.len()
+    let mtime = Vec.filled(nn, MTIME_UNKNOWN)
+    let log_start = Vec.filled(nn, 0u64)
+    let log_end = Vec.filled(nn, 0u64)
+    let log_mtime = Vec.filled(nn, MTIME_MISSING)
+    let log_hash = Vec.filled(nn, 0u64)
+
+    let bd_hash = rapidhashv1(b"builddir"[..])
+    let builddir = match env_get_var(g, ROOT_ENV, 0u32, EMPTY_U8, b"builddir"[..], bd_hash) {
+        .Some(sp) => span_to_str_closed(g, sp),
+        .None => "",
+    }
+    let log_rel = if builddir.len() > 0u64 { std.path.join(builddir, ".ninja_log") } else { ".ninja_log" }
+    let log_path = join_base(opts.base_dir, log_rel)
+    if builddir.len() > 0u64 && !opts.dry_run {
+        let bd_full = join_base(opts.base_dir, builddir)
+        std.sys.Fs.make_dir_all(bd_full) catch {
+            std.sys.IoError { kind, path } => fail fail_msg(io_err_str("mkdir", path, kind)),
+        }
+    }
+    let log_state = load_ninja_log(g, log_path, mut log_start, mut log_end, mut log_mtime, mut log_hash)?
+
+    let ps = PlanState {
+        mtime: move mtime,
+        log_start: move log_start,
+        log_end: move log_end,
+        log_mtime: move log_mtime,
+        log_hash: move log_hash,
+        dirty: Vec.filled(nn, false),
+        edge_hash: Vec.filled(g.edges.len(), 0u64),
+        edge_nblock: Vec.filled(g.edges.len(), 0u32),
+        edge_nprune: Vec.filled(g.edges.len(), 0u32),
+        edge_flags: Vec.filled(g.edges.len(), 0u8),
+        ready: Vec.with_capacity(64u64),
+        ntotal: 0u64,
+    }
+
+    let ri: u64 = 0u64
+    while ri < roots.len() {
+        plan_add_node(g, roots[ri], opts, hashes.cmd, hashes.rspc, hashes.gen, hashes.restat, mut ps, mut tmp)?
+        ri += 1u64
+    }
+    BuildPlan { log_path: move log_path, log_state, ps: move ps }
+}
+
+fn run_dry(
+    g: Graph,
+    csr: UseCsr,
+    opts: BuildOpts,
+    hashes: RuleHashes,
+    mut ps: PlanState,
+) needs { std.sys.Stdio } fails { NinjaErr } {
+    let out = std.bytes.Bytes.with_capacity(ps.ntotal * 48u64 + 64u64)
+    let nstarted: u64 = 0u64
+    let nfinished: u64 = 0u64
+    let head: u64 = 0u64
+    while head < ps.ready.len() {
+        let eid = ps.ready[head]
+        head += 1u64
+        let e = g.edges[eid.raw.to_u64()]
+        if e.rule != PHONY_RULE {
+            nstarted += 1u64
+            push_status_line(mut out, g, eid, opts.status_fmt, opts.verbose, nstarted, nfinished, ps.ntotal, hashes.cmd, hashes.desc)?
+            nfinished += 1u64
+            flush_if_large(mut out)?
+        }
+        let oi: u32 = 0u32
+        while oi < e.out_len {
+            let onid = g.edge_nodes[(e.out_start + oi).to_u64()]
+            mark_node_done(g, csr, onid, false, ps.edge_flags, mut ps.edge_nblock, mut ps.edge_nprune, mut ps.ready, mut ps.ntotal)
+            oi += 1u32
+        }
+    }
+    if out.len() > 0u64 {
+        write_out_checked(out)?
+    }
+}
+
+fn schedule_wave(g: Graph, csr: UseCsr, max_jobs: u64, mut ps: PlanState) -> Vec<EdgeId> {
+    let wave_cap = if max_jobs <= 1u64 {
+        1u64
+    } else if max_jobs >= 1024u64 {
+        4096u64
+    } else {
+        max_jobs * 4u64
+    }
+    let init_cap = if ps.ready.len() < wave_cap { ps.ready.len() } else { wave_cap }
+    let batch_edges: Vec<EdgeId> = Vec.with_capacity(init_cap)
+    let deferred: Vec<EdgeId> = Vec.new()
+    let pool_used = Vec.filled(g.pools.len(), 0u64)
+    let has_console = false
+    let head: u64 = 0u64
+    let snap = std.mem.replace(mut ps.ready, Vec.with_capacity(16u64))
+    while head < snap.len() {
+        let eid = snap[head]
+        head += 1u64
+        let e = g.edges[eid.raw.to_u64()]
+        if e.rule == PHONY_RULE {
+            let oi: u32 = 0u32
+            while oi < e.out_len {
+                let onid = g.edge_nodes[(e.out_start + oi).to_u64()]
+                mark_node_done(g, csr, onid, false, ps.edge_flags, mut ps.edge_nblock, mut ps.edge_nprune, mut snap, mut ps.ntotal)
+                oi += 1u32
+            }
+            continue
+        }
+        if has_console || batch_edges.len() >= wave_cap {
+            deferred.push(eid)
+            continue
+        }
+        if e.pool == CONSOLE_POOL {
+            if batch_edges.len() == 0u64 {
+                batch_edges.push(eid)
+                has_console = true
+            } else {
+                deferred.push(eid)
+            }
+            continue
+        }
+        if e.pool != NO_POOL {
+            let pi = e.pool.raw.to_u64()
+            if pool_used[pi] >= g.pools[pi].depth {
+                deferred.push(eid)
+                continue
+            }
+            pool_used[pi] = pool_used[pi] + 1u64
+        }
+        batch_edges.push(eid)
+    }
+    ps.ready = move deferred
+    batch_edges
+}
+
+fn dispatch_wave(
+    g: Graph,
+    batch_edges: Vec<EdgeId>,
+    opts: BuildOpts,
+    hashes: RuleHashes,
+    ps: PlanState,
+    mut es: ExecState,
+    mut tmp: std.bytes.Bytes,
+) -> WaveRun needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { NinjaErr } {
+    let count = batch_edges.len()
+    let cmds: Vec<std.sys.Command> = Vec.with_capacity(count)
+    let rsp_paths: Vec<str> = Vec.with_capacity(count)
+    let bi: u64 = 0u64
+    while bi < count {
+        let eid = batch_edges[bi]
+        let e = g.edges[eid.raw.to_u64()]
+        let r = g.rules[e.rule.raw.to_u64()]
+        let oi: u32 = 0u32
+        while oi < e.out_len {
+            let onid = g.edge_nodes[(e.out_start + oi).to_u64()]
+            if ps.mtime[onid.raw.to_u64()] == MTIME_MISSING {
+                ensure_parent_dir(g, onid, opts.base_dir, mut es.created_dirs, mut tmp)?
+            }
+            oi += 1u32
+        }
+        es.rsp_buf.clear()
+        let rsp_full = ""
+        let has_rsp = eval_cached_rule_var(g, eid, r.rsp_idx, b"rspfile"[..], hashes.rsp, false, mut es.rsp_buf)?
+        if has_rsp && es.rsp_buf.len() > 0u64 {
+            rsp_full = join_base(opts.base_dir, std.text.from_utf8_lossy(es.rsp_buf))
+            es.rspc_buf.clear()
+            let _ = eval_cached_rule_var(g, eid, r.rsp_content_idx, b"rspfile_content"[..], hashes.rspc, true, mut es.rspc_buf)?
+            std.sys.Fs.write_atomic(rsp_full, es.rspc_buf) catch {
+                std.sys.IoError { kind, path } => fail fail_msg(io_err_str("write", path, kind)),
+            }
+        }
+        rsp_paths.push(rsp_full)
+
+        es.cmd_buf.clear()
+        let _ = eval_cached_rule_var(g, eid, r.cmd_idx, b"command"[..], hashes.cmd, true, mut es.cmd_buf)?
+        let cmd_str = std.text.from_utf8_lossy(es.cmd_buf)
+        let is_con = e.pool == CONSOLE_POOL
+        let argv: Vec<str> = Vec.with_capacity(2u64)
+        argv.push("-c")
+        argv.push(move cmd_str)
+        let cmd = std.sys.Command {
+            program: "/bin/sh",
+            args: move argv,
+            cwd: "",
+            stdout: if is_con { std.sys.Stream.Inherit } else { std.sys.Stream.Capture },
+            stderr: if is_con { std.sys.Stream.Inherit } else { std.sys.Stream.MergeStdout },
+            timeout_ns: 0u64,
+        }
+        if opts.base_dir.len() > 0u64 {
+            std.sys.in_dir(mut cmd, opts.base_dir)
+        }
+        cmds.push(move cmd)
+
+        es.nstarted += 1u64
+        es.status_buf.clear()
+        push_status_line(mut es.status_buf, g, eid, opts.status_fmt, opts.verbose, es.nstarted, es.nfinished, ps.ntotal, hashes.cmd, hashes.desc)?
+        write_out_checked(es.status_buf)?
+        bi += 1u64
+    }
+
+    let outputs: Vec<std.sys.Output> = Vec.with_capacity(count)
+    let end_ms = Vec.filled(count, 0u64)
+    let dur_ms = Vec.filled(count, 0u64)
+    let spawn_err: Option<str> = .None
+    if count == 1u64 || es.max_jobs == 1u64 {
+        let ci: u64 = 0u64
+        while ci < count {
+            let t_start = elapsed_since_ms(es.start_ns)
+            let res = std.sys.Process.run_status(cmds[ci]) catch {
+                std.sys.IoError { kind, path } => {
+                    if spawn_err is .None {
+                        spawn_err = .Some(io_err_str("spawn", path, kind))
+                    }
+                    std.sys.Output { status: std.sys.Exit.Unknown, stdout: "", stderr: "" }
+                },
+            }
+            let t_end = elapsed_since_ms(es.start_ns)
+            end_ms[ci] = if t_end >= t_start { t_end } else { t_start }
+            dur_ms[ci] = if res.elapsed_ms > 0u64 {
+                res.elapsed_ms
+            } else if t_end >= t_start {
+                t_end - t_start
+            } else {
+                0u64
+            }
+            outputs.push(move res)
+            ci += 1u64
+        }
+    } else {
+        let remain_fail = es.max_fail - es.num_fail
+        let start_ns = es.start_ns
+        let prog = std.sys.batch_progress()
+        let berr = std.sys.run_batch_each(cmds, es.max_jobs, mut outputs, mut prog, |p: std.sys.BatchProgress, o: std.sys.Output| -> bool {
+            let idx = p.last_index
+            if idx < end_ms.len() {
+                end_ms[idx] = elapsed_since_ms(start_ns)
+                dur_ms[idx] = o.elapsed_ms
+            }
+            p.failed < remain_fail
+        })
+        if berr is .Some(std.sys.IoError { kind, path }) {
+            spawn_err = .Some(io_err_str("spawn", path, kind))
+        }
+    }
+    WaveRun {
+        cmds: move cmds,
+        rsp_paths: move rsp_paths,
+        outputs: move outputs,
+        end_ms: move end_ms,
+        dur_ms: move dur_ms,
+        spawn_err: move spawn_err,
+    }
+}
+
+fn remove_rsp_if_needed(rsp_path: str, keep_rsp: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    if rsp_path.len() > 0u64 && !keep_rsp {
+        std.sys.Fs.remove(rsp_path) catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("bninja: warning: could not remove rspfile '$rsp_path'"),
+        }
+    }
+}
+
+fn print_failed_cmd(cmd: std.sys.Command, reason: str) needs { std.sys.Stdio } {
+    if cmd.args.len() >= 2u64 {
+        std.sys.Stdio.eprintln("FAILED: ${cmd.args[1u64]}")
+    } else {
+        std.sys.Stdio.eprintln("FAILED: ${cmd.program}")
+    }
+    std.sys.Stdio.eprintln(reason)
+}
+
+fn reap_wave(
+    g: Graph,
+    batch_edges: Vec<EdgeId>,
+    wave: WaveRun,
+    csr: UseCsr,
+    opts: BuildOpts,
+    hashes: RuleHashes,
+    mut ps: PlanState,
+    mut es: ExecState,
+    mut tmp: std.bytes.Bytes,
+) needs { std.sys.Fs, std.sys.Stdio } fails { NinjaErr } {
+    let total = batch_edges.len()
+    let done_count = if wave.outputs.len() < total { wave.outputs.len() } else { total }
+    let wave_fail: u64 = 0u64
+    let oi: u64 = 0u64
+    while oi < done_count {
+        let eid = batch_edges[oi]
+        remove_rsp_if_needed(wave.rsp_paths[oi], opts.keep_rsp)
+        es.nfinished += 1u64
+        if wave.outputs[oi].stdout.len() > 0u64 {
+            write_out_checked(std.bytes.of_str(wave.outputs[oi].stdout))?
+        }
+        if wave.outputs[oi].stderr.len() > 0u64 {
+            write_out_checked(std.bytes.of_str(wave.outputs[oi].stderr))?
+        }
+        let ok = match wave.outputs[oi].status {
+            std.sys.Exit.Code { code } => if code == 0u8 {
+                true
+            } else {
+                print_failed_cmd(wave.cmds[oi], "bninja: subcommand exited with status $code")
+                false
+            },
+            std.sys.Exit.Signal { number } => {
+                print_failed_cmd(wave.cmds[oi], "bninja: subcommand terminated by signal $number")
+                false
+            },
+            std.sys.Exit.Unknown => {
+                if es.num_fail < es.max_fail {
+                    print_failed_cmd(wave.cmds[oi], "bninja: subcommand failed to start or ended unexpectedly")
+                }
+                false
+            },
+        }
+        if ok {
+            let e_ms = wave.end_ms[oi]
+            let d_ms = wave.dur_ms[oi]
+            let s_ms = if e_ms >= d_ms { e_ms - d_ms } else { 0u64 }
+            finish_edge(g, eid, csr, opts, hashes, s_ms, e_ms, mut ps, mut es.log_pending, mut tmp)?
+        } else {
+            es.num_fail += 1u64
+            wave_fail += 1u64
+        }
+        oi += 1u64
+    }
+    let ti = done_count
+    while ti < total {
+        remove_rsp_if_needed(wave.rsp_paths[ti], opts.keep_rsp)
+        if (done_count > 0u64 || wave.spawn_err is .None) && es.num_fail < es.max_fail {
+            print_failed_cmd(wave.cmds[ti], "bninja: subcommand not executed after spawn error")
+        }
+        es.num_fail += 1u64
+        wave_fail += 1u64
+        ti += 1u64
+    }
+    if !(wave.spawn_err is .None) && wave_fail == 0u64 {
+        es.num_fail += 1u64
+    }
+}
+
+pub fn run_build(g: Graph, targets: Vec<str>, opts: BuildOpts) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { NinjaErr } {
+    let hashes = rule_hashes_new()
+    let tmp = std.bytes.Bytes.with_capacity(512u64)
+    let bp = plan(g, targets, opts, hashes, mut tmp)?
+
+    if bp.ps.ntotal == 0u64 {
+        write_out_checked(b"ninja: no work to do.\n"[..])?
+        return 0u8
+    }
+
+    let csr = build_use_csr(g, bp.ps.edge_flags)
+    if opts.dry_run {
+        run_dry(g, csr, opts, hashes, mut bp.ps)?
+        return 0u8
+    }
+
+    let es = ExecState {
+        log_pending: std.bytes.Bytes.with_capacity(bp.ps.ntotal * 64u64 + 64u64),
+        created_dirs: Map.new(),
+        nstarted: 0u64,
+        nfinished: 0u64,
+        num_fail: 0u64,
+        max_fail: if opts.max_fail == 0u64 { std.u64.MAX } else { opts.max_fail },
+        max_jobs: if opts.max_jobs == 0u64 { 1024u64 } else { opts.max_jobs },
+        start_ns: std.perf.now_ns(),
+        status_buf: std.bytes.Bytes.with_capacity(256u64),
+        cmd_buf: std.bytes.Bytes.with_capacity(512u64),
+        rsp_buf: std.bytes.Bytes.with_capacity(256u64),
+        rspc_buf: std.bytes.Bytes.with_capacity(512u64),
+    }
+
+    while bp.ps.ready.len() > 0u64 && es.num_fail < es.max_fail {
+        let batch_edges = schedule_wave(g, csr, es.max_jobs, mut bp.ps)
+        if batch_edges.len() == 0u64 {
+            continue
+        }
+        let wave = dispatch_wave(g, batch_edges, opts, hashes, bp.ps, mut es, mut tmp)?
+        reap_wave(g, batch_edges, wave, csr, opts, hashes, mut bp.ps, mut es, mut tmp)?
+        if wave.spawn_err is .Some(msg) {
+            save_ninja_log(g, bp.log_path, bp.log_state, bp.ps, es.log_pending)?
+            fail fail_msg(msg)
+        }
+    }
+
+    if es.log_pending.len() > 0u64 || bp.log_state.needs_rewrite || !bp.log_state.existed {
+        save_ninja_log(g, bp.log_path, bp.log_state, bp.ps, es.log_pending)?
+    }
+
+    if es.num_fail > 0u64 {
+        std.sys.Stdio.eprintln("ninja: build stopped: subcommand failed.")
+        return 1u8
+    }
+    0u8
+}

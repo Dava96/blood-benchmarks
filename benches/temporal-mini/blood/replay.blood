@@ -1,0 +1,312 @@
+/// Append-only event history, deterministic replay errors, and idempotent event application.
+namespace bflow
+
+/// Discriminant for every durable workflow history event.
+@derive(Copy, Eq, Show)
+pub enum EventKind {
+    WorkflowStarted
+    StepScheduled
+    StepCompleted
+    StepFailed
+    TimerStarted
+    TimerFired
+    SignalReceived
+    RandomGenerated
+    WorkflowCompleted
+    WorkflowFailed
+    SignalMissed
+}
+
+@inline
+pub fn EventKind.tag(k: EventKind) -> u8 {
+    match k {
+        .WorkflowStarted => 1
+        .StepScheduled => 2
+        .StepCompleted => 3
+        .StepFailed => 4
+        .TimerStarted => 5
+        .TimerFired => 6
+        .SignalReceived => 7
+        .RandomGenerated => 8
+        .WorkflowCompleted => 9
+        .WorkflowFailed => 10
+        .SignalMissed => 11
+    }
+}
+
+pub fn EventKind.from_tag(t: u8) -> Option<EventKind> {
+    match t {
+        1 => .Some(.WorkflowStarted)
+        2 => .Some(.StepScheduled)
+        3 => .Some(.StepCompleted)
+        4 => .Some(.StepFailed)
+        5 => .Some(.TimerStarted)
+        6 => .Some(.TimerFired)
+        7 => .Some(.SignalReceived)
+        8 => .Some(.RandomGenerated)
+        9 => .Some(.WorkflowCompleted)
+        10 => .Some(.WorkflowFailed)
+        11 => .Some(.SignalMissed)
+        _ => .None
+    }
+}
+
+pub fn EventKind.label(k: EventKind) -> str {
+    match k {
+        .WorkflowStarted => "WorkflowStarted"
+        .StepScheduled => "StepScheduled"
+        .StepCompleted => "StepCompleted"
+        .StepFailed => "StepFailed"
+        .TimerStarted => "TimerStarted"
+        .TimerFired => "TimerFired"
+        .SignalReceived => "SignalReceived"
+        .RandomGenerated => "RandomGenerated"
+        .WorkflowCompleted => "WorkflowCompleted"
+        .WorkflowFailed => "WorkflowFailed"
+        .SignalMissed => "SignalMissed"
+    }
+}
+
+/// One immutable record in a workflow's append-only execution history.
+@derive(Eq, Show)
+pub struct Event {
+    workflow_id: u64
+    seq: u64
+    kind: EventKind
+    timestamp_ms: u64
+    aux_u64: u64
+    key: str
+    payload: str
+}
+
+/// Cold diagnostic payload for `WorkflowError.NonDeterminismError` (boxed to keep `WorkflowError` compact).
+@derive(Eq, Show)
+pub struct NonDeterminismInfo {
+    seq: u64
+    expected_kind: u8
+    got_kind: u8
+    expected_key: str
+    got_key: str
+    detail: str
+}
+
+/// Cold diagnostic payload for `WorkflowError.StepFailed`.
+@derive(Eq, Show)
+pub struct StepFailedInfo {
+    key: str
+    attempt: u64
+    msg: str
+}
+
+/// Structured failure surfaced by deterministic replay, suspension, or fault injection.
+pub enum WorkflowError {
+    NonDeterminismError(Box<NonDeterminismInfo>)
+    SuspendedForTimer {
+        timer_seq: u64
+        fire_at_ms: u64
+    }
+    SuspendedForSignal {
+        name: str
+    }
+    StepFailed(Box<StepFailedInfo>)
+    SimulatedCrash {
+        at_seq: u64
+    }
+    Overflow {
+        detail: str
+    }
+    WalIo {
+        detail: str
+    }
+}
+
+@cold
+pub fn nondet_error(
+    seq: u64,
+    expected_kind: u8,
+    got_kind: u8,
+    expected_key: str,
+    got_key: str,
+    detail: str,
+) -> WorkflowError {
+    .NonDeterminismError(Box.new(NonDeterminismInfo {
+        seq,
+        expected_kind,
+        got_kind,
+        expected_key: expected_key.clone(),
+        got_key: got_key.clone(),
+        detail: detail.clone(),
+    }))
+}
+
+@cold
+pub fn step_failed_error(key: str, attempt: u64, msg: str) -> WorkflowError {
+    .StepFailed(Box.new(StepFailedInfo { key: key.clone(), attempt, msg: msg.clone() }))
+}
+
+@cold
+pub fn wf_error_summary(e: WorkflowError) -> str {
+    match e {
+        .NonDeterminismError(info) => {
+            let v = info.view()
+            "NonDeterminismError(seq=${v.seq}, expected=${v.expected_kind}, got=${v.got_kind}): ${v.detail}"
+        }
+        .SuspendedForTimer { timer_seq, fire_at_ms } => "SuspendedForTimer(timer_seq=$timer_seq, fire_at_ms=$fire_at_ms)"
+        .SuspendedForSignal { name } => "SuspendedForSignal(name='$name')"
+        .StepFailed(info) => {
+            let v = info.view()
+            "StepFailed(key='${v.key}', attempt=${v.attempt}): ${v.msg}"
+        }
+        .SimulatedCrash { at_seq } => "SimulatedCrash(at_seq=$at_seq)"
+        .Overflow { detail } => "Overflow: $detail"
+        .WalIo { detail } => "WalIo: $detail"
+    }
+}
+
+/// Ordered append-only event history for a single workflow execution.
+pub struct History {
+    events: Vec<Event>
+}
+
+pub fn History.new() -> History {
+    History { events: [] }
+}
+
+pub fn History.with_capacity(cap: u64) -> History {
+    History { events: Vec.with_capacity<Event>(cap) }
+}
+
+@inline
+pub fn History.clear(mut h: History) {
+    h.events.clear()
+}
+
+@inline
+pub fn History.len(h: History) -> u64 {
+    h.events.len()
+}
+
+pub fn History.last_seq(h: History) -> u64 {
+    let n = h.events.len()
+    if n == 0 { 0 } else { h.events[n - 1].seq }
+}
+
+/// True when `h` already holds a terminal outcome for `(kind, key, aux_u64)`.
+pub fn History.has_completion(h: History, kind: EventKind, key: str, aux_u64: u64) -> bool {
+    for ev in h.events {
+        if ev.kind == kind && ev.aux_u64 == aux_u64 && ev.key == key {
+            return true
+        }
+    }
+    false
+}
+
+/// Appends `ev` unless an identical sequence number or duplicate completion/timer-fired event
+/// is already present (first-writer wins). Returns `true` when appended.
+pub fn History.apply_idempotent(mut h: History, move ev: Event) -> bool {
+    if ev.seq == 0 || ev.seq <= h.last_seq() {
+        return false
+    }
+    if ev.kind is .StepCompleted | .StepFailed {
+        // Once a step attempt has either completed or failed, ignore any duplicate outcome.
+        if h.has_completion(.StepCompleted, ev.key, ev.aux_u64)
+            || h.has_completion(.StepFailed, ev.key, ev.aux_u64)
+        {
+            return false
+        }
+    }
+    if ev.kind is .TimerFired {
+        if h.has_completion(.TimerFired, ev.key, ev.aux_u64) {
+            return false
+        }
+    }
+    if ev.kind is .WorkflowCompleted | .WorkflowFailed {
+        let n = h.events.len()
+        if n > 0 && h.events[n - 1].kind is .WorkflowCompleted | .WorkflowFailed {
+            return false
+        }
+    }
+    h.events.push(move ev)
+    true
+}
+
+/// Fast-path append when the caller has already verified `ev.seq == h.last_seq() + 1` in live mode.
+@inline
+pub fn History.push_live(mut h: History, move ev: Event) {
+    h.events.push(move ev)
+}
+
+/// Extracts all events belonging to `workflow_id` into a fresh `History`.
+pub fn History.filter_workflow(all: Vec<Event>, workflow_id: u64) -> History {
+    let h = History.new()
+    for ev in all {
+        if ev.workflow_id == workflow_id {
+            let _ = h.apply_idempotent(Event {
+                workflow_id: ev.workflow_id,
+                seq: ev.seq,
+                kind: ev.kind,
+                timestamp_ms: ev.timestamp_ms,
+                aux_u64: ev.aux_u64,
+                key: ev.key.clone(),
+                payload: ev.payload.clone(),
+            })
+        }
+    }
+    h
+}
+
+@cold
+fn fail_kind_mismatch(recorded: Event, want_kind: EventKind, want_key: str) fails { WorkflowError } {
+    fail nondet_error(
+        recorded.seq,
+        recorded.kind.tag(),
+        want_kind.tag(),
+        recorded.key,
+        want_key,
+        "event kind mismatch: recorded ${recorded.kind.label()}, got ${want_kind.label()}",
+    )
+}
+
+@cold
+fn fail_key_mismatch(recorded: Event, want_kind: EventKind, want_key: str) fails { WorkflowError } {
+    fail nondet_error(
+        recorded.seq,
+        recorded.kind.tag(),
+        want_kind.tag(),
+        recorded.key,
+        want_key,
+        "event key mismatch: recorded '${recorded.key}', got '$want_key'",
+    )
+}
+
+@cold
+fn fail_aux_mismatch(recorded: Event, want_kind: EventKind, want_key: str, want_aux: u64) fails { WorkflowError } {
+    fail nondet_error(
+        recorded.seq,
+        recorded.kind.tag(),
+        want_kind.tag(),
+        recorded.key,
+        want_key,
+        "event parameter mismatch: recorded ${recorded.aux_u64}, got $want_aux",
+    )
+}
+
+/// Verifies that a recorded event matches the command emitted by the workflow during replay.
+@inline
+pub fn check_replay_match(
+    recorded: Event,
+    want_kind: EventKind,
+    want_key: str,
+    want_aux: u64,
+    check_aux: bool,
+) fails { WorkflowError } {
+    if recorded.kind.tag() != want_kind.tag() {
+        fail_kind_mismatch(recorded, want_kind, want_key)?
+    }
+    if recorded.key != want_key {
+        fail_key_mismatch(recorded, want_kind, want_key)?
+    }
+    if check_aux && recorded.aux_u64 != want_aux {
+        fail_aux_mismatch(recorded, want_kind, want_key, want_aux)?
+    }
+}

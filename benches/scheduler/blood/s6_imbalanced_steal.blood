@@ -1,0 +1,34 @@
+namespace bench.sched;
+
+fn s6_skew(heavy: u64, heavy_steps: u64) -> u64 needs { std.tasks.Tasks } {
+    scope {
+        let jobs: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.with_capacity(1024)
+        for i in 0..1024 {
+            let steps: u64 = if i < heavy { heavy_steps } else { 2000 }
+            let job: std.tasks.Task<u64, std.tasks.NoError> = fork { spin(i + 1, steps) }
+            jobs.push_linear(move job)
+        }
+        join_ordered(move jobs, 0)
+    }
+}
+
+fn s6_all_to_all() -> u64 needs { std.tasks.Tasks } {
+    scope {
+        let parents: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.with_capacity(16)
+        for p in 0..16 {
+            let parent: std.tasks.Task<u64, std.tasks.NoError> = fork { spin_batch(0, p * 1000, 256, 4096) }
+            parents.push_linear(move parent)
+        }
+        join_ordered(move parents, 0)
+    }
+}
+
+fn s6_imbalanced_steal(mode: str) -> Metrics needs { std.tasks.Tasks, CpuClock } {
+    let leaves: u64 = if mode == "sp" || mode == "a2a" { 4096 } else { 1024 }
+    let mark = Mark.begin()
+    let checksum = if mode == "sp" { spin_batch(0, 0, 4096, 4096) }
+        else if mode == "a2a" { s6_all_to_all() }
+        else if mode == "90" { s6_skew(102, 200_000) }
+        else { s6_skew(10, 2_000_000) }
+    mark.finish(leaves, checksum)
+}

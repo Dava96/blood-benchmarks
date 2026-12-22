@@ -1,0 +1,17 @@
+[package]
+name = "md_comrak"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+comrak = { version = "=1.4.0", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+
+[profile.release-thin]
+inherits = "release"
+lto = "thin"
+codegen-units = 1

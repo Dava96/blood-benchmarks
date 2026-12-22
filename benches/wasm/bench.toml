@@ -1,0 +1,115 @@
+[benchmark]
+name = "wasm"
+title = "Freestanding wasm32-unknown-unknown Duel — Blood vs Rust (V8 + JSC)"
+category = "wasm"
+tier = "idiomatic-safe"
+target = "wasm32-unknown-unknown"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+external_wrapper = true
+blood_repo_dep = true
+blood_repo_ref = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+blood_commit = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+blood_version = "0.0.16"
+status = "pending"
+description = "Pinned thin wrapper for the 6-workload freestanding wasm32-unknown-unknown Blood-vs-Rust duel (`bench/wasm/`) from anomalyco/blood@bcacd7b04e26af0800db9f49193a6f3a68c6b8b5, executed via `run.mjs` on Node (V8) and Bun (JSC) with zero host imports, zero wasm-opt, 1 MiB stack-first guard, 21 ABBA samples, liveness scaling gate, and pinned expected.tsv payload checksums. Distinct from benches/wasm-opt (native WebAssembly optimizer) and the private standalone bwasm runtime."
+
+[source]
+repo = "https://github.com/anomalyco/blood"
+subpath = "bench/wasm"
+commit = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+visibility = "private"
+notes = "Source, std, pkg/csv, pkg/regex, and the Rust rival crate are not vendored into blood-benchmarks. Pass BLOOD_SRC=/path/to/blood to run.sh if running without GitHub clone access."
+
+[source.file_sha256]
+"bench/wasm/run.mjs" = "df2206b73db53fe4f1695134fa51b6b2c7d970bd686dbedb6d719c07d4f83bb2"
+"bench/wasm/expected.tsv" = "d05364542fe655769a6de19b42648840766a4c1bc9d61523fe6a3bb8879d284a"
+"bench/wasm/fixtures/SHA256SUMS" = "e98f7185ca5e92f3ea114f752742a6aeb49c85d06acd7910acaf90f89e2cf155"
+"bench/wasm/blood/package.blood" = "2ed7fe5d2b440f2f02efd095495e40b7eb4e73c8447ed79c0a5381c6f7c93294"
+"bench/wasm/blood/bench.blood" = "6649c1027d351f012d848d84d10a45337091f6acb1b0e04794bd46da4f7dfa8c"
+"bench/wasm/rust/Cargo.toml" = "a27c0cdf14cd308e5c7d2508a06f041fcbb9b32c6b599b4d917b7c405536cac9"
+"bench/wasm/rust/Cargo.lock" = "d45bf366f848d791fd727fe6b1fb75c6afc2c03553051cce3a491067a7f95aa3"
+"bench/wasm/rust/.cargo/config.toml" = "77ea0b678d8509b9653ef5de6822db3746241d0ea1f38814b5557ffb69bdeaec"
+"bench/wasm/rust/src/lib.rs" = "216680abec2d32ddeabb903308b88ea4794d74daca91919719f2d315385268d1"
+
+[scope]
+distinct_from = ["benches/wasm-opt (native bwasmopt validator/stripper/optimizer)", "bwasm (private standalone WebAssembly runtime)"]
+runtimes = ["node (v8)", "bun (jsc)"]
+wasm_opt = false
+host_imports = 0
+stack_bytes = 1048576
+samples = 21
+warmup = 5
+order = "abba"
+liveness_ratio_bounds = [8.5, 11.5]
+parity_mode = "expected.tsv-u64-payload-checksum-and-per-sample-fnv1a-fold"
+
+[fixtures.sha256]
+"csv_18k.csv" = "e4eb5f0837737c2e8a1e1ceac551c94cfc59e18b9e5967b2f47a0b072357c7a0"
+"rand_4mb.bin" = "aec939e1948e860ea9ef40c85e67cbd926945a5425d08f41dea8072b1c581d61"
+"regex_corpus.txt" = "3f073a2fb8cfc9200feb4cd3dc8bd9c286ed16825bc9a8a6c012606ad4394927"
+"ndjson_64k.ndjson" = "213f0767f6388366c04fc3a34e01aae9d3163042a8a93006f2605754ae10000d"
+
+[[workload]]
+name = "csv_parse"
+fixture = "csv_18k.csv"
+fixture_bytes = 881124
+expected_checksum = "13248063396657084256"
+excluded_from_wins = false
+blood_impl = "csv.fold_all(data, Options.rfc4180(), SpanFold{})"
+rust_impl = "hand-written RFC 4180 span walk (crate-free)"
+
+[[workload]]
+name = "csv_count"
+fixture = "csv_18k.csv"
+fixture_bytes = 881124
+expected_checksum = "17577162451458092539"
+excluded_from_wins = false
+blood_impl = "csv.scan_all(..., NoopSink{}) (SIMD 64-byte masks)"
+rust_impl = "hand-written RFC 4180 span walk counter"
+
+[[workload]]
+name = "regex_teddy"
+fixture = "regex_corpus.txt"
+fixture_bytes = 4670098
+expected_checksum = "16875476589529824599"
+excluded_from_wins = true
+blood_impl = "regex.Teddy.from_strs (16 needles, v128) + find_longest_at"
+rust_impl = "aho-corasick LeftmostLongest find_iter (scalar)"
+note = "Asymmetric ecosystem row (v128 Teddy prefilter vs scalar aho-corasick automaton); excluded from win counts and aggregates."
+
+[[workload]]
+name = "json_ndjson"
+fixture = "ndjson_64k.ndjson"
+fixture_bytes = 6143230
+expected_checksum = "1914450096090144537"
+excluded_from_wins = false
+blood_impl = "std.json.Framer + std.json.decode_bytes<Rec>"
+rust_impl = "serde_json::from_slice::<Rec> (borrowed &str)"
+
+[[workload]]
+name = "blake3_4mb"
+fixture = "rand_4mb.bin"
+fixture_bytes = 4194304
+expected_checksum = "10519852384278614064"
+excluded_from_wins = false
+blood_impl = "std.hash.blake3(data)"
+rust_impl = "blake3 crate (wasm32_simd under +simd128)"
+
+[[workload]]
+name = "sha256_4mb"
+fixture = "rand_4mb.bin"
+fixture_bytes = 4194304
+expected_checksum = "4850105615561900680"
+excluded_from_wins = false
+blood_impl = "std.crypto.sha256(data)"
+rust_impl = "sha2 crate (scalar on wasm32)"
+
+[caveats]
+items = [
+  "Pending fresh v0.0.16 measurement; upstream bench/wasm/README.md withdrew its earlier unverified 2026-12-09 speed tables, so no speed numbers are published here.",
+  "Distinct from benches/wasm-opt (native bwasmopt validator/stripper/optimizer) and the private standalone bwasm runtime.",
+  "regex_teddy is asymmetric (Blood v128 Teddy prefilter vs Rust scalar aho-corasick) and must be reported separately and excluded from win counts.",
+  "Blood compiles with zero unsafe and default overflow traps (explicit @overflow(wrap) on FNV-1a fold and wrapping helpers); Rust builds with opt-level=3, lto=fat, codegen-units=1, panic=abort, strip=symbols, +simd128, --stack-first, -zstack-size=1048576 (3 unsafe blocks strictly outside kernels for allocator/slice FFI).",
+  "No wasm-opt is applied to either binary; sizes are measured on the exact executed bytes (raw and gzip -9 -n).",
+]

@@ -1,0 +1,1135 @@
+/// Zero-copy streaming WebAssembly 1.0/2.0 binary decoder and structural validator.
+namespace bwasmopt
+
+@derive(Copy, Eq)
+@repr(u8)
+pub enum ValType {
+    Unknown,
+    I32,
+    I64,
+    F32,
+    F64,
+    V128,
+    FuncRef,
+    ExternRef,
+}
+
+@derive(Copy, Eq)
+@repr(u8)
+pub enum SectionId {
+    Custom,
+    Type,
+    Import,
+    Function,
+    Table,
+    Memory,
+    Global,
+    Export,
+    Start,
+    Element,
+    Code,
+    Data,
+    DataCount,
+}
+
+pub const BLOCK_VOID: i32 = -64
+pub const DEAD_FUNC: u32 = 0xFFFF_FFFF
+
+pub const MAX_MEM_PAGES: u32 = 65536
+pub const MAX_LOCALS: u64 = 50000
+pub const MAX_TYPES: u32 = 1_000_000
+pub const MAX_FUNCS: u32 = 1_000_000
+pub const MAX_IMPORTS: u32 = 100_000
+pub const MAX_EXPORTS: u32 = 100_000
+pub const MAX_GLOBALS: u32 = 1_000_000
+pub const MAX_TABLES: u32 = 100_000
+pub const MAX_MEMS: u32 = 100_000
+pub const MAX_ELEMS: u32 = 100_000
+pub const MAX_DATAS: u32 = 100_000
+pub const MAX_BR_TABLE: u32 = 100_000
+
+pub struct WasmError {
+    pub msg: str
+    pub at: u64
+}
+
+@derive(Copy, Eq)
+pub struct Span {
+    pub start: u64
+    pub end: u64
+}
+
+@derive(Copy, Eq)
+pub struct SectionSpan {
+    pub id: SectionId
+    pub raw_start: u64
+    pub payload_start: u64
+    pub end: u64
+}
+
+@derive(Copy, Eq)
+pub struct FuncType {
+    pub param_off: u32
+    pub param_len: u32
+    pub result_off: u32
+    pub result_len: u32
+}
+
+@derive(Copy, Eq)
+pub struct Limits {
+    pub min: u32
+    pub has_max: bool
+    pub max: u32
+}
+
+@derive(Copy, Eq)
+pub struct TableType {
+    pub elem: ValType
+    pub limits: Limits
+}
+
+@derive(Copy, Eq)
+pub struct GlobalType {
+    pub val: ValType
+    pub mutable: bool
+}
+
+@derive(Copy, Eq)
+pub struct GlobalInfo {
+    pub ty: GlobalType
+    pub init_start: u64
+    pub init_end: u64
+}
+
+@derive(Copy, Eq)
+pub struct FuncBodySpan {
+    pub body_start: u64
+    pub code_start: u64
+    pub end: u64
+    pub edge_off: u32
+    pub edge_len: u32
+}
+
+pub struct Module {
+    pub sections: Vec<SectionSpan>
+    pub types: Vec<FuncType>
+    pub type_vals: Vec<ValType>
+    pub import_func_count: u32
+    pub import_table_count: u32
+    pub import_mem_count: u32
+    pub import_global_count: u32
+    pub funcs: Vec<u32>
+    pub tables: Vec<TableType>
+    pub mems: Vec<Limits>
+    pub globals: Vec<GlobalInfo>
+    pub has_start: bool
+    pub start_func: u32
+    pub has_datacount: bool
+    pub datacount: u32
+    pub data_seg_count: u32
+    pub elem_types: Vec<ValType>
+    pub export_count: u32
+    pub func_sec_count: u32
+    pub bodies: Vec<FuncBodySpan>
+    pub root_funcs: Vec<u32>
+    pub declared_funcs: Vec<bool>
+    pub call_edges: Vec<u32>
+}
+
+pub fn module_new() -> Module {
+    Module {
+        sections: Vec.with_capacity(16)
+        types: Vec.new()
+        type_vals: Vec.new()
+        import_func_count: 0
+        import_table_count: 0
+        import_mem_count: 0
+        import_global_count: 0
+        funcs: Vec.new()
+        tables: Vec.new()
+        mems: Vec.new()
+        globals: Vec.new()
+        has_start: false
+        start_func: 0
+        has_datacount: false
+        datacount: 0
+        data_seg_count: 0
+        elem_types: Vec.new()
+        export_count: 0
+        func_sec_count: 0
+        bodies: Vec.new()
+        root_funcs: Vec.new()
+        declared_funcs: Vec.new()
+        call_edges: Vec.new()
+    }
+}
+
+@inline(always)
+pub fn valtype_from_u8(b: u8) -> ValType {
+    match b {
+        0x7F => ValType.I32,
+        0x7E => ValType.I64,
+        0x7D => ValType.F32,
+        0x7C => ValType.F64,
+        0x7B => ValType.V128,
+        0x70 => ValType.FuncRef,
+        0x6F => ValType.ExternRef,
+        _ => ValType.Unknown,
+    }
+}
+
+@inline(always)
+pub fn valtype_to_u8(vt: ValType) -> u8 {
+    match vt {
+        ValType.I32 => 0x7F,
+        ValType.I64 => 0x7E,
+        ValType.F32 => 0x7D,
+        ValType.F64 => 0x7C,
+        ValType.V128 => 0x7B,
+        ValType.FuncRef => 0x70,
+        ValType.ExternRef => 0x6F,
+        ValType.Unknown => 0x00,
+    }
+}
+
+@inline(always)
+pub fn valtype_to_bt(vt: ValType) -> i32 {
+    match vt {
+        ValType.I32 => -1,
+        ValType.I64 => -2,
+        ValType.F32 => -3,
+        ValType.F64 => -4,
+        ValType.V128 => -5,
+        ValType.FuncRef => -6,
+        ValType.ExternRef => -7,
+        ValType.Unknown => BLOCK_VOID,
+    }
+}
+
+@inline(always)
+pub fn bt_to_valtype(bt: i32) -> ValType {
+    match bt {
+        -1 => ValType.I32,
+        -2 => ValType.I64,
+        -3 => ValType.F32,
+        -4 => ValType.F64,
+        -5 => ValType.V128,
+        -6 => ValType.FuncRef,
+        -7 => ValType.ExternRef,
+        _ => ValType.Unknown,
+    }
+}
+
+@inline(always)
+pub fn valtype_tag(vt: ValType) -> u8 {
+    match vt {
+        ValType.Unknown => 0,
+        ValType.I32 => 1,
+        ValType.I64 => 2,
+        ValType.F32 => 3,
+        ValType.F64 => 4,
+        ValType.V128 => 5,
+        ValType.FuncRef => 6,
+        ValType.ExternRef => 7,
+    }
+}
+
+@inline(always)
+pub fn valtype_from_num_tag(t: u8) -> ValType {
+    match t {
+        0 => ValType.I32,
+        1 => ValType.I64,
+        2 => ValType.F32,
+        _ => ValType.F64,
+    }
+}
+
+@inline(always)
+pub fn valtype_eq(a: ValType, b: ValType) -> bool {
+    valtype_tag(a) == valtype_tag(b)
+}
+
+@inline(always)
+pub fn valtype_is_unknown(vt: ValType) -> bool {
+    match vt {
+        ValType.Unknown => true,
+        _ => false,
+    }
+}
+
+@inline(always)
+pub fn is_reftype(vt: ValType) -> bool {
+    match vt {
+        ValType.FuncRef | ValType.ExternRef => true,
+        _ => false,
+    }
+}
+
+@inline(always)
+pub fn is_numtype(vt: ValType) -> bool {
+    match vt {
+        ValType.I32 | ValType.I64 | ValType.F32 | ValType.F64 | ValType.V128 => true,
+        _ => false,
+    }
+}
+
+@inline(always)
+pub fn section_id_from_u8(b: u8, at: u64) -> SectionId fails { WasmError } {
+    match b {
+        0 => SectionId.Custom,
+        1 => SectionId.Type,
+        2 => SectionId.Import,
+        3 => SectionId.Function,
+        4 => SectionId.Table,
+        5 => SectionId.Memory,
+        6 => SectionId.Global,
+        7 => SectionId.Export,
+        8 => SectionId.Start,
+        9 => SectionId.Element,
+        10 => SectionId.Code,
+        11 => SectionId.Data,
+        12 => SectionId.DataCount,
+        _ => fail wasm_err("malformed section id", at),
+    }
+}
+
+@inline(always)
+pub fn section_id_to_u8(id: SectionId) -> u8 {
+    match id {
+        SectionId.Custom => 0,
+        SectionId.Type => 1,
+        SectionId.Import => 2,
+        SectionId.Function => 3,
+        SectionId.Table => 4,
+        SectionId.Memory => 5,
+        SectionId.Global => 6,
+        SectionId.Export => 7,
+        SectionId.Start => 8,
+        SectionId.Element => 9,
+        SectionId.Code => 10,
+        SectionId.Data => 11,
+        SectionId.DataCount => 12,
+    }
+}
+
+fn section_order(id: SectionId) -> u8 {
+    match id {
+        SectionId.Custom => 0,
+        SectionId.Type => 1,
+        SectionId.Import => 2,
+        SectionId.Function => 3,
+        SectionId.Table => 4,
+        SectionId.Memory => 5,
+        SectionId.Global => 6,
+        SectionId.Export => 7,
+        SectionId.Start => 8,
+        SectionId.Element => 9,
+        SectionId.DataCount => 10,
+        SectionId.Code => 11,
+        SectionId.Data => 12,
+    }
+}
+
+@cold
+pub fn wasm_err(msg: str, at: u64) -> WasmError {
+    WasmError { msg: msg.clone(), at }
+}
+
+pub fn check_wasm_header(data: [u8]) fails { WasmError } {
+    if data.len() < 8 {
+        fail wasm_err("unexpected end of wasm header", 0)
+    }
+    if data[0] != 0x00 || data[1] != 0x61 || data[2] != 0x73 || data[3] != 0x6D {
+        fail wasm_err("magic header not detected", 0)
+    }
+    if data[4] != 0x01 || data[5] != 0x00 || data[6] != 0x00 || data[7] != 0x00 {
+        fail wasm_err("unknown binary version", 4)
+    }
+}
+
+@inline(always)
+pub fn read_byte(data: [u8], mut pos: u64, end: u64) -> u8 fails { WasmError } {
+    if pos >= end {
+        fail wasm_err("unexpected end of input", pos)
+    }
+    let b: u8 = data[pos]
+    pos += 1
+    b
+}
+
+@inline(always)
+pub fn skip_bytes(mut pos: u64, end: u64, n: u64) fails { WasmError } {
+    if n > end - pos {
+        fail wasm_err("unexpected end of input", pos)
+    }
+    pos += n
+}
+
+@inline(always)
+pub fn read_valtype(data: [u8], mut pos: u64, end: u64, msg: str) -> ValType fails { WasmError } {
+    let b: u8 = read_byte(data, mut pos, end)?
+    let vt: ValType = valtype_from_u8(b)
+    if valtype_is_unknown(vt) {
+        fail wasm_err(msg, pos - 1)
+    }
+    vt
+}
+
+@inline(always)
+pub fn parse_reftype(b: u8, at: u64, msg: str) -> ValType fails { WasmError } {
+    let vt: ValType = valtype_from_u8(b)
+    if !is_reftype(vt) {
+        fail wasm_err(msg, at)
+    }
+    vt
+}
+
+@inline(always)
+fn read_reftype(data: [u8], mut pos: u64, end: u64, msg: str) -> ValType fails { WasmError } {
+    let b: u8 = read_byte(data, mut pos, end)?
+    parse_reftype(b, pos - 1, msg)?
+}
+
+@cold
+fn read_u32_slow(data: [u8], mut pos: u64, end: u64, first: u8) -> u32 fails { WasmError } {
+    let val: u32 = (first & 0x7F).to_u32()
+    let b1: u8 = read_byte(data, mut pos, end)?
+    val = val | ((b1 & 0x7F).to_u32() << 7)
+    if b1 < 0x80 {
+        return val
+    }
+    let b2: u8 = read_byte(data, mut pos, end)?
+    val = val | ((b2 & 0x7F).to_u32() << 14)
+    if b2 < 0x80 {
+        return val
+    }
+    let b3: u8 = read_byte(data, mut pos, end)?
+    val = val | ((b3 & 0x7F).to_u32() << 21)
+    if b3 < 0x80 {
+        return val
+    }
+    let b4: u8 = read_byte(data, mut pos, end)?
+    if b4 >= 0x10 {
+        fail wasm_err("integer representation too long", pos - 1)
+    }
+    val | (b4.to_u32() << 28)
+}
+
+@inline(always)
+pub fn read_u32(data: [u8], mut pos: u64, end: u64) -> u32 fails { WasmError } {
+    if pos >= end {
+        fail wasm_err("unexpected end of input", pos)
+    }
+    let b0: u8 = data[pos]
+    pos += 1
+    if b0 < 0x80 {
+        return b0.to_u32()
+    }
+    read_u32_slow(data, mut pos, end, b0)?
+}
+
+@cold
+fn read_i32_slow(data: [u8], mut pos: u64, end: u64, first: u8) -> i32 fails { WasmError } {
+    let v: u32 = (first & 0x7F).to_u32()
+    let shift: u32 = 7
+    while shift < 28 {
+        let b: u8 = read_byte(data, mut pos, end)?
+        v = v | ((b & 0x7F).to_u32() << shift)
+        shift += 7
+        if b < 0x80 {
+            if (b & 0x40) != 0 {
+                v = v | (0xFFFF_FFFFu32 << shift)
+            }
+            return v.to_i32()
+        }
+    }
+    let b4: u8 = read_byte(data, mut pos, end)?
+    if (b4 & 0x80) != 0 {
+        fail wasm_err("integer representation too long", pos - 1)
+    }
+    let sign_bits: u8 = b4 & 0x78
+    if sign_bits != 0x00 && sign_bits != 0x78 {
+        fail wasm_err("integer too large", pos - 1)
+    }
+    v = v | ((b4 & 0x0F).to_u32() << 28)
+    v.to_i32()
+}
+
+@inline(always)
+pub fn read_i32(data: [u8], mut pos: u64, end: u64) -> i32 fails { WasmError } {
+    if pos >= end {
+        fail wasm_err("unexpected end of input", pos)
+    }
+    let b0: u8 = data[pos]
+    pos += 1
+    if b0 < 0x80 {
+        if (b0 & 0x40) != 0 {
+            return (b0.to_u32() | 0xFFFF_FF80u32).to_i32()
+        }
+        return b0.to_i32()
+    }
+    read_i32_slow(data, mut pos, end, b0)?
+}
+
+@cold
+fn read_i64_slow(data: [u8], mut pos: u64, end: u64, first: u8) -> i64 fails { WasmError } {
+    let v: u64 = (first & 0x7F).to_u64()
+    let shift: u64 = 7
+    while shift < 63 {
+        let b: u8 = read_byte(data, mut pos, end)?
+        v = v | ((b & 0x7F).to_u64() << shift)
+        shift += 7
+        if b < 0x80 {
+            if (b & 0x40) != 0 {
+                v = v | (0xFFFF_FFFF_FFFF_FFFFu64 << shift)
+            }
+            return v.to_i64()
+        }
+    }
+    let b9: u8 = read_byte(data, mut pos, end)?
+    if b9 != 0x00 && b9 != 0x7F {
+        fail wasm_err("integer representation too long", pos - 1)
+    }
+    v = v | ((b9 & 0x01).to_u64() << 63)
+    v.to_i64()
+}
+
+@inline(always)
+pub fn read_i64(data: [u8], mut pos: u64, end: u64) -> i64 fails { WasmError } {
+    if pos >= end {
+        fail wasm_err("unexpected end of input", pos)
+    }
+    let b0: u8 = data[pos]
+    pos += 1
+    if b0 < 0x80 {
+        if (b0 & 0x40) != 0 {
+            return (b0.to_u64() | 0xFFFF_FFFF_FFFF_FF80u64).to_i64()
+        }
+        return b0.to_i64()
+    }
+    read_i64_slow(data, mut pos, end, b0)?
+}
+
+/// Read a signed 33-bit blocktype (s33):
+/// - returns `BLOCK_VOID` (-64) for `0x40`
+/// - returns `-1..-7` via `valtype_to_bt` for single-value blocktypes
+/// - returns `>= 0` type index for multi-value blocktypes
+@inline(always)
+pub fn read_blocktype(data: [u8], mut pos: u64, end: u64, num_types: u32) -> i32 fails { WasmError } {
+    if pos >= end {
+        fail wasm_err("unexpected end of input", pos)
+    }
+    let b0: u8 = data[pos]
+    if b0 == 0x40 {
+        pos += 1
+        return BLOCK_VOID
+    }
+    if b0 > 0x40 && b0 < 0x80 {
+        let vt: ValType = valtype_from_u8(b0)
+        if !valtype_is_unknown(vt) {
+            pos += 1
+            return valtype_to_bt(vt)
+        }
+        fail wasm_err("invalid block type", pos)
+    }
+    let v: i64 = read_i64(data, mut pos, end)?
+    if v < 0 || v >= num_types.to_i64() {
+        fail wasm_err("invalid block type index", pos)
+    }
+    v.to_i32()
+}
+
+pub fn read_name(data: [u8], mut pos: u64, end: u64) -> Span fails { WasmError } {
+    let n: u64 = read_u32(data, mut pos, end)?.to_u64()
+    if n > end - pos {
+        fail wasm_err("unexpected end of name", pos)
+    }
+    let start: u64 = pos
+    let name_end: u64 = pos + n
+    if !std.bytes.is_valid_utf8(data[start..name_end]) {
+        fail wasm_err("malformed UTF-8 encoding", start)
+    }
+    pos = name_end
+    Span { start, end: name_end }
+}
+
+fn read_limits(data: [u8], mut pos: u64, end: u64, is_mem: bool) -> Limits fails { WasmError } {
+    let flags: u8 = read_byte(data, mut pos, end)?
+    if flags == 0x00 {
+        let min: u32 = read_u32(data, mut pos, end)?
+        if is_mem && min > MAX_MEM_PAGES {
+            fail wasm_err("memory size must be at most 65536 pages", pos)
+        }
+        return Limits { min, has_max: false, max: 0 }
+    }
+    if flags == 0x01 {
+        let min: u32 = read_u32(data, mut pos, end)?
+        let max: u32 = read_u32(data, mut pos, end)?
+        if is_mem && (min > MAX_MEM_PAGES || max > MAX_MEM_PAGES) {
+            fail wasm_err("memory size must be at most 65536 pages", pos)
+        }
+        if min > max {
+            fail wasm_err("size minimum must not be greater than maximum", pos)
+        }
+        return Limits { min, has_max: true, max }
+    }
+    fail wasm_err("invalid limits flag", pos - 1)
+}
+
+fn read_table_type(data: [u8], mut pos: u64, end: u64) -> TableType fails { WasmError } {
+    let elem: ValType = read_reftype(data, mut pos, end, "invalid table element type")?
+    let limits: Limits = read_limits(data, mut pos, end, false)?
+    TableType { elem, limits }
+}
+
+fn read_global_type(data: [u8], mut pos: u64, end: u64) -> GlobalType fails { WasmError } {
+    let val: ValType = read_valtype(data, mut pos, end, "invalid global value type")?
+    let mut_flag: u8 = read_byte(data, mut pos, end)?
+    if mut_flag > 1 {
+        fail wasm_err("invalid mutability", pos - 1)
+    }
+    GlobalType { val, mutable: mut_flag == 1 }
+}
+
+fn read_valtype_vec(
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    mut dst: Vec<ValType>,
+    eof_msg: str,
+    ty_msg: str,
+) -> (u32, u32) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, end)?
+    if count.to_u64() > end - pos {
+        fail wasm_err(eof_msg, pos)
+    }
+    let off: u32 = dst.len().to_u32()
+    for _i in 0..count.to_u64() {
+        let vt: ValType = read_valtype(data, mut pos, end, ty_msg)?
+        dst.push(vt)
+    }
+    (off, count)
+}
+
+fn ensure_declared_cap(mut m: Module, total_funcs: u64) {
+    while m.declared_funcs.len() < total_funcs {
+        m.declared_funcs.push(false)
+    }
+}
+
+pub fn mark_declared(mut m: Module, idx: u32) {
+    let i: u64 = idx.to_u64()
+    if i < m.declared_funcs.len() {
+        m.declared_funcs[i] = true
+    }
+}
+
+fn check_const_binop(mut stack: Vec<ValType>, ty: ValType, op_pos: u64) fails { WasmError } {
+    let n: u64 = stack.len()
+    if n < 2 || !valtype_eq(stack[n - 1], ty) || !valtype_eq(stack[n - 2], ty) {
+        fail wasm_err("type mismatch in constant expression", op_pos)
+    }
+    stack.truncate(n - 1)
+}
+
+/// Validates a constant expression and records any `ref.func` indices as declared + DCE roots.
+/// `global_limit` is the number of globals visible to `global.get` (`import_global_count` in Wasm 2.0).
+pub fn decode_const_expr(
+    data: [u8],
+    mut pos: u64,
+    end: u64,
+    expected: ValType,
+    mut m: Module,
+    global_limit: u32,
+    record_roots: bool,
+) fails { WasmError } {
+    let stack: Vec<ValType> = Vec.with_capacity(4)
+    while true {
+        let op_pos: u64 = pos
+        let op: u8 = read_byte(data, mut pos, end)?
+        match op {
+            0x0B => {
+                if stack.len() != 1 || !valtype_eq(stack[0], expected) {
+                    fail wasm_err("constant expression type mismatch", op_pos)
+                }
+                return ()
+            },
+            0x41 => {
+                let _ = read_i32(data, mut pos, end)?
+                stack.push(ValType.I32)
+            },
+            0x42 => {
+                let _ = read_i64(data, mut pos, end)?
+                stack.push(ValType.I64)
+            },
+            0x43 => {
+                skip_bytes(mut pos, end, 4)?
+                stack.push(ValType.F32)
+            },
+            0x44 => {
+                skip_bytes(mut pos, end, 8)?
+                stack.push(ValType.F64)
+            },
+            0xD0 => {
+                let rt: ValType = read_reftype(data, mut pos, end, "invalid ref.null heap type")?
+                stack.push(rt)
+            },
+            0xD2 => {
+                let fidx: u32 = read_u32(data, mut pos, end)?
+                if fidx.to_u64() >= m.funcs.len() {
+                    fail wasm_err("unknown function in ref.func", op_pos)
+                }
+                mark_declared(mut m, fidx)
+                if record_roots {
+                    m.root_funcs.push(fidx)
+                }
+                stack.push(ValType.FuncRef)
+            },
+            0x23 => {
+                let gidx: u32 = read_u32(data, mut pos, end)?
+                if gidx >= global_limit {
+                    fail wasm_err("unknown or non-imported global in constant expression", op_pos)
+                }
+                let gt: GlobalType = m.globals[gidx.to_u64()].ty
+                if gt.mutable {
+                    fail wasm_err("constant expression required (mutable global)", op_pos)
+                }
+                stack.push(gt.val)
+            },
+            0x6A | 0x6B | 0x6C => check_const_binop(mut stack, ValType.I32, op_pos)?,
+            0x7C | 0x7D | 0x7E => check_const_binop(mut stack, ValType.I64, op_pos)?,
+            0xFD => {
+                let sub: u32 = read_u32(data, mut pos, end)?
+                if sub != 12 {
+                    fail wasm_err("constant expression required", op_pos)
+                }
+                skip_bytes(mut pos, end, 16)?
+                stack.push(ValType.V128)
+            },
+            _ => fail wasm_err("constant expression required", op_pos),
+        }
+    }
+}
+
+fn decode_type_section(data: [u8], mut pos: u64, sec_end: u64, mut m: Module) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_TYPES {
+        fail wasm_err("too many types", pos)
+    }
+    m.types.reserve(count.to_u64())
+    for _i in 0..count.to_u64() {
+        let form: u8 = read_byte(data, mut pos, sec_end)?
+        if form != 0x60 {
+            fail wasm_err("expected functype 0x60", pos - 1)
+        }
+        let (param_off, param_len) = read_valtype_vec(
+            data, mut pos, sec_end, mut m.type_vals, "unexpected end of params", "invalid param value type",
+        )?
+        let (result_off, result_len) = read_valtype_vec(
+            data, mut pos, sec_end, mut m.type_vals, "unexpected end of results", "invalid result value type",
+        )?
+        m.types.push(FuncType { param_off, param_len, result_off, result_len })
+    }
+}
+
+fn decode_import_section(
+    data: [u8],
+    mut pos: u64,
+    sec_end: u64,
+    raw_start: u64,
+    mut m: Module,
+) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_IMPORTS {
+        fail wasm_err("too many imports", pos)
+    }
+    for _i in 0..count.to_u64() {
+        let _mod = read_name(data, mut pos, sec_end)?
+        let _fld = read_name(data, mut pos, sec_end)?
+        let kind: u8 = read_byte(data, mut pos, sec_end)?
+        match kind {
+            0x00 => {
+                let tidx: u32 = read_u32(data, mut pos, sec_end)?
+                if tidx.to_u64() >= m.types.len() {
+                    fail wasm_err("unknown type in import", pos)
+                }
+                m.funcs.push(tidx)
+                m.import_func_count += 1
+            },
+            0x01 => {
+                let tt: TableType = read_table_type(data, mut pos, sec_end)?
+                m.tables.push(tt)
+                m.import_table_count += 1
+            },
+            0x02 => {
+                let lim: Limits = read_limits(data, mut pos, sec_end, true)?
+                m.mems.push(lim)
+                m.import_mem_count += 1
+            },
+            0x03 => {
+                let ty: GlobalType = read_global_type(data, mut pos, sec_end)?
+                m.globals.push(GlobalInfo { ty, init_start: 0, init_end: 0 })
+                m.import_global_count += 1
+            },
+            _ => fail wasm_err("invalid import kind", pos - 1),
+        }
+    }
+    if m.mems.len() > 1 {
+        fail wasm_err("multiple memories not supported", raw_start)
+    }
+}
+
+fn decode_function_section(data: [u8], mut pos: u64, sec_end: u64, mut m: Module) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_FUNCS {
+        fail wasm_err("too many functions", pos)
+    }
+    m.func_sec_count = count
+    let ntypes: u64 = m.types.len()
+    m.funcs.reserve(count.to_u64())
+    for _i in 0..count.to_u64() {
+        let tidx: u32 = read_u32(data, mut pos, sec_end)?
+        if tidx.to_u64() >= ntypes {
+            fail wasm_err("unknown type in function section", pos)
+        }
+        m.funcs.push(tidx)
+    }
+}
+
+fn decode_table_section(data: [u8], mut pos: u64, sec_end: u64, mut m: Module) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_TABLES {
+        fail wasm_err("too many tables", pos)
+    }
+    for _i in 0..count.to_u64() {
+        let tt: TableType = read_table_type(data, mut pos, sec_end)?
+        m.tables.push(tt)
+    }
+}
+
+fn decode_memory_section(
+    data: [u8],
+    mut pos: u64,
+    sec_end: u64,
+    raw_start: u64,
+    mut m: Module,
+) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_MEMS {
+        fail wasm_err("too many memories", pos)
+    }
+    for _i in 0..count.to_u64() {
+        let lim: Limits = read_limits(data, mut pos, sec_end, true)?
+        m.mems.push(lim)
+    }
+    if m.mems.len() > 1 {
+        fail wasm_err("multiple memories not supported", raw_start)
+    }
+}
+
+fn decode_global_section(
+    data: [u8],
+    mut pos: u64,
+    sec_end: u64,
+    mut m: Module,
+    record_roots: bool,
+) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_GLOBALS {
+        fail wasm_err("too many globals", pos)
+    }
+    let imp_g: u32 = m.import_global_count
+    m.globals.reserve(count.to_u64())
+    for _i in 0..count.to_u64() {
+        let ty: GlobalType = read_global_type(data, mut pos, sec_end)?
+        let init_start: u64 = pos
+        decode_const_expr(data, mut pos, sec_end, ty.val, mut m, imp_g, record_roots)?
+        let init_end: u64 = pos
+        m.globals.push(GlobalInfo { ty, init_start, init_end })
+    }
+}
+
+fn decode_export_section(
+    data: [u8],
+    mut pos: u64,
+    sec_end: u64,
+    mut m: Module,
+    record_roots: bool,
+) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_EXPORTS {
+        fail wasm_err("too many exports", pos)
+    }
+    m.export_count = count
+    let seen: Map<Vec<u8>, u8> = Map.new()
+    for _i in 0..count.to_u64() {
+        let name: Span = read_name(data, mut pos, sec_end)?
+        if count > 1 {
+            let slice: [u8] = data[name.start..name.end]
+            if seen.index_of_slice_opt(slice) is .Some(_) {
+                fail wasm_err("duplicate export name", name.start)
+            }
+            let key: Vec<u8> = Vec.with_capacity(slice.len())
+            key.push_bytes(slice)
+            seen.insert(move key, 1u8)
+        }
+        let kind: u8 = read_byte(data, mut pos, sec_end)?
+        let idx: u32 = read_u32(data, mut pos, sec_end)?
+        match kind {
+            0x00 => {
+                if idx.to_u64() >= m.funcs.len() {
+                    fail wasm_err("unknown function in export", pos)
+                }
+                mark_declared(mut m, idx)
+                if record_roots {
+                    m.root_funcs.push(idx)
+                }
+            },
+            0x01 => {
+                if idx.to_u64() >= m.tables.len() {
+                    fail wasm_err("unknown table in export", pos)
+                }
+            },
+            0x02 => {
+                if idx.to_u64() >= m.mems.len() {
+                    fail wasm_err("unknown memory in export", pos)
+                }
+            },
+            0x03 => {
+                if idx.to_u64() >= m.globals.len() {
+                    fail wasm_err("unknown global in export", pos)
+                }
+            },
+            _ => fail wasm_err("invalid export kind", pos),
+        }
+    }
+}
+
+fn decode_start_section(
+    data: [u8],
+    mut pos: u64,
+    sec_end: u64,
+    mut m: Module,
+    record_roots: bool,
+) fails { WasmError } {
+    let fidx: u32 = read_u32(data, mut pos, sec_end)?
+    if fidx.to_u64() >= m.funcs.len() {
+        fail wasm_err("unknown function in start section", pos)
+    }
+    let tidx: u32 = m.funcs[fidx.to_u64()]
+    let ft: FuncType = m.types[tidx.to_u64()]
+    if ft.param_len != 0 || ft.result_len != 0 {
+        fail wasm_err("start function must have type [] -> []", pos)
+    }
+    m.has_start = true
+    m.start_func = fidx
+    if record_roots {
+        m.root_funcs.push(fidx)
+    }
+}
+
+fn decode_element_section(
+    data: [u8],
+    mut pos: u64,
+    sec_end: u64,
+    mut m: Module,
+    record_roots: bool,
+) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_ELEMS {
+        fail wasm_err("too many element segments", pos)
+    }
+    let imp_g: u32 = m.import_global_count
+    let nfuncs: u64 = m.funcs.len()
+    let ntables: u64 = m.tables.len()
+    for _i in 0..count.to_u64() {
+        let flags: u32 = read_u32(data, mut pos, sec_end)?
+        if flags > 7 {
+            fail wasm_err("invalid element segment flags", pos)
+        }
+        let is_active: bool = (flags & 1) == 0
+        let has_explicit_idx: bool = (flags & 2) != 0
+        let uses_exprs: bool = (flags & 4) != 0
+        let table_idx: u32 = 0
+        if is_active {
+            if has_explicit_idx {
+                table_idx = read_u32(data, mut pos, sec_end)?
+            }
+            if table_idx.to_u64() >= ntables {
+                fail wasm_err("unknown table in element segment", pos)
+            }
+            decode_const_expr(data, mut pos, sec_end, ValType.I32, mut m, imp_g, record_roots)?
+        }
+        let elem_ty: ValType = ValType.FuncRef
+        if !is_active || has_explicit_idx {
+            if uses_exprs {
+                elem_ty = read_reftype(data, mut pos, sec_end, "invalid element reftype")?
+            } else {
+                let ek: u8 = read_byte(data, mut pos, sec_end)?
+                if ek != 0x00 {
+                    fail wasm_err("invalid elemkind", pos - 1)
+                }
+            }
+        }
+        if is_active && m.tables[table_idx.to_u64()].elem != elem_ty {
+            fail wasm_err("element segment type mismatch with table", pos)
+        }
+        m.elem_types.push(elem_ty)
+        let n: u32 = read_u32(data, mut pos, sec_end)?
+        if n.to_u64() > sec_end - pos {
+            fail wasm_err("unexpected end of element segment", pos)
+        }
+        if uses_exprs {
+            for _j in 0..n.to_u64() {
+                decode_const_expr(data, mut pos, sec_end, elem_ty, mut m, imp_g, record_roots)?
+            }
+        } else {
+            for _j in 0..n.to_u64() {
+                let fidx: u32 = read_u32(data, mut pos, sec_end)?
+                if fidx.to_u64() >= nfuncs {
+                    fail wasm_err("unknown function in element segment", pos)
+                }
+                mark_declared(mut m, fidx)
+                if record_roots {
+                    m.root_funcs.push(fidx)
+                }
+            }
+        }
+    }
+}
+
+fn decode_code_section(data: [u8], mut pos: u64, sec_end: u64, mut m: Module) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count != m.func_sec_count {
+        fail wasm_err("function and code section have inconsistent lengths", pos)
+    }
+    m.bodies.reserve(count.to_u64())
+    for _i in 0..count.to_u64() {
+        let bsize: u64 = read_u32(data, mut pos, sec_end)?.to_u64()
+        if bsize > sec_end - pos {
+            fail wasm_err("unexpected end of code body", pos)
+        }
+        let body_start: u64 = pos
+        let body_end: u64 = pos + bsize
+        m.bodies.push(FuncBodySpan {
+            body_start
+            code_start: body_start
+            end: body_end
+            edge_off: 0
+            edge_len: 0
+        })
+        pos = body_end
+    }
+}
+
+fn decode_data_section(
+    data: [u8],
+    mut pos: u64,
+    sec_end: u64,
+    mut m: Module,
+    record_roots: bool,
+) fails { WasmError } {
+    let count: u32 = read_u32(data, mut pos, sec_end)?
+    if count > MAX_DATAS {
+        fail wasm_err("too many data segments", pos)
+    }
+    m.data_seg_count = count
+    let imp_g: u32 = m.import_global_count
+    let nmems: u64 = m.mems.len()
+    for _i in 0..count.to_u64() {
+        let mode: u32 = read_u32(data, mut pos, sec_end)?
+        if mode == 0 {
+            if nmems == 0 {
+                fail wasm_err("unknown memory 0 in data segment", pos)
+            }
+            decode_const_expr(data, mut pos, sec_end, ValType.I32, mut m, imp_g, record_roots)?
+        } else if mode == 1 {
+            // passive
+        } else if mode == 2 {
+            let midx: u32 = read_u32(data, mut pos, sec_end)?
+            if midx.to_u64() >= nmems {
+                fail wasm_err("unknown memory in data segment", pos)
+            }
+            decode_const_expr(data, mut pos, sec_end, ValType.I32, mut m, imp_g, record_roots)?
+        } else {
+            fail wasm_err("invalid data segment mode", pos)
+        }
+        let dlen: u64 = read_u32(data, mut pos, sec_end)?.to_u64()
+        skip_bytes(mut pos, sec_end, dlen)?
+    }
+}
+
+/// Decodes and validates all module sections (except function body opcodes, handled by `validate.blood`).
+pub fn decode_module(data: [u8], mut m: Module, record_roots: bool) fails { WasmError } {
+    check_wasm_header(data)?
+    let total_len: u64 = data.len()
+    let pos: u64 = 8
+    let last_order: u8 = 0
+    let declared_ready: bool = false
+
+    while pos < total_len {
+        let raw_start: u64 = pos
+        let id_byte: u8 = read_byte(data, mut pos, total_len)?
+        let size: u64 = read_u32(data, mut pos, total_len)?.to_u64()
+        if size > total_len - pos {
+            fail wasm_err("section size exceeds module size", raw_start)
+        }
+        let payload_start: u64 = pos
+        let sec_end: u64 = pos + size
+        let id: SectionId = section_id_from_u8(id_byte, raw_start)?
+
+        m.sections.push(SectionSpan { id, raw_start, payload_start, end: sec_end })
+
+        if section_id_to_u8(id) == 0 {
+            let _ = read_name(data, mut pos, sec_end)?
+            pos = sec_end
+            continue
+        }
+
+        let ord: u8 = section_order(id)
+        if ord <= last_order {
+            fail wasm_err("section out of order or duplicate", raw_start)
+        }
+        last_order = ord
+
+        // Once past Function section, total function count is fixed.
+        if !declared_ready && ord > 3 {
+            ensure_declared_cap(mut m, m.funcs.len())
+            declared_ready = true
+        }
+
+        match id {
+            SectionId.Type => decode_type_section(data, mut pos, sec_end, mut m)?,
+            SectionId.Import => decode_import_section(data, mut pos, sec_end, raw_start, mut m)?,
+            SectionId.Function => {
+                decode_function_section(data, mut pos, sec_end, mut m)?
+                ensure_declared_cap(mut m, m.funcs.len())
+                declared_ready = true
+            },
+            SectionId.Table => decode_table_section(data, mut pos, sec_end, mut m)?,
+            SectionId.Memory => decode_memory_section(data, mut pos, sec_end, raw_start, mut m)?,
+            SectionId.Global => decode_global_section(data, mut pos, sec_end, mut m, record_roots)?,
+            SectionId.Export => decode_export_section(data, mut pos, sec_end, mut m, record_roots)?,
+            SectionId.Start => decode_start_section(data, mut pos, sec_end, mut m, record_roots)?,
+            SectionId.Element => decode_element_section(data, mut pos, sec_end, mut m, record_roots)?,
+            SectionId.DataCount => {
+                m.datacount = read_u32(data, mut pos, sec_end)?
+                m.has_datacount = true
+            },
+            SectionId.Code => decode_code_section(data, mut pos, sec_end, mut m)?,
+            SectionId.Data => decode_data_section(data, mut pos, sec_end, mut m, record_roots)?,
+            SectionId.Custom => {},
+        }
+
+        if pos != sec_end {
+            fail wasm_err("section size mismatch", pos)
+        }
+    }
+
+    if m.func_sec_count.to_u64() != m.bodies.len() {
+        fail wasm_err("function and code section have inconsistent lengths", total_len)
+    }
+    if m.has_datacount && m.datacount != m.data_seg_count {
+        fail wasm_err("data count and data section have inconsistent lengths", total_len)
+    }
+}

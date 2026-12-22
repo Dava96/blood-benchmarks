@@ -1,0 +1,205 @@
+[benchmark]
+name = "proto"
+title = "Protobuf wire-format codec (pkg/proto) vs Rust prost and Go google.golang.org/protobuf"
+category = "serialization"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+unsafe_allowed_blood = false
+ffi_allowed = false
+blood_repo_dep = true
+blood_repo = "anomalyco/blood"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_source_v0_0_14 = "fa3b06aaa70883de78210261f31c79247f118a2d"  # v0.0.14 source pin (see results/v0.0.14/proto.json)
+blood_version = "0.0.13"
+cpu_target = "x86-64-v3"
+build_notes = "benches/proto/BUILD.md"
+runner = "benches/proto/run.sh"
+results = "results/v0.0.13/proto.json"
+headline_workload = "decode_telemetry"
+headline_variant = "blood-thin"
+headline_rivals = ["rust-prost", "go-protobuf"]
+description = "Canonical proto3 wire-format decode, encode (reused and fresh buffers), and roundtrip benchmarks on a realistic OpenTelemetry-style LogBatch/LogRecord schema (uint64/int32/uint32/int64 varints including negative int32, sint64 zigzag, fixed64/fixed32, enum, bool, UTF-8 strings, raw bytes, packed repeated int32 and double, nested Source submessage, repeated KeyValue submessage on 2-byte tag 16, repeated string on tag 17, and default-value elision). Compares Blood's pure-Blood, zero-unsafe, zero-FFI pkg/proto (with a pkg/proto_gen-shaped codec) against Rust prost 0.14.6 (#![forbid(unsafe_code)] in harness) and Go google.golang.org/protobuf v1.36.12 on two deterministic corpora: telemetry (50,000 records, 12.996 MB, realistic short/mixed strings) and longstr (20,000 records, 17.299 MB, all strings 32-69 B, 0% SSO hits)."
+
+[source]
+repo = "anomalyco/blood"
+package = "pkg/proto"
+commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+visibility = "private"
+non_comment_unsafe_tokens = 0
+notes = "pkg/proto is not vendored into blood-benchmarks; run.sh stages it from a local checkout (BLOOD_REPO=...) pinned to commit d55636d4ce536d48b0efaa3c3886f1fe924b7641 and compiles against the Blood 0.0.13 bundled sealed std-store (for the v0.0.14 capture in results/v0.0.14/proto.json, see [benchmark].blood_source_v0_0_14)."
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_blood = 0
+avx512_zmm_rust = 0
+avx512_zmm_go = 496
+avx512_zmm_go_note = "All 496 %zmm instructions in the static Go 1.27.4 binary live in the Go standard runtime/stdlib (421 internal/runtime/gc/scan, 64 runtime.asyncPreempt.abi0, 11 hash/crc32), runtime-dispatched via CPUID; 0 %zmm in google.golang.org/protobuf."
+avx512_zmm_libc = 654
+avx512_zmm_libc_note = "Shared system libc.so.6 (glibc 2.39) contains 654 runtime-dispatched IFUNC %zmm instructions used by both Blood and Rust binaries."
+blood_version = "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)"
+blood_compiler_commit = "23cf2d4e"
+blood_compiler_sha256 = "a945b9eb93c109ed34b1b42d400f4e12ad163fc620a23a1443b95b2215cd41eb"
+blood_compiler_zmm_instructions = 0
+blood_store = "bundled sealed std-store (blood 0.0.13)"
+blood_env = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+c_compiler = "Ubuntu clang version 23.1.6"
+rustc_version = "rustc 1.100.1 (20ddd0171 2026-11-25)"
+cargo_version = "cargo 1.100.1 (3acc79c0c 2026-11-05)"
+rust_prost_version = "0.14.6"
+rust_bytes_version = "1.12.2"
+rustflags = "-C target-cpu=x86-64-v3"
+go_version = "go1.27.4 linux/amd64"
+go_protobuf_version = "v1.36.12"
+go_protoc_gen_go_version = "v1.36.12"
+go_env = "GOAMD64=v3"
+protoc_version = "libprotoc 3.21.12"
+glibc = "2.39-0ubuntu8.9"
+os = "Ubuntu 24.04.5 LTS"
+kernel = "6.12.115"
+arch = "x86_64"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, AVX-512 capable, 32 MiB L3)"
+locale = "C"
+pmu_counters = "available (perf_event_paranoid=1; 3 user-space events: instructions:u, cycles:u, branch-misses:u, IPC; bbench 0.1.0)"
+pinning = "taskset -c 2 wrapping bbench (inherited by children)"
+allocators = "Blood default zero-RC 24B buffers + rt_slab + 23B inline str SSO (libc.so.6) vs Rust default glibc 2.39 malloc (heap String, no SSO) vs Go 1.27.4 runtime GC"
+
+[targets.blood-rel]
+lang = "blood"
+tier = "idiomatic-safe"
+dir = "blood"
+flags = "--release (BLOOD_CPU=x86-64-v3)"
+zmm_instructions = 0
+
+[targets.blood-thin]
+lang = "blood"
+tier = "idiomatic-safe"
+dir = "blood"
+flags = "--release --lto=thin (BLOOD_CPU=x86-64-v3)"
+zmm_instructions = 0
+
+[targets.rust-prost]
+lang = "rust"
+tier = "idiomatic-safe"
+dir = "rust"
+crate = "prost =0.14.6 (bytes 1.12.2)"
+flags = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+zmm_instructions = 0
+
+[targets.rust-prost-thin]
+lang = "rust"
+tier = "idiomatic-safe"
+dir = "rust"
+crate = "prost =0.14.6 (bytes 1.12.2)"
+flags = "CARGO_PROFILE_RELEASE_LTO=thin RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+zmm_instructions = 0
+
+[targets.rust-prost-ovf]
+lang = "rust"
+tier = "idiomatic-safe"
+dir = "rust"
+crate = "prost =0.14.6 (bytes 1.12.2)"
+flags = "CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+zmm_instructions = 0
+
+[targets.go-protobuf]
+lang = "go"
+tier = "idiomatic-safe"
+dir = "go"
+module = "google.golang.org/protobuf v1.36.12"
+flags = "GOAMD64=v3 go build"
+zmm_instructions = 496
+
+[corpus.telemetry]
+records = 50000
+seed = "0x50524f544f5f4231"
+bytes = 12995716
+blake3 = "8b1262226785e3c7757326c7c33fcf0dcdc4779346a2262680b9e25dd7c37b33"
+sha256 = "b6332527003ecb2172670929494376bf6f1fa6dcfe251d29c7ff4d37b6a2cf0e"
+verify_checksum = "db8e2cd42ccdb5d4"
+notes = "Realistic OpenTelemetry-style LogBatch: short service/host/region/logger/tag/attr strings (0-17 B, fitting Blood's 23 B inline SSO) plus mixed messages (0-40 B including multi-byte UTF-8), 0-39 B payload, 0-15 packed int32 (with negatives), 0-7 packed double, 90% nested Source, 0-4 KeyValue attrs, 0-3 tags."
+
+[corpus.longstr]
+records = 20000
+seed = "0x50524f544f5f4c31"
+bytes = 17298683
+blake3 = "ce932d14180f8d0d233c01f7332aafb29619dd08c854b3c874408e283f18ff93"
+sha256 = "ac3a1c7f43f9c66c9ff8f0d1d95c5e4a521ed891593a210aac230a859608a533"
+verify_checksum = "c277bb7d7a76551a"
+notes = "Same LogBatch/LogRecord schema with every string field 32-69 B (0% Blood SSO hits; forces heap allocation per string), 48-111 B payload, 8-39 packed int32, 4-19 packed double, 100% Source, 2-4 KeyValue attrs, 1-4 tags."
+
+[[workload]]
+name = "decode_telemetry"
+label = "Decode 50,000 LogRecords x 5 (64.98 MB wire, fresh allocation per iter)"
+args = ["decode", "data/generated/telemetry.pb", "5"]
+bytes_processed = 64978580
+records_processed = 250000
+expected_stdout = "ok mode=decode records=50000 iters=5 bytes=12995716 checksum=42dff14dd3ffa38e"
+expected_blake3 = "14b28c7e14b26fec2ad958ae1ebbc53d56b3c0452bd26032d37520abf4d8783b"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "encode_telemetry"
+label = "Encode 50,000 LogRecords x 10 (129.96 MB wire, reused output buffer)"
+args = ["encode", "50000", "10"]
+bytes_processed = 129957160
+records_processed = 500000
+expected_stdout = "ok mode=encode records=50000 iters=10 bytes=12995716 checksum=90ccd028eb2ea4bd"
+expected_blake3 = "b0c08633b048e3a15bb315be1e532224e1b5bbc7925643658668437c52f9db74"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "encode_fresh_telemetry"
+label = "Encode 50,000 LogRecords x 10 (129.96 MB wire, fresh output buffer per iter)"
+args = ["encode-fresh", "50000", "10"]
+bytes_processed = 129957160
+records_processed = 500000
+expected_stdout = "ok mode=encode-fresh records=50000 iters=10 bytes=12995716 checksum=90ccd028eb2ea4bd"
+expected_blake3 = "45e5198e87358c52d1812e1672495075bc3ecd7e07076440035de7ae36d84575"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "roundtrip_telemetry"
+label = "Roundtrip 50,000 LogRecords x 5 (64.98 MB in + 64.98 MB out, byte-equal verified)"
+args = ["roundtrip", "data/generated/telemetry.pb", "5"]
+bytes_processed = 129957160
+records_processed = 250000
+expected_stdout = "ok mode=roundtrip records=50000 iters=5 bytes=12995716 checksum=3ab18fb9ec7c52dc rt_eq=1"
+expected_blake3 = "dbb11736600988159276371c5afd4f65fd97f2ffec92bd0d2a6b39fa9ff23c9d"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "decode_longstr"
+label = "Decode 20,000 long-string LogRecords x 5 (86.49 MB wire, 0% SSO, fresh alloc)"
+args = ["decode", "data/generated/longstr.pb", "5"]
+bytes_processed = 86493415
+records_processed = 100000
+expected_stdout = "ok mode=decode records=20000 iters=5 bytes=17298683 checksum=05d20655f225904d"
+expected_blake3 = "5e7eceda7d86960c0d5f194901d9215a3453092c7ed8684e48844769eacf7d30"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "encode_longstr"
+label = "Encode 20,000 long-string LogRecords x 10 (172.99 MB wire, 0% SSO, reused buffer)"
+args = ["encode-long", "20000", "10"]
+bytes_processed = 172986830
+records_processed = 200000
+expected_stdout = "ok mode=encode-long records=20000 iters=10 bytes=17298683 checksum=48efb9e2a5bed497"
+expected_blake3 = "11bdfa25b214b3c52922ba876558a53ed413e6f453972975585771fe158f64ef"
+runs = 10
+warmup = 3
+order = "abba"
+
+[bbench]
+receipt = "../../results/v0.0.13/proto.json"
+flags = ["--hw", "--lock", "--order", "abba", "--runs", "10", "--warmup", "3", "--max-load", "0.5 (fallback 2.0)"]
+pinning = "taskset -c 2"

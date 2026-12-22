@@ -1,0 +1,35 @@
+namespace bench.sched;
+
+fn spin_batch(initial: u64, base: u64, n: u64, steps: u64) -> u64 needs { std.tasks.Tasks } {
+    scope {
+        let jobs: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.with_capacity(n)
+        for i in 0..n {
+            let job: std.tasks.Task<u64, std.tasks.NoError> = fork { spin(base + i + 1, steps) }
+            jobs.push_linear(move job)
+        }
+        join_ordered(move jobs, initial)
+    }
+}
+
+fn s5_idle_breathe(idle_ms: u64, bursts: u64) -> Metrics needs { std.tasks.Tasks, std.sys.Clock, CpuClock } {
+    let times: Vec<u64> = Vec.with_capacity(bursts)
+    let result = Metrics { ops: bursts * 10_000, checksum: 0 }
+    for b in 0..bursts {
+        let mark = Mark.begin()
+        let acc = spin_batch(result.checksum, b * 100_000, 10_000, 64)
+        let burst = mark.finish(10_000, acc)
+        result.elapsed_ns += burst.elapsed_ns
+        result.cpu_ns += burst.cpu_ns
+        result.checksum = acc
+        times.push(burst.elapsed_ns)
+        if b + 1 < bursts {
+            let start = cpu_ns()
+            std.sys.Clock.sleep(std.time.nanos(idle_ms * 1_000_000))
+            result.idle_cpu_ns += cpu_ns() - start
+        }
+    }
+    times.sort()
+    result.p50_ns = pct(times, 500)
+    result.max_ns = pct(times, 1000)
+    result
+}

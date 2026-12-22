@@ -1,0 +1,122 @@
+namespace bench.sched;
+
+pub extern service CpuClock {
+    fn clock_gettime(clock: i32, mut ts: std.os.Timespec) -> i32 = "clock_gettime";
+}
+
+// CLOCK_PROCESS_CPUTIME_ID on Linux and Darwin.
+const CPU_CLOCK: i32 = if std.os.linux() { 2 } else { 12 }
+
+fn cpu_ns() -> u64 needs { CpuClock } {
+    let ts = std.os.Timespec { sec: 0, nsec: 0 }
+    if CpuClock.clock_gettime(CPU_CLOCK, mut ts) != 0 { return 0 }
+    ts.sec.to_u64() * 1_000_000_000 + ts.nsec.to_u64()
+}
+
+@derive(Copy)
+struct Mark { wall: u64, cpu: u64 }
+
+struct Metrics {
+    elapsed_ns: u64 = 0,
+    cpu_ns: u64 = 0,
+    idle_cpu_ns: u64 = 0,
+    ops: u64,
+    p50_ns: u64 = 0,
+    p99_ns: u64 = 0,
+    p999_ns: u64 = 0,
+    max_ns: u64 = 0,
+    checksum: u64,
+}
+
+fn Mark.begin() -> Mark needs { CpuClock } {
+    let cpu = cpu_ns()
+    Mark { wall: std.perf.now_ns(), cpu }
+}
+
+fn Mark.finish(m: Mark, ops: u64, checksum: u64) -> Metrics needs { CpuClock } {
+    let elapsed_ns = std.perf.now_ns() - m.wall
+    Metrics { elapsed_ns, cpu_ns: cpu_ns() - m.cpu, ops, checksum }
+}
+
+@overflow(wrap)
+fn mix(x: u64) -> u64 {
+    let a = x + 0x9e3779b97f4a7c15
+    let b = (a ^ (a >> 30)) * 0xbf58476d1ce4e5b9
+    let c = (b ^ (b >> 27)) * 0x94d049bb133111eb
+    c ^ (c >> 31)
+}
+
+fn spin(seed: u64, steps: u64) -> u64 {
+    let x = seed
+    for i in 0..steps { x = mix(x ^ i) }
+    x
+}
+
+@overflow(wrap)
+fn fold(acc: u64, v: u64) -> u64 { mix(acc ^ v) }
+
+fn join_ordered(move jobs: Vec<std.tasks.Task<u64, std.tasks.NoError>>, initial: u64) -> u64 needs { std.tasks.Tasks } {
+    let acc = initial
+    for job in move jobs { acc = fold(acc, job.join_ok()) }
+    acc
+}
+
+// Every input contributes its mixed value once, regardless of arrival order.
+@derive(Copy)
+struct Tally { sum: u64 = 0, xor: u64 = 0 }
+
+@overflow(wrap)
+fn Tally.add(mut t: Tally, v: u64) {
+    let h = mix(v)
+    t.sum += h
+    t.xor ^= h
+}
+
+@overflow(wrap)
+fn Tally.merge(mut t: Tally, other: Tally) {
+    t.sum += other.sum
+    t.xor ^= other.xor
+}
+
+@overflow(wrap)
+fn Tally.checksum(t: Tally) -> u64 { mix(t.sum ^ mix(t.xor)) }
+
+fn pct(sorted: Vec<u64>, permille: u64) -> u64 {
+    let n = sorted.len()
+    if n == 0 { return 0 }
+    let rank = (n * permille + 999) / 1000
+    if rank == 0 { return sorted[0] }
+    sorted[if rank > n { n - 1 } else { rank - 1 }]
+}
+
+fn Metrics.latencies(mut m: Metrics, mut samples: Vec<u64>) {
+    samples.sort()
+    m.p50_ns = pct(samples, 500)
+    m.p99_ns = pct(samples, 990)
+    m.p999_ns = pct(samples, 999)
+    m.max_ns = pct(samples, 1000)
+}
+
+fn sleep_until(due: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.perf.now_ns()
+    if now < due { std.sys.Clock.sleep(std.time.nanos(due - now)) }
+    let woke = std.perf.now_ns()
+    if woke > due { woke - due } else { 0 }
+}
+
+fn parse_u64_default(arg: str, fallback: u64) -> u64 {
+    if arg.len() == 0 { fallback } else { arg.parse_u64() ?? 0 }
+}
+
+fn split_colon(arg: str, fallback: str) -> Vec<str> {
+    if arg.len() == 0 { fallback.split(":") } else { arg.split(":") }
+}
+
+fn emit_result(workload: str, threads: u64, arg: str, m: Metrics, status: str) needs { std.tasks.Tasks, std.sys.Stdio } {
+    let width = std.tasks.Tasks.width()
+    let requested = if threads == 0 { width } else { threads }
+    let head = "RESULT workload=$workload runtime=blood_pool threads=$requested width=$width arg=$arg"
+    let times = "elapsed_ns=${m.elapsed_ns} cpu_ns=${m.cpu_ns} idle_cpu_ns=${m.idle_cpu_ns} ops=${m.ops}"
+    let tail = "p50_ns=${m.p50_ns} p99_ns=${m.p99_ns} p999_ns=${m.p999_ns} max_ns=${m.max_ns} checksum=${m.checksum}"
+    std.sys.Stdio.write_out("$head $times $tail$status\n") ?? ()
+}

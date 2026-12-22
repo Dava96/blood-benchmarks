@@ -1,0 +1,348 @@
+[benchmark]
+name = "json"
+title = "Blood std.json vs yyjson (C), simdjson (C++), and Go encoding/json"
+category = "parsing-serialization"
+tier = "safe-tuned"
+sub_tiers = ["dom", "stream", "typed"]
+measurement_tier = "exploratory"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+blood_repo_dep = true
+description = "Zero-unsafe Blood std.json benchmarked across three strictly separated tiers — DOM (std.json.Doc flat-arena tape and std.json.Value heap-tree), streaming/pull (std.json.Pull), and typed struct decode (@derive(std.Json) reusing bench/jsonbench schemas) — against yyjson 0.13.0 (C), simdjson v5.4.1 (C++17), and Go 1.27.4 encoding/json on the four canonical simdjson-data corpora, verified by exact BLAKE3 stdout parity on structural counts, per-string FNV-1a-64 key/string byte hashes, and IEEE-754 number-bit sum (v0.0.17 receipt predates key_hash/str_hash and will be refreshed in v0.1.0)."
+
+[headline]
+dom_blood = "blood-doc-thin"
+dom_primary_rivals = ["yyjson-notrim", "simdjson-dom-reuse", "go-json"]
+stream_blood = "blood-pull-thin"
+stream_primary_rivals = ["simdjson-od-reuse", "go-decoder"]
+typed_blood = "blood-typed-thin"
+typed_primary_rivals = ["yyjson-extract-pool", "go-typed"]
+
+[source]
+blood_repo = "https://github.com/anomalyco/blood"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_source_v0_0_14 = "fa3b06aaa70883de78210261f31c79247f118a2d"  # v0.0.14 source pin (see results/v0.0.14/json.json)
+visibility = "private"
+std_modules = ["std.json.Doc", "std.json.Value", "std.json.Pull", "std.Json"]
+reused_schema = "bench/jsonbench/schema.blood"
+reused_schema_sha256 = "2b5842de0f51cc1f6b43e88e25d37d01658b12ed7a0c37807cd5ef61ce00e0fc"
+reused_codecs = "bench/jsonbench/codecs.blood"
+reused_codecs_sha256 = "c7a175f801d979d6760e8e926ef14fa83063a68b78259d97374f82f9d0a0915d"
+harness_non_comment_unsafe_tokens = 0
+std_json_non_comment_unsafe_tokens = 0
+notes = "std/ and bench/jsonbench/ are not vendored into blood-benchmarks. Pass BLOOD_SRC=/path/to/blood to run.sh."
+
+[environment]
+cpu_target = "x86-64-v3"
+blood_version = "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_binary_sha256 = "a945b9eb93c109ed34b1b42d400f4e12ad163fc620a23a1443b95b2215cd41eb"
+blood_binary_zmm_instructions = 0
+blood_env = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 BLOOD_STD_STORE=0 BLOOD_OBJ_CACHE=0"
+bbench_version = "0.1.0"
+clang_version = "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)"
+go_version = "go1.27.4 linux/amd64"
+glibc = "2.39-0ubuntu8.9"
+libstdcxx = "14.2.0-4ubuntu2~24.04.1"
+os = "Ubuntu 24.04.5 LTS"
+kernel = "6.12.115-linux-vm"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux x86_64, 32 MiB L3, 32 GiB RAM)"
+pinning_1t = "taskset -c 2 (inherited by all child processes)"
+pmu_counters = "available (perf_event_paranoid=1, user-space instructions/cycles/branch-misses/IPC)"
+
+[rivals.yyjson]
+repo = "https://github.com/ibireme/yyjson"
+version = "0.13.0"
+commit = "6447536015f3d600f3d65323b10976103b337ca7"
+header_url = "https://raw.githubusercontent.com/ibireme/yyjson/0.13.0/src/yyjson.h"
+header_sha256 = "ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca"
+source_url = "https://raw.githubusercontent.com/ibireme/yyjson/0.13.0/src/yyjson.c"
+source_sha256 = "d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e"
+compiler = "clang-23"
+flags = "-O3 -march=x86-64-v3 -flto=thin"
+stripped_bytes = 174536
+stripped_sha256 = "dd2d68ef8d858e4f7b8d0692378983c139296dff8b9304124c9bf3a3088a21e9"
+zmm_instructions = 0
+needed_libs = ["libc.so.6"]
+
+[rivals.simdjson]
+repo = "https://github.com/simdjson/simdjson"
+version = "v5.4.1"
+commit = "e1aec421bdbb6c0c177ba2c7c8ebb353faa11f5b"
+header_url = "https://raw.githubusercontent.com/simdjson/simdjson/v5.4.1/singleheader/simdjson.h"
+header_sha256 = "c2bd73e053456b3095dfa583c599ae223c17a5c980932ba3ab9b2ff8ddf48560"
+source_url = "https://raw.githubusercontent.com/simdjson/simdjson/v5.4.1/singleheader/simdjson.cpp"
+source_sha256 = "f22871a7a0205bceb721620015e616bfad571f110f1b35e4bc1c65d459c55302"
+compiler = "clang++-23"
+flags = "-O3 -march=x86-64-v3 -mpclmul -flto=thin -std=c++17 -DSIMDJSON_EXCEPTIONS=0"
+active_implementation = "haswell"
+builtin_implementation = "haswell"
+stripped_bytes = 199280
+stripped_sha256 = "da6cacd741f267849b8d64ddc4139f824d0964e4287fc8f9493e3d77c8c90216"
+zmm_instructions = 0
+pclmul_instructions = 11
+needed_libs = ["libstdc++.so.6", "libm.so.6", "libgcc_s.so.1", "libc.so.6"]
+note = "-mpclmul is added alongside x86-64-v3 so simdjson's header-only On-Demand API selects AVX2 haswell instead of scalar fallback. Both x86-64-v3 and unrestricted icelake/-march=native builds are supported (the historical v0.0.13 receipt metadata above reflects AVX2 haswell with 0 %zmm)."
+
+[rivals.go_encoding_json]
+package = "encoding/json (Go standard library)"
+version = "go1.27.4"
+flags = "GOAMD64=v3 go build"
+runtime_env = "GOMAXPROCS=1"
+stripped_bytes = 2620408
+stripped_sha256 = "e508ca787c98748af6d047b53270b6b501f2d04b5d7685d5addc194072d8366c"
+zmm_instructions = 485
+zmm_in_encoding_json = 0
+zmm_note = "All 485 %zmm instructions are runtime-dispatched Go 1.27 runtime/GC assembly (421 internal/runtime/gc/scan.expandAVX512_*, 64 runtime.asyncPreempt.abi0)."
+needed_libs = []
+
+[build.blood_release]
+entry = "bench_json.main"
+flags = "--release"
+stripped_bytes = 637392
+stripped_sha256 = "76e8caea8209fb95b76be5cf3df13f50e683455246becb924183fd975cc44062"
+zmm_instructions = 0
+ymm_instructions = 2177
+needed_libs = ["libc.so.6"]
+
+[build.blood_thinlto]
+entry = "bench_json.main"
+flags = "--release --lto=thin"
+stripped_bytes = 662864
+stripped_sha256 = "69be96dc1c73f79579dd6909ac1e499f8c43b41ff69d6b40d257801690c29255"
+zmm_instructions = 0
+ymm_instructions = 4601
+needed_libs = ["libc.so.6"]
+
+[corpus]
+kind = "public-json-files"
+repo = "https://github.com/simdjson/simdjson-data"
+commit = "4197c425e857f0ec38e89822fdd0bd9ea21f4daf"
+runner = "run.sh"
+
+[corpus.files.twitter]
+filename = "twitter.json"
+url = "https://raw.githubusercontent.com/simdjson/simdjson-data/4197c425e857f0ec38e89822fdd0bd9ea21f4daf/jsonexamples/twitter.json"
+bytes = 631515
+sha256 = "30721e496a8d73cfc50658923c34eb2c0fbe15ee6835005e43ee624d8dedf200"
+
+[corpus.files.citm_catalog]
+filename = "citm_catalog.json"
+url = "https://raw.githubusercontent.com/simdjson/simdjson-data/4197c425e857f0ec38e89822fdd0bd9ea21f4daf/jsonexamples/citm_catalog.json"
+bytes = 1727204
+sha256 = "a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059"
+
+[corpus.files.canada]
+filename = "canada.json"
+url = "https://raw.githubusercontent.com/simdjson/simdjson-data/4197c425e857f0ec38e89822fdd0bd9ea21f4daf/jsonexamples/canada.json"
+bytes = 2251051
+sha256 = "f83b3b354030d5dd58740c68ac4fecef64cb730a0d12a90362a7f23077f50d78"
+
+[corpus.files.gsoc_2018]
+filename = "gsoc-2018.json"
+url = "https://raw.githubusercontent.com/simdjson/simdjson-data/4197c425e857f0ec38e89822fdd0bd9ea21f4daf/jsonexamples/gsoc-2018.json"
+bytes = 3327831
+sha256 = "72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f"
+
+[bbench]
+receipt = "../../results/v0.0.13/json.json"
+flags = ["--hw", "--lock", "--order", "abba", "--runs", "10", "--warmup", "3", "--verify", "-e", "GOMAXPROCS=1"]
+max_load_primary = 0.5
+max_load_fallback = 2.0
+
+[[workload]]
+name = "aa_control"
+tier = "control"
+file = "twitter.json"
+iters = 80
+runs = 10
+warmup = 3
+host_load_1m = 0.3223
+max_load_used = 0.5
+stdout_blake3 = "1ea0727afdaf4c0789905b2671bc89973b48450ded4df44caee456a4d180ba3d"
+stdout_sha256 = "1039300f6da3f2ba20077ccb41bc48864d67d7b8799079856fdc8f9537879473"
+verdict = "Inconclusive (Noisy): 0.98x [0.89..1.07]"
+
+[[workload]]
+name = "dom_twitter"
+tier = "dom"
+file = "twitter.json"
+iters = 80
+runs = 10
+warmup = 3
+host_load_1m = 0.282
+max_load_used = 0.5
+stdout_blake3 = "1ea0727afdaf4c0789905b2671bc89973b48450ded4df44caee456a4d180ba3d"
+stdout_sha256 = "1039300f6da3f2ba20077ccb41bc48864d67d7b8799079856fdc8f9537879473"
+blood_doc_thin_mibs = 1009.1
+yyjson_notrim_mibs = 1419.4
+yyjson_default_mibs = 635.4
+simdjson_dom_reuse_mibs = 1514.4
+blood_value_rel_mibs = 233.1
+go_json_mibs = 49.8
+
+[[workload]]
+name = "dom_citm"
+tier = "dom"
+file = "citm_catalog.json"
+iters = 30
+runs = 10
+warmup = 3
+host_load_1m = 0.486
+max_load_used = 0.5
+stdout_blake3 = "8ea9e466bada6bbe49c7b042e46f025784f1d5a940e0d9891456a9cef89a04a0"
+stdout_sha256 = "ffbe7de36a41d45546826087e4cafa80864f2abd8fc309626708ec4cf50ee526"
+blood_doc_thin_mibs = 1190.9
+yyjson_notrim_mibs = 1402.4
+yyjson_default_mibs = 703.5
+simdjson_dom_reuse_mibs = 1558.7
+blood_value_rel_mibs = 168.1
+go_json_mibs = 60.6
+
+[[workload]]
+name = "dom_canada"
+tier = "dom"
+file = "canada.json"
+iters = 20
+runs = 10
+warmup = 3
+host_load_1m = 0.633
+max_load_used = 2.0
+stdout_blake3 = "4071bdb7c54dbdfb2a7d8acf9b3f22131a159f8f916e7c51576f10fe3f0cefa3"
+stdout_sha256 = "742e26ee9a40cb521cf9dd67556085c976f96075dfd5631de0c25e421025fec2"
+blood_doc_thin_mibs = 370.8
+yyjson_notrim_mibs = 580.0
+yyjson_default_mibs = 482.0
+simdjson_dom_reuse_mibs = 500.8
+blood_value_rel_mibs = 101.3
+go_json_mibs = 33.7
+
+[[workload]]
+name = "dom_gsoc"
+tier = "dom"
+file = "gsoc-2018.json"
+iters = 20
+runs = 10
+warmup = 3
+host_load_1m = 0.797
+max_load_used = 2.0
+stdout_blake3 = "683622b900f6c862bb2ac16779523fb226907b59d63e621bd1b261670a473176"
+stdout_sha256 = "7ba8c9094ba36d77f80b84ef3b84b533bb860ab9fed877c7bfecc3588e3862b4"
+blood_doc_thin_mibs = 1513.2
+yyjson_notrim_mibs = 1408.6
+yyjson_default_mibs = 617.2
+simdjson_dom_reuse_mibs = 1832.6
+blood_value_rel_mibs = 326.4
+go_json_mibs = 112.9
+
+[[workload]]
+name = "stream_twitter"
+tier = "stream"
+file = "twitter.json"
+iters = 80
+runs = 10
+warmup = 3
+host_load_1m = 0.917
+max_load_used = 2.0
+stdout_blake3 = "1ea0727afdaf4c0789905b2671bc89973b48450ded4df44caee456a4d180ba3d"
+stdout_sha256 = "1039300f6da3f2ba20077ccb41bc48864d67d7b8799079856fdc8f9537879473"
+blood_pull_thin_mibs = 780.3
+simdjson_od_reuse_mibs = 1474.1
+simdjson_od_mibs = 1476.4
+go_decoder_mibs = 139.6
+
+[[workload]]
+name = "stream_citm"
+tier = "stream"
+file = "citm_catalog.json"
+iters = 30
+runs = 10
+warmup = 3
+host_load_1m = 0.930
+max_load_used = 2.0
+stdout_blake3 = "8ea9e466bada6bbe49c7b042e46f025784f1d5a940e0d9891456a9cef89a04a0"
+stdout_sha256 = "ffbe7de36a41d45546826087e4cafa80864f2abd8fc309626708ec4cf50ee526"
+blood_pull_thin_mibs = 1038.0
+simdjson_od_reuse_mibs = 1647.4
+simdjson_od_mibs = 1500.9
+go_decoder_mibs = 216.9
+
+[[workload]]
+name = "stream_canada"
+tier = "stream"
+file = "canada.json"
+iters = 20
+runs = 10
+warmup = 3
+host_load_1m = 0.936
+max_load_used = 2.0
+stdout_blake3 = "4071bdb7c54dbdfb2a7d8acf9b3f22131a159f8f916e7c51576f10fe3f0cefa3"
+stdout_sha256 = "742e26ee9a40cb521cf9dd67556085c976f96075dfd5631de0c25e421025fec2"
+blood_pull_thin_mibs = 446.1
+simdjson_od_reuse_mibs = 495.0
+simdjson_od_mibs = 551.5
+go_decoder_mibs = 113.6
+
+[[workload]]
+name = "stream_gsoc"
+tier = "stream"
+file = "gsoc-2018.json"
+iters = 20
+runs = 10
+warmup = 3
+host_load_1m = 0.946
+max_load_used = 2.0
+stdout_blake3 = "683622b900f6c862bb2ac16779523fb226907b59d63e621bd1b261670a473176"
+stdout_sha256 = "7ba8c9094ba36d77f80b84ef3b84b533bb860ab9fed877c7bfecc3588e3862b4"
+blood_pull_thin_mibs = 1416.2
+simdjson_od_reuse_mibs = 1912.7
+simdjson_od_mibs = 1801.3
+go_decoder_mibs = 189.8
+
+[[workload]]
+name = "typed_twitter"
+tier = "typed"
+file = "twitter.json"
+iters = 80
+runs = 10
+warmup = 3
+host_load_1m = 0.843
+max_load_used = 2.0
+stdout_blake3 = "9cdf9695b4e156d4f50f829995479f2f42a21c409282309287df8ec7d047894e"
+stdout_sha256 = "e16f2188c7bdd826ee148faa871c6d642e50eed4e33fb729a2a9609e73f367f7"
+blood_typed_thin_mibs = 891.6
+yyjson_extract_pool_mibs = 812.0
+yyjson_extract_default_mibs = 494.7
+go_typed_mibs = 146.7
+
+[[workload]]
+name = "typed_citm"
+tier = "typed"
+file = "citm_catalog.json"
+iters = 30
+runs = 10
+warmup = 3
+host_load_1m = 0.867
+max_load_used = 2.0
+stdout_blake3 = "b0b9d7c458fbc5692b9a0e6cdec709d389b22ddaaac83d1edcfe41b3ae965c23"
+stdout_sha256 = "7360e6cacd6e18fa278e24011fbf3d61d20ed0b86f77ef9ecacfdbb3b1f98f2e"
+blood_typed_thin_mibs = 2104.8
+yyjson_extract_pool_mibs = 1701.0
+yyjson_extract_default_mibs = 821.2
+go_typed_mibs = 225.2
+
+[[workload]]
+name = "typed_canada"
+tier = "typed"
+file = "canada.json"
+iters = 20
+runs = 10
+warmup = 3
+host_load_1m = 0.878
+max_load_used = 2.0
+stdout_blake3 = "c09ef0544ff5f0ff55c3aa243177b43d7fe3268ac31ce721ca09548b6662f993"
+stdout_sha256 = "5db1ed8e564ad54db7313db99577dff38269b1f2ae7dff0d31a6d484a018f904"
+blood_typed_thin_mibs = 837.0
+yyjson_extract_pool_mibs = 711.8
+yyjson_extract_default_mibs = 721.4
+go_typed_mibs = 105.5

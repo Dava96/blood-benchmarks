@@ -1,0 +1,151 @@
+namespace lz4bench
+
+@overflow(wrap)
+fn fnv_bytes(h0: u64, xs: [u8]) -> u64 {
+    let h: u64 = h0
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        h = (h ^ xs[i].to_u64()) * 1099511628211u64
+        i += 1u64
+    }
+    h
+}
+
+fn hex_u64(v: u64) -> str {
+    let digits: [u8] = b"0123456789abcdef"
+    let out: Vec<u8> = Vec.with_capacity_u8(16u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        out.push(digits[(v >> ((15u64 - i) * 4u64)) & 15u64])
+        i += 1u64
+    }
+    try { std.text.from_utf8(out)? } catch { _ => "0000000000000000" }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 4u64 {
+        std.sys.Stdio.eprintln("usage: lz4bench MODE ITERS DUMP FILE...")
+        return 1u8
+    }
+    let mode = args[0]
+    let iters = try { std.num.parse_u64(args[1])? } catch { _ => return 1u8 }
+    let dump = args[2]
+    let files: Vec<Vec<u8>> = []
+    let raw_total: u64 = 0u64
+    let max_in: u64 = 0u64
+    for i: u64 in 3u64..args.len() {
+        let b: Vec<u8> = try { std.sys.Fs.read(args[i])? } catch { _ => return 2u8 }
+        raw_total += b.len()
+        if b.len() > max_in { max_in = b.len() }
+        files.push(b)
+    }
+
+    if mode == "bd_pre" {
+        let comp: Vec<Vec<u8>> = []
+        for i: u64 in 0u64..files.len() {
+            let cb: Vec<u8> = try { std.sys.Fs.read("${dump}/cb${i}.lz4b")? } catch { _ => return 2u8 }
+            comp.push(cb)
+        }
+        let dec_buf: Vec<u8> = Vec.filled<u8>(max_in, 1u8)
+        let digest: u64 = 14695981039346656037u64
+        for it: u64 in 0u64..iters {
+            for i: u64 in 0u64..files.len() {
+                let n = files[i].len()
+                let w = try { lz4.decompress_block_slice(comp[i].view_of(), mut dec_buf.slice_mut(0u64, n))? } catch { _ => return 6u8 }
+                if w != n { return 7u8 }
+                if it == 0u64 { digest = fnv_bytes(digest, dec_buf.view_of()[0u64..w]) }
+            }
+        }
+        let line = "ok in=${raw_total} out=${raw_total} fnv=${hex_u64(digest)}\n"
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    if mode == "fd_pre" {
+        let comp: Vec<Vec<u8>> = []
+        for i: u64 in 0u64..files.len() {
+            let cb: Vec<u8> = try { std.sys.Fs.read("${dump}/cf${i}.lz4")? } catch { _ => return 2u8 }
+            comp.push(cb)
+        }
+        let dec_buf: Vec<u8> = Vec.filled<u8>(max_in + 64u64, 1u8)
+        let digest: u64 = 14695981039346656037u64
+        for it: u64 in 0u64..iters {
+            for i: u64 in 0u64..files.len() {
+                let n = files[i].len()
+                let w = try { lz4.decompress_frame_slice(comp[i].view_of(), mut dec_buf.slice_mut(0u64, n + 64u64))? } catch { _ => return 8u8 }
+                if w != n { return 9u8 }
+                if it == 0u64 { digest = fnv_bytes(digest, dec_buf.view_of()[0u64..w]) }
+            }
+        }
+        let line = "ok in=${raw_total} out=${raw_total} fnv=${hex_u64(digest)}\n"
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    if mode == "bc" {
+        let sc = lz4.CompressScratch.new()
+        let cap = lz4.compress_bound(max_in) + 65_536u64
+        let out_buf: Vec<u8> = Vec.filled<u8>(cap, 1u8)
+        let out_total: u64 = 0u64
+        for it: u64 in 0u64..iters {
+            out_total = 0u64
+            for i: u64 in 0u64..files.len() {
+                let w = try { lz4.compress_block_slice(files[i].view_of(), mut out_buf.slice_mut(0u64, cap), mut sc)? } catch { _ => return 4u8 }
+                out_total += w
+                if it == 0u64 && dump != "-" {
+                    let dv: Vec<u8> = Vec.with_capacity_u8(w)
+                    dv.push_bytes(out_buf.view_of()[0u64..w])
+                    let _ = try { std.sys.Fs.write("${dump}/b${i}.lz4b", dv)? } catch { _ => return 5u8 }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("mode=bc in=${raw_total} out=${out_total}")
+        let line = "ok in=${raw_total}\n"
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    if mode == "fc" {
+        let sc = lz4.CompressScratch.new()
+        let cap = lz4.compress_bound(max_in) + 65_536u64
+        let out_vec: Vec<u8> = Vec.filled<u8>(cap, 1u8)
+        let opts = lz4.FrameOptions.default()
+        let out_total: u64 = 0u64
+        for it: u64 in 0u64..iters {
+            out_total = 0u64
+            for i: u64 in 0u64..files.len() {
+                out_vec.clear()
+                let w = lz4.compress_frame_with_scratch_into(files[i].view_of(), opts, mut sc, mut out_vec)
+                out_total += w
+                if it == 0u64 && dump != "-" {
+                    let _ = try { std.sys.Fs.write("${dump}/f${i}.lz4", out_vec.clone())? } catch { _ => return 5u8 }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("mode=fc in=${raw_total} out=${out_total}")
+        let line = "ok in=${raw_total}\n"
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    if mode == "verify_lnk" {
+        let dec_vec: Vec<u8> = Vec.filled<u8>(max_in, 0u8)
+        let fails: u64 = 0u64
+        for i: u64 in 0u64..files.len() {
+            let cb = try { std.sys.Fs.read("${dump}/lnk${i}.lz4")? } catch { _ => return 2u8 }
+            dec_vec.clear()
+            let w = try { lz4.decompress_frame_into(cb.view_of(), files[i].len(), mut dec_vec)? } catch { _ => 999_999_999u64 }
+            if w != files[i].len() || !std.bytes.eq(dec_vec.view_of(), files[i].view_of()) {
+                std.sys.Stdio.eprintln("FAIL linked ${i}: w=${w} want=${files[i].len()}")
+                fails += 1u64
+            }
+        }
+        std.sys.Stdio.eprintln("verify_lnk fails=${fails}/${files.len()}")
+        return if fails == 0u64 { 0u8 } else { 1u8 }
+    }
+    1u8
+}
+
+pub fn main() -> u8 { provide { std.sys.Host } { run() } }

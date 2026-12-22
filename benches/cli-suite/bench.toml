@@ -1,0 +1,117 @@
+[benchmark]
+name = "cli-suite"
+title = "Blood CLI Suite — 10 core CLI tools vs system rivals (bbench ABBA + SHA-256 parity)"
+category = "cli-tools"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+external_wrapper = true
+blood_repo_dep = true
+blood_repo_ref = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+blood_commit = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+blood_version = "0.0.16"
+cpu_target = "x86-64-v3"
+status = "pending"
+description = "Pinned thin wrapper for `blood-dev bench-cli-suite` (`bench/cli-suite/` and `apps/bdev/bench/cli/`) from anomalyco/blood@bcacd7b04e26af0800db9f49193a6f3a68c6b8b5. Benchmarks 10 zero-unsafe Blood CLI tools (bgrep, bfd, bjq, bawk, bdiff, bwc, bsed, bsort, bdu, bhash) against system rivals (rg, fd, jq/jaq, mawk/gawk, diff, wc, sed, sort, du, sha256sum/b3sum) on the deterministic cli-suite-corpus-v3 corpus with dual stdout parity gates (upfront SHA-256 + exit code, then bbench BLAKE3) and ABBA interleaving."
+
+[source]
+repo = "https://github.com/anomalyco/blood"
+subpath = "bench/cli-suite"
+runner_subpath = "apps/bdev/bench/cli"
+commit = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+visibility = "private"
+notes = "Source, std, apps/*, and apps/bdev are not vendored into blood-benchmarks. Pass BLOOD_SRC=/path/to/blood to run.sh if running without GitHub clone access."
+
+[source.file_sha256]
+"bench/cli-suite/README.md" = "859fd1237d0ed9d1b29dfe465f0e9177b5f5aedab6622c2fd3ed9286b0d417d5"
+"apps/bdev/package.blood" = "d3198df02c1d7aab1a135fbda6a89d82f99296a668509f364c019b39771535c9"
+"apps/bdev/main.blood" = "d64f99e5e825b8a7997e8520501366d68e8f246177eb71942483da74c1fa5766"
+"apps/bdev/bench/cli/suite.blood" = "7f45fc530d3d215a01565856ce925e8b39a1171c05ea55c3b1e1c4d93bfd30f6"
+"apps/bdev/bench/cli/cases.blood" = "c1c9364f150641c9587285fa2b30f986c8ac4bd39f49245c5fe0a3dc7e12607c"
+"apps/bdev/bench/cli/corpus.blood" = "76e121a8593370a7059e0aba4c49b44b2401adfe27f4fbce43586e244fb93429"
+"apps/bdev/bench/cli/exec.blood" = "b5743b71950c6a044a4f5963d5c00a8627a63487669cae4f8dd2b7ef8c7d20ae"
+"apps/bdev/bench/cli/report.blood" = "17172e5ed418b5cb68a5bb5b5acdd3cccf3fc784d7eb74242b42da34f72c64f2"
+
+[runner]
+command = "blood-dev bench-cli-suite"
+engine = "apps/bbench"
+order = "abba"
+default_runs = 10
+min_runs_for_verdict = 6
+default_warmup = 3
+default_pin_core = "2"
+corpus_version = "cli-suite-corpus-v3"
+parity_mode = "stdout-sha256+exit-code-and-bbench-blake3"
+schema = 1
+
+[[tool]]
+name = "bgrep"
+rivals = ["rg"]
+workloads = ["log_count", "tree_count"]
+verify_sort = ["tree_count"]
+note = "Asymmetric parallelism: rg runs 1T on both workloads (--sort path disables parallelism in rg and log_count is a single file), while bgrep uses parallel sorted walking (up to 16 workers) and up to 4 parallel pread workers on log_count."
+
+[[tool]]
+name = "bfd"
+rivals = ["fd"]
+workloads = ["tree_ext", "tree_match"]
+verify_sort = ["tree_ext", "tree_match"]
+note = "Default traversal threads; stdout sorted under LC_ALL=C before SHA-256 parity comparison."
+
+[[tool]]
+name = "bjq"
+rivals = ["jq", "jaq"]
+workloads = ["ndjson_levels", "ndjson_select", "ndjson_levels_jaq", "json_array_select"]
+note = "3 jq workloads plus 1 optional jaq workload when jaq is installed."
+
+[[tool]]
+name = "bawk"
+rivals = ["mawk", "gawk"]
+workloads = ["tsv_sum", "csv_errors"]
+note = "Runs whichever of mawk and gawk are installed (at least one required)."
+
+[[tool]]
+name = "bdiff"
+rivals = ["diff"]
+workloads = ["unified50k"]
+note = "Both tools exit 1 on differing files; runs bbench --ignore-failure and verifies verbatim stdout SHA-256 (never sorted) plus matching exit codes."
+
+[[tool]]
+name = "bwc"
+rivals = ["wc"]
+workloads = ["log_lines", "log_chars", "tsv_words"]
+note = "Expects GNU coreutils wc. Asymmetry: bwc -l stripes files >= 8 MiB across up to 4 parallel pread workers vs 1T wc -l; under LC_ALL=C, bwc -m answers from fstat byte size."
+
+[[tool]]
+name = "bsed"
+rivals = ["sed"]
+workloads = ["log_sub", "log_delete", "log_filter", "log_ere_multi"]
+note = "Compares bsed against GNU sed under LC_ALL=C across 4 workloads on log50m.txt."
+
+[[tool]]
+name = "bsort"
+rivals = ["sort"]
+workloads = ["lex_1t", "numeric_1t", "unique_1t", "reverse_1t"]
+note = "Strictly 1T-vs-1T via --parallel=1 under LC_ALL=C."
+
+[[tool]]
+name = "bdu"
+rivals = ["du"]
+workloads = ["tree_sb_1t", "tree_sk_1t", "tree_b_1t"]
+verify_sort = ["tree_b_1t"]
+note = "Strictly 1T-vs-1T (bdu -j 1 vs GNU du). Requires GNU coreutils >= 9.2 (0 apparent bytes for directories under -b/-sb)."
+
+[[tool]]
+name = "bhash"
+rivals = ["sha256sum", "b3sum"]
+workloads = ["sha256_log50m", "sha256_batch", "blake3_log50m"]
+note = "Strictly 1T-vs-1T: 2 SHA-256 workloads plus 1 optional BLAKE3 workload (b3sum --num-threads 1) when b3sum is installed."
+
+[caveats]
+items = [
+  "Pending first locked receipt under results/; no numbers are published yet.",
+  "Timings include process spawn and wait4 overhead; sub-5 ms workloads are spawn-dominated.",
+  "bgrep and bwc -l use multi-threaded read/walk paths against single-threaded rival modes by default (disclosed per lane above).",
+  "Raw cli-suite.json records absolute binary and corpus paths; sanitize host paths before committing a receipt.",
+  "Missing optional rivals (jaq, b3sum) or one of mawk/gawk are recorded under skipped; a lane with zero rivals is skipped under --tool all and errors when named explicitly.",
+]

@@ -1,0 +1,148 @@
+name = "float-url"
+title = "Float Parsing & URL Parsing (stdlib)"
+category = "stdlib-parsing"
+tier = "idiomatic-safe-vs-cpp-library"
+description = "End-to-end (read file once, parse every line, verify exact digest) comparison of Blood 0.0.12 stdlib parsers (std.num.parse_f64_bytes and std.url.parse, zero unsafe) against fast_float, glibc strtod, and ada-url."
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+cxx_compiler = "clang++-23 23.1.6"
+glibc = "2.39-0ubuntu8.9"
+libstdcxx = "14.2.0-4ubuntu2~24.04.1"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux x86_64)"
+pmu_counters = "unavailable (perf_event_paranoid=4)"
+allocators = "Blood default (std/rt_slab.blood 16 KiB thread-local slab allocator for 32/64 B classes unless BLOOD_RT_NOCACHE=1, over libc.so.6) vs glibc 2.39 malloc (C++)"
+
+[data]
+generator = "python3 data/gen.py data/generated"
+
+[[data.files]]
+name = "floats"
+path = "data/generated/floats.txt"
+lines = 2000000
+bytes = 32707230
+seed = 20260012
+sha256 = "b5c7dcf6571ba47a91649d90f670a20d9b1465f9ef98c7b1f4e77acf17d54e6d"
+mix = "40% Canada-like lat/lon (15 frac digits), 20% scientific notation (common/wide/subnormal/upper-E), 25% short decimals (incl. -0.0), 15% integers (up to 2^53); no leading '+', NaN, or Inf."
+
+[[data.files]]
+name = "urls"
+path = "data/generated/urls.txt"
+lines = 500000
+bytes = 35218282
+seed = 20260013
+sha256 = "e75f02c8add30c15ad7a7b167ecd0060b51d4292f0e14092915a2a2e94004bf6"
+mix = "80% https / 20% http, ~2% uppercase scheme+host, subdomains, 20% non-default ports, 5% explicit default ports (:80/:443), 10% empty path / 10% '/' / 80% 1-5 segments (some percent-encoded), 50% non-empty query strings, 25% fragments; no dot-segments, backslashes, or raw non-ASCII."
+
+[vendor.fast_float]
+repo = "https://github.com/fastfloat/fast_float"
+tag = "v9.0.1"
+commit = "dd25733"
+
+[vendor.ada_url]
+repo = "https://github.com/ada-url/ada"
+tag = "v4.1.1"
+artifact = "singleheader.zip (ada.h, ada.cpp)"
+
+[[benchmarks]]
+id = "float-parse"
+receipt = "../../results/v0.0.12/float-parse.json"
+input = "data/generated/floats.txt"
+parity_stdout = "count=2000000 xor=5c110f6cea553dbc sum=a3edabd2dfc01758"
+parity_blake3 = "ee531319e13cdf1383c60495aa87f32c160369e7367ab37605e671202752a115"
+scrub_verified = true
+fairness_notes = [
+  "Both C++ and Blood read the file once into an uninitialized heap buffer (malloc(sz+1) + fread vs std.sys.Fs.read_into), matching minor page faults (~8,053 vs ~8,118) and avoiding std::string::resize zero-fill (~10 ms in VM).",
+  "~24-28 ms (~40%) of each run is kernel sys time faulting/copying the 32.7 MB file in the VM.",
+  "fast_float is tested both line-split with memchr (matching Blood's std.bytes.find_byte) and streaming (res.ptr + 1).",
+  "Blood std.num.parse_f64_bytes uses an inline <=7-byte fixed-decimal fast path, 8-digit SWAR scanning, Clinger's fast path, and 128-bit Eisel-Lemire with exact arbitrary-precision fallback. Exact IEEE-754 bit parity verified across all 2,000,000 floats."
+]
+
+[[benchmarks.variants]]
+name = "blood-0.0.12 (release)"
+build = "blood build float_bench.main --release -o ../../bin/float_blood_rel"
+cwd = "float/blood"
+cmd = "./bin/float_blood_rel data/generated/floats.txt"
+unsafe = false
+
+[[benchmarks.variants]]
+name = "blood-0.0.12 (release+thin)"
+build = "blood build float_bench.main --release --lto=thin -o ../../bin/float_blood_thin"
+cwd = "float/blood"
+cmd = "./bin/float_blood_thin data/generated/floats.txt"
+unsafe = false
+
+[[benchmarks.variants]]
+name = "fast_float v9.0.1 (memchr)"
+build = "clang++-23 -O3 -march=x86-64-v3 -std=c++17 -DUSE_FAST_FLOAT -Ivendor/fast_float/include float/cpp/main.cpp -o bin/float_fast_float"
+cmd = "./bin/float_fast_float data/generated/floats.txt"
+
+[[benchmarks.variants]]
+name = "fast_float v9.0.1 (stream)"
+build = "clang++-23 -O3 -march=x86-64-v3 -std=c++17 -DUSE_FAST_FLOAT -DFAST_FLOAT_STREAM -Ivendor/fast_float/include float/cpp/main.cpp -o bin/float_fast_float_stream"
+cmd = "./bin/float_fast_float_stream data/generated/floats.txt"
+
+[[benchmarks.variants]]
+name = "glibc strtod"
+build = "clang++-23 -O3 -march=x86-64-v3 -std=c++17 float/cpp/main.cpp -o bin/float_strtod"
+cmd = "./bin/float_strtod data/generated/floats.txt"
+
+[[benchmarks]]
+id = "url-parse"
+tier = "not equivalent work (RFC 3986 subset vs WHATWG)"
+receipt = "../../results/v0.0.12/url-parse.json"
+input = "data/generated/urls.txt"
+# Upgraded post-v0.0.12 from summed lengths (old receipt BLAKE3 5c8b16884196cac3354988cbbd350f20cab592e9d9146cbc2513ae13e0118830) to 8-component FNV-1a byte hashes.
+parity_stdout = "count=500000 hash=7bc62941c5a5be38 scheme=c775a69cb9c2a525 user=ed0fae7324e709a5 pass=ed0fae7324e709a5 host=fd533ae3484314a6 port=36ba0fc258a83d90 path=c62dd0847d4a3358 query=264842e7bd077407 frag=14577d378f5c213b"
+parity_sha256 = "14fe2088360018901bb533ee07dc9b18e3bf0a48baccd9cddd0dee8319be85a0"
+scrub_verified = true
+fairness_notes = [
+  "not equivalent work (RFC 3986 subset vs WHATWG): Blood std.url.parse implements an RFC 3986 subset (SIMD u8x32/u8x16 lowercase host scan, SWAR 4-digit port, 64-bit http/https check, 23-byte SSO parts, scheme/host lowercasing). It does not collapse dot-segments, run IDNA/punycode, normalize legacy IPv4 forms, or normalize percent-encoding. ada-url v4.1.1 implements the full WHATWG URL Standard and constructs a single normalized href buffer.",
+  "Empty-path normalization: std.url.parse normalizes empty paths on http and https URLs to '/' (length 1), matching WHATWG ada-url's pathname across the 10% empty-path share in data/generated/urls.txt (pinned by inline unit test in url/blood/main.blood).",
+  "Component-byte hash parity (post-v0.0.12): both harnesses compute length-framed 64-bit FNV-1a digests over the actual parsed bytes of all 8 components (scheme, username, password, host, port, path, query, fragment) plus a combined hash. Both canonicalize to bare scheme (no trailing ':'), userinfo split at the first ':', lowercase hostname (no port), ASCII decimal non-default port (omitting http/ws:80, https/wss:443, ftp:21), path, bare query (no leading '?'), and bare fragment (no leading '#').",
+  "Input UTF-8 validation: std.url.parse takes str (no std.url.parse_bytes), so Blood also validates UTF-8 across the 35.2 MB input via std.bytes.to_str, while ada::parse takes std::string_view without full-file UTF-8 validation.",
+  "Stdlib finding (Fs.read_text double-copy): std.sys.Fs.read_text reads into Bytes and copies into a second str (68.66 MiB RSS, 17,269 minor faults, 43.21 ms sys, 99.26 ms median). Reading once with Fs.read_into and validating 64 KiB line-aligned chunks via std.bytes.to_str keeps RSS at 35.16 MiB (8,703 faults, 26.22 ms sys, matching ada-url's 37.29 MiB / 8,736 faults) and improves median to 78.76 ms.",
+  "Stdlib finding (view_escapes): calling std.url.parse(data[at..end])? directly inside a while loop triggers view_escapes because std.url.parse does not annotate `from {}`; wrapping in an @inline helper taking `mut Hashes` compiles cleanly.",
+  "Thin LTO parity: ada-url is also compiled with -flto=thin -fuse-ld=lld (103.04 ms, 234.8 KiB stripped) alongside non-LTO (115.44 ms, 846.7 KiB) and ada::url (143.52 ms)."
+]
+
+[[benchmarks.variants]]
+name = "blood-0.0.12 (chunked, release)"
+build = "blood build url_bench.main --release -o ../../bin/url_blood_rel"
+cwd = "url/blood"
+cmd = "./bin/url_blood_rel data/generated/urls.txt"
+unsafe = false
+
+[[benchmarks.variants]]
+name = "blood-0.0.12 (chunked, release+thin)"
+build = "blood build url_bench.main --release --lto=thin -o ../../bin/url_blood_thin"
+cwd = "url/blood"
+cmd = "./bin/url_blood_thin data/generated/urls.txt"
+unsafe = false
+
+[[benchmarks.variants]]
+name = "blood-0.0.12 (read_text, release+thin)"
+build = "blood build url_bench.main --release --lto=thin -o ../../bin/url_blood_thin"
+cwd = "url/blood"
+cmd = "./bin/url_blood_thin --read-text data/generated/urls.txt"
+unsafe = false
+
+[[benchmarks.variants]]
+name = "ada-url v4.1.1 (aggregator)"
+build = "clang++-23 -O3 -march=x86-64-v3 -std=c++20 -Ivendor/ada url/cpp/main.cpp bin/ada.o -o bin/url_ada"
+cmd = "./bin/url_ada data/generated/urls.txt"
+
+[[benchmarks.variants]]
+name = "ada-url v4.1.1 (aggregator, thin)"
+build = "clang++-23 -O3 -march=x86-64-v3 -std=c++20 -flto=thin -fuse-ld=lld -Ivendor/ada url/cpp/main.cpp vendor/ada/ada.cpp -o bin/url_ada_thin"
+cmd = "./bin/url_ada_thin data/generated/urls.txt"
+
+[[benchmarks.variants]]
+name = "ada-url v4.1.1 (url)"
+build = "clang++-23 -O3 -march=x86-64-v3 -std=c++20 -DUSE_ADA_URL_SPLIT -Ivendor/ada url/cpp/main.cpp bin/ada.o -o bin/url_ada_split"
+cmd = "./bin/url_ada_split data/generated/urls.txt"

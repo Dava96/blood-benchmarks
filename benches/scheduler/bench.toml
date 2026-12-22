@@ -1,0 +1,177 @@
+[benchmark]
+name = "scheduler"
+title = "Task scheduling, readiness and cgroup v2 limits"
+category = "Systems"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+external_wrapper = true
+blood_repo_dep = true
+blood_repo_ref = "21cb22747dc430b7e3b1e6e494995be96a04a7bf"
+blood_commit = "21cb22747dc430b7e3b1e6e494995be96a04a7bf"
+blood_version = "0.0.14"
+cpu_target = "x86-64-v3"
+headline_workload = "s2"
+headline_blood_variant = "blood_pool"
+headline_rival = "go"
+description = "Local PoolTasks, C11 pthreads, Go and Rust scheduler drivers with exact u64 parity. Separate Linux pressure tests and an optional pinned scheduler-eval wrapper."
+
+[source]
+repo = "https://github.com/anomalyco/blood"
+subpath = "bench/scheduler-eval"
+visibility = "private"
+commit = "21cb22747dc430b7e3b1e6e494995be96a04a7bf"
+notes = "Only --eval-wrapper requires access. Upstream run.sh covers w1..w8; invoke its binaries directly for w9..w16. The local s1..s6, r1..r4, steady and t1..t6 suites use the release std-store."
+
+[build.blood_release]
+entry = "bench.sched.main"
+binary = "sched-bench-blood"
+flags = "--release"
+note = "Blood 0.0.14; the only declared FFI symbol is clock_gettime for process CPU accounting."
+
+[rivals.c_pthreads]
+tier = "unchecked"
+binary = "sched-bench-c"
+flags = "-std=c11 -D_GNU_SOURCE -O3 -march=x86-64-v3 -pthread"
+
+[rivals.go]
+tier = "idiomatic-safe"
+binary = "sched-bench-go"
+flags = "GOAMD64=v3 go build -trimpath -buildvcs=false"
+
+[rivals.rust_rt]
+tier = "idiomatic-safe"
+binary = "sched-bench-rust"
+flags = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+
+[protocol]
+runner = "run.sh"
+linux_runner = "run-cgroup-matrix.sh"
+runs = 6
+warmup = 1
+threads = 8
+order = "rotating"
+verify_mode = "exact decimal u64 checksum and operation count on deterministic rows"
+headline_metric = "elapsed_ns for s2 bal:24 at requested width 8, subject to matched effective widths and official receipt requirements"
+
+[[workload]]
+name = "s1"
+label = "Elastic blocking sweep"
+arg = "128"
+variants = ["16", "64", "128", "256", "512"]
+
+[[workload]]
+name = "s2"
+label = "Recursive fork-join tree"
+arg = "bal:24"
+variants = ["bal:24", "unbal:24", "fan4:8"]
+
+[[workload]]
+name = "s3"
+label = "Short lock cascade"
+arg = "64:1:8"
+variants = ["64:1:8", "64:8:8", "128:1:64", "64:1:512"]
+
+[[workload]]
+name = "s4"
+label = "Channel topology"
+arg = "mpmc:64"
+variants = ["spsc:16", "mpsc:64", "spmc:64", "mpmc:64", "pipe:4"]
+
+[[workload]]
+name = "s5"
+label = "Idle and burst"
+arg = "200:3"
+variants = ["10:5", "200:3", "6000:2"]
+
+[[workload]]
+name = "s6"
+label = "Imbalanced work stealing"
+arg = "99"
+variants = ["99", "90", "sp", "a2a"]
+
+[[workload]]
+name = "r1"
+label = "High-fanout readiness"
+arg = "256:8"
+variants = ["256:8", "1024:4", "4096:2", "10000:1"]
+
+[[workload]]
+name = "r2"
+label = "Fan-out RPC latency"
+arg = "64:4"
+variants = ["16:8", "64:4", "256:2"]
+
+[[workload]]
+name = "r3"
+label = "CPU hogs and latency probes"
+arg = "4:15000000:16:50"
+variants = ["4:5000000:16:50", "4:15000000:16:50", "4:60000000:32:100"]
+
+[[workload]]
+name = "r4"
+label = "Queue flood and submission latency"
+arg = "50000"
+variants = ["10000", "50000", "200000"]
+
+[[workload]]
+name = "steady"
+label = "Sustained compute and one-millisecond probes"
+arg = "4000:4"
+verify_mode = "time-bounded; checksum=0"
+headline_excluded = true
+
+[[workload]]
+name = "t1"
+label = "Quota sweep"
+mode = "cgroup-v2"
+quotas = ["50%", "100%", "150%", "200%", "300%", "400%", "unthrottled"]
+
+[[workload]]
+name = "t2"
+label = "Fractional pacing"
+mode = "cgroup-v2"
+quotas = ["50%", "75%", "125%", "150%", "250%"]
+
+[[workload]]
+name = "t3"
+label = "Step change and constant-quota control"
+mode = "cgroup-v2"
+quotas = ["400%", "100%", "300%", "50%", "400%"]
+interval_s = 2
+
+[[workload]]
+name = "t4"
+label = "Noisy neighbor on shared CPUs"
+mode = "cgroup-v2"
+arg = "8000:4"
+
+[[workload]]
+name = "t5"
+label = "Task limit headroom"
+mode = "cgroup-v2"
+tasks_max = [32, 64, 128, 256]
+
+[[workload]]
+name = "t6"
+label = "Memory pressure during idle and burst"
+mode = "cgroup-v2"
+memory_high = "64M"
+memory_max = "128M"
+
+[gate]
+name = "t7"
+label = "Linux D3"
+quota = "200%"
+min_throttle_drop_pct = 50
+max_resizes_per_10s = 2
+min_static2_throughput_pct = 85
+
+[caveats]
+items = [
+  "Synthetic, directional JSONL only. There are no official bbench receipts or verdicts for this suite.",
+  "C is an unchecked reference. Its thread-per-task workloads do not impose a pool width.",
+  "Compare equal CPU budgets and timers. A CPU quota bounds aggregate time per period; only a CPU set limits instantaneous parallelism.",
+  "Thread counts come from a separate Linux pthread_create pass. See WORKLOADS.md for coverage and clock differences.",
+  "The upstream w1..w16 wrapper has its own flags, task providers, inputs and protocol.",
+]

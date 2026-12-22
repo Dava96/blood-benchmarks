@@ -1,0 +1,1131 @@
+[benchmark]
+name = "bsqlite"
+title = "Pure-Blood SQLite 3 engine (bsqlite) vs C SQLite 3.45.1"
+category = "database"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+external_wrapper = true
+description = "Pinned wrapper for pkg/bsqlite (pure-Blood, zero-unsafe SQLite 3 reader, B-tree transaction engine, and WAL writer; 92 non-test .blood files, 84,432 lines; 51 exported bsqlite_* C ABI functions via --cdylib), benchmarked against the official SQLite 3.45.1 amalgamation compiled with clang-23 -O3 -march=x86-64-v3 -flto=thin. Covers both the upstream 22-family / 66-cell bench/bsqlite suite (nomutex 5 rounds, fullmutex 3 rounds) and a 31-workload bbench --hw --lock --order abba --runs 10 --warmup 3 suite with strictly matched pragmas (cache_size=-65536, mmap_size=0, temp_store=0, NOMUTEX)."
+
+[source]
+repo = "https://github.com/anomalyco/blood"
+package = "pkg/bsqlite"
+upstream_bench = "bench/bsqlite"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+visibility = "private"
+blood_files_total = 187
+blood_lines_total = 147373
+blood_files_prod = 92
+blood_lines_prod = 84432
+exported_ffi_symbols = 51
+non_comment_unsafe_tokens = 0
+notes = "Single source of truth lives in anomalyco/blood; std/ and pkg/bsqlite are not vendored into blood-benchmarks. Pass BLOOD_SRC=/path/to/checkout to run.sh."
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "0.0.13"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_compiler_version = "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)"
+blood_binary_sha256 = "a945b9eb93c109ed34b1b42d400f4e12ad163fc620a23a1443b95b2215cd41eb"
+blood_env = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+cc = "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)"
+bbench_version = "bbench 0.1.0"
+os = "Ubuntu 24.04.5 LTS"
+kernel = "6.12.115"
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU KVM VM, Linux x86_64)"
+pinning_1t = "taskset -c 2"
+pmu_counters = "available (perf_event_paranoid=1, user-space instructions/cycles/branch-misses/IPC)"
+allocators = "Blood default (libc.so.6) vs glibc 2.39 malloc"
+max_load_gate = 0.5
+max_load_fallback = 2.0
+max_load_fallback_count = 28
+observed_load_1m_range = [0.397, 0.8633]
+runner = "run.sh"
+
+[rivals.sqlite3_v3]
+role = "primary"
+version = "3.45.1"
+url = "https://www.sqlite.org/2024/sqlite-amalgamation-3450100.zip"
+archive_sha256 = "5592243caf28b2cdef41e6ab58d25d653dfc53deded8450eb66072c929f030c4"
+compiler = "clang-23 (23.1.6)"
+flags = "-O3 -march=x86-64-v3 -flto=thin -fPIC -shared -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2 -DSQLITE_DEFAULT_SYNCHRONOUS=2 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_UPDATE_DELETE_LIMIT -DSQLITE_DIRECT_OVERFLOW_READ -DSQLITE_OMIT_DEPRECATED=0"
+isa = "x86-64-v3"
+zmm_instructions = 0
+ymm_instructions = 3617
+raw_bytes = 1709544
+stripped_bytes = 1619352
+raw_sha256 = "be844c673be0ec42370351616cb0017f10584f4d51a8c698b262a98413579bf7"
+stripped_sha256 = "db09070a4d0d4dcb24728f9be7d0889848824aa820c70bac36ff7f9444687ba9"
+needed_libs = ["libm.so.6", "libc.so.6"]
+
+[rivals.sqlite3_distro]
+role = "sensitivity-reference"
+package = "libsqlite3-0 / libsqlite3-dev 3.45.1-1ubuntu2.9 (Ubuntu 24.04 prebuilt)"
+version = "3.45.1"
+compiler = "gcc-13.3.0"
+isa = "baseline x86-64 (prebuilt distro package; 1.09x-1.32x more instructions than clang-23 v3+thinlto)"
+zmm_instructions = 0
+ymm_instructions = 0
+stripped_bytes = 1468440
+stripped_sha256 = "c9126b7ce030c80b10fa44c282463e125e1072b49a962f225a82104ec2bad838"
+
+[build.libbsqlite_release]
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood-0.0.13 --db out/.blood-db-bsqlite build --release --cdylib bsqlite --emit-header out/blood_sqlite.h -o out/libbsqlite.so"
+flags = "--release --cdylib (byte-identical to --release --lto=thin --cdylib in blood 0.0.13)"
+raw_bytes = 4589816
+stripped_bytes = 4589816
+raw_sha256 = "92f5659d080a288dac3fa2926f70fef1f30d5aefa5b1cf6ac4c9ffa09e07845d"
+stripped_sha256 = "98749ef5455738ae6cbe09e8a7f5b616d0d7e64fc055290f067b992e7e2a78d7"
+needed_libs = ["libc.so.6"]
+zmm_instructions = 0
+ymm_instructions = 22165
+
+[build.libbsqlite_nolto]
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood-0.0.13 --db out/.blood-db-bsqlite build --release --lto=off --cdylib bsqlite --emit-header out/blood_sqlite.h -o out/libbsqlite-nolto.so"
+flags = "--release --lto=off --cdylib"
+raw_bytes = 4348832
+stripped_bytes = 4348832
+raw_sha256 = "4fb983ad5f683394a29aac406d2abacfdab5bfdef9ce549b01afb25dfd3938f2"
+needed_libs = ["libc.so.6"]
+zmm_instructions = 0
+
+[corpus]
+kind = "deterministic-synthetic-sqlite-fixtures"
+generator = "upstream bench/bsqlite/bench_v2.c (-DMODE_DRIVER)"
+page_size_bytes = 4096
+committed_bytes = 0
+matched_pragmas_suite_a = "PRAGMA cache_size=-65536; PRAGMA mmap_size=0; PRAGMA temp_store=0; SQLITE_OPEN_NOMUTEX (WAL rows add journal_mode=WAL, synchronous=NORMAL/OFF, wal_autocheckpoint=0)"
+
+[summary.suite_a]
+workloads = 31
+wall_geomean_sq_over_bsq = 1.0008
+read_wall_geomean_sq_over_bsq = 1.019
+write_wall_geomean_sq_over_bsq = 0.9763
+insn_geomean_sq_over_bsq = 0.7595
+read_insn_geomean_sq_over_bsq = 0.8462
+write_insn_geomean_sq_over_bsq = 0.6539
+verdict_faster = 3
+verdict_slower = 5
+verdict_equivalent = 0
+verdict_inconclusive = 23
+raw_wall_median_bsq_faster = 17
+deterministic_insn_bsq_fewer = 7
+
+[summary.suite_c_bench_v2_nomutex_r5]
+cells = 66
+scoring_rows = 47
+families = 22
+rounds = 5
+verified_digests = 1320
+mismatches = 0
+per_row_wins_sq_stock = 26
+per_row_geomean_sq_stock = 1.065046
+per_row_wins_sq_tuned = 22
+per_row_geomean_sq_tuned = 1.100848
+per_row_wins_sq_mmap = 25
+per_row_geomean_sq_mmap = 1.111386
+beats_all_three_rows = 20
+equal_family_wins_sq_stock = 12
+equal_family_geomean_sq_stock = 1.079196
+equal_family_wins_sq_tuned = 9
+equal_family_geomean_sq_tuned = 1.094294
+equal_family_wins_sq_mmap = 12
+equal_family_geomean_sq_mmap = 1.115463
+beats_all_three_families = 7
+
+[summary.suite_c_bench_v2_fullmutex_r3]
+rounds = 3
+verified_digests = 792
+mismatches = 0
+per_row_wins_sq_stock = 24
+per_row_geomean_sq_stock = 1.076998
+per_row_wins_sq_tuned = 20
+per_row_geomean_sq_tuned = 1.015781
+per_row_wins_sq_mmap = 18
+per_row_geomean_sq_mmap = 0.992787
+beats_all_three_rows = 14
+
+[[workload]]
+name = "noop"
+kind = "control"
+family = "control"
+ops = 1
+description = "Startup/teardown control (blood_thread_enter/leave + bsqlite_abi_version vs sqlite3 init)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "6e0197971961e737fd1b941d2b19ce3cbed76c5c8d1ecaf84322763fc1f10be9"
+host_load_1m = 0.397
+max_load_gate = 0.5
+bsqlite_median_ms = 2.1378
+sqlite3_median_ms = 2.1007
+bsqlite_instructions = 334761
+sqlite3_instructions = 505641
+bsqlite_ipc = 0.449
+sqlite3_ipc = 0.599
+bsqlite_peak_rss_mib = 2.105
+sqlite3_peak_rss_mib = 2.16
+wall_ratio_sq_over_bsq = 0.9826
+insn_ratio_sq_over_bsq = 1.5105
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.9754
+paired_ci95_low = 0.8272
+paired_ci95_high = 1.0936
+verdict_reason = "Noisy"
+
+[[workload]]
+name = "mem_pk_scatter_1"
+kind = "read"
+family = "PK"
+ops = 200000
+description = "200,000 scattered 1-col PK lookups on 10k :memory: rows (prepared stmt)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "5021a265a5a157b6eb78b71560a475b0294059ae66ddc4cd35fa75ac980bb899"
+host_load_1m = 0.397
+max_load_gate = 0.5
+bsqlite_median_ms = 106.3302
+sqlite3_median_ms = 95.6522
+bsqlite_instructions = 745451217
+sqlite3_instructions = 608726042
+bsqlite_ipc = 2.278
+sqlite3_ipc = 1.938
+bsqlite_peak_rss_mib = 8.221
+sqlite3_peak_rss_mib = 4.469
+wall_ratio_sq_over_bsq = 0.8996
+insn_ratio_sq_over_bsq = 0.8166
+bsqlite_verdict = "Slower"
+paired_ratio_sq_over_bsq = 0.8795
+paired_ci95_low = 0.8311
+paired_ci95_high = 0.9434
+
+[[workload]]
+name = "mem_pk_adj_1"
+kind = "read"
+family = "PK"
+ops = 200000
+description = "200,000 adjacent 1-col PK lookups on 10k :memory: rows (prepared stmt)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "b2053b65f84cb01360f07afe44ff7c590164536b50e1b3d2ec1a42e43aeb2c93"
+host_load_1m = 0.397
+max_load_gate = 0.5
+bsqlite_median_ms = 76.7651
+sqlite3_median_ms = 89.7907
+bsqlite_instructions = 673481611
+sqlite3_instructions = 605894658
+bsqlite_ipc = 2.699
+sqlite3_ipc = 1.976
+bsqlite_peak_rss_mib = 8.25
+sqlite3_peak_rss_mib = 4.496
+wall_ratio_sq_over_bsq = 1.1697
+insn_ratio_sq_over_bsq = 0.8996
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.0705
+paired_ci95_low = 0.9486
+paired_ci95_high = 1.2549
+verdict_reason = "Noisy"
+
+[[workload]]
+name = "mem_pk_scatter_3"
+kind = "read"
+family = "PK"
+ops = 200000
+description = "200,000 scattered 3-col PK lookups on 10k :memory: rows (prepared stmt)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "196476aedb04a2b216fe25ddf4bbae87d4152815bd883dba4f0127c5d1a7f6c7"
+host_load_1m = 0.4707
+max_load_gate = 0.5
+bsqlite_median_ms = 98.2176
+sqlite3_median_ms = 102.3797
+bsqlite_instructions = 913808766
+sqlite3_instructions = 678336649
+bsqlite_ipc = 2.704
+sqlite3_ipc = 1.985
+bsqlite_peak_rss_mib = 8.264
+sqlite3_peak_rss_mib = 4.387
+wall_ratio_sq_over_bsq = 1.0424
+insn_ratio_sq_over_bsq = 0.7423
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.0837
+paired_ci95_low = 0.9376
+paired_ci95_high = 1.2641
+verdict_reason = "Noisy"
+
+[[workload]]
+name = "prep_pk_1"
+kind = "read"
+family = "PREPARE"
+ops = 80000
+description = "80,000 prepare+finalize cycles of SELECT val FROM items WHERE id = ?1 on :memory:"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "203300a993b740c319729b4c63175ea4663185fe32e6312f89352c9253cbbf78"
+host_load_1m = 0.5132
+max_load_gate = 2.0
+bsqlite_median_ms = 68.4111
+sqlite3_median_ms = 139.7322
+bsqlite_instructions = 575392458
+sqlite3_instructions = 903386005
+bsqlite_ipc = 2.526
+sqlite3_ipc = 2.241
+bsqlite_peak_rss_mib = 6.789
+sqlite3_peak_rss_mib = 3.469
+wall_ratio_sq_over_bsq = 2.0425
+insn_ratio_sq_over_bsq = 1.57
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.6452
+paired_ci95_low = 1.4997
+paired_ci95_high = 2.1743
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "img_pk_scatter_1"
+kind = "read"
+family = "PK"
+ops = 200000
+description = "200,000 scattered 1-col PK lookups on in-memory open_image / sqlite3_deserialize 10k DB"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "67ec1e3f5d7d760870eed9f5865ba2f1a8152d797cff4f33df1eb70b615a760e"
+host_load_1m = 0.5132
+max_load_gate = 2.0
+bsqlite_median_ms = 91.1896
+sqlite3_median_ms = 115.3219
+bsqlite_instructions = 702442925
+sqlite3_instructions = 653294559
+bsqlite_ipc = 2.274
+sqlite3_ipc = 1.695
+bsqlite_peak_rss_mib = 7.562
+sqlite3_peak_rss_mib = 5.184
+wall_ratio_sq_over_bsq = 1.2646
+insn_ratio_sq_over_bsq = 0.93
+bsqlite_verdict = "Faster"
+paired_ratio_sq_over_bsq = 1.2624
+paired_ci95_low = 1.2106
+paired_ci95_high = 1.3115
+
+[[workload]]
+name = "del_ro_count"
+kind = "read"
+family = "COUNT"
+ops = 5000
+description = "5,000x SELECT COUNT(*) FROM items on 100k DELETE-mode RO DB"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "19f15dd3465be7a91e4568d693ef4ee4d815cb90524c7cb7c98fd2681e25086e"
+host_load_1m = 0.5522
+max_load_gate = 2.0
+bsqlite_median_ms = 105.1948
+sqlite3_median_ms = 108.5729
+bsqlite_instructions = 386419787
+sqlite3_instructions = 498450953
+bsqlite_ipc = 2.486
+sqlite3_ipc = 2.028
+bsqlite_peak_rss_mib = 8.406
+sqlite3_peak_rss_mib = 5.012
+wall_ratio_sq_over_bsq = 1.0321
+insn_ratio_sq_over_bsq = 1.2899
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.1084
+paired_ci95_low = 0.8447
+paired_ci95_high = 1.2506
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "del_ro_sum"
+kind = "read"
+family = "SUM"
+ops = 40
+description = "40x SELECT SUM(val) FROM items on 100k DELETE-mode RO DB"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "bbef91708dbbc96f51a0c589b8c11dcdff3cc4838bbd5ff170b9341dd64760cd"
+host_load_1m = 0.5884
+max_load_gate = 2.0
+bsqlite_median_ms = 158.5759
+sqlite3_median_ms = 167.7198
+bsqlite_instructions = 1621850257
+sqlite3_instructions = 1770465956
+bsqlite_ipc = 4.104
+sqlite3_ipc = 3.052
+bsqlite_peak_rss_mib = 5.902
+sqlite3_peak_rss_mib = 5.023
+wall_ratio_sq_over_bsq = 1.0577
+insn_ratio_sq_over_bsq = 1.0916
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.0966
+paired_ci95_low = 1.0102
+paired_ci95_high = 1.6742
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "del_ro_filt_agg"
+kind = "read"
+family = "FILTERED_AGG"
+ops = 40
+description = "40x SELECT COUNT(*), SUM(val) FROM items WHERE kind=3 AND score>50 on 100k RO DB"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "3cd0037c95dc7c8242c0faf3e02d5e331199315803962069429c866110ed6834"
+host_load_1m = 0.6216
+max_load_gate = 2.0
+bsqlite_median_ms = 160.6529
+sqlite3_median_ms = 139.9374
+bsqlite_instructions = 1772568958
+sqlite3_instructions = 1347491668
+bsqlite_ipc = 3.483
+sqlite3_ipc = 2.738
+bsqlite_peak_rss_mib = 6.062
+sqlite3_peak_rss_mib = 5.023
+wall_ratio_sq_over_bsq = 0.8711
+insn_ratio_sq_over_bsq = 0.7602
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.841
+paired_ci95_low = 0.7417
+paired_ci95_high = 0.9542
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "del_ro_group_by"
+kind = "read"
+family = "GROUP_BY"
+ops = 10
+description = "10x SELECT kind, COUNT(*), SUM(val) FROM items GROUP BY kind (100 groups, 100k rows, temp_store=0)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "3863207c04bc8fb1d68640a89e2fab802e081e9ed63fb0f1ee70dbd86e0735db"
+host_load_1m = 0.6523
+max_load_gate = 2.0
+bsqlite_median_ms = 78.7121
+sqlite3_median_ms = 241.5424
+bsqlite_instructions = 760531176
+sqlite3_instructions = 2327633950
+bsqlite_ipc = 3.019
+sqlite3_ipc = 2.779
+bsqlite_peak_rss_mib = 6.074
+sqlite3_peak_rss_mib = 7.594
+wall_ratio_sq_over_bsq = 3.0687
+insn_ratio_sq_over_bsq = 3.0605
+bsqlite_verdict = "Faster"
+paired_ratio_sq_over_bsq = 3.1578
+paired_ci95_low = 2.9704
+paired_ci95_high = 3.6619
+
+[[workload]]
+name = "top10"
+kind = "read"
+family = "TOP_K"
+ops = 30
+description = "30x SELECT id, val FROM items WHERE kind=3 ORDER BY score DESC LIMIT 10 on 100k RO DB"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "c5d6a2b6f9634045a4bfd79b4a28c9362f1cb2bd751fd70286cdc96620f41c11"
+host_load_1m = 0.6523
+max_load_gate = 2.0
+bsqlite_median_ms = 119.2442
+sqlite3_median_ms = 120.3515
+bsqlite_instructions = 1166892671
+sqlite3_instructions = 1015330805
+bsqlite_ipc = 3.267
+sqlite3_ipc = 2.614
+bsqlite_peak_rss_mib = 6.164
+sqlite3_peak_rss_mib = 5.121
+wall_ratio_sq_over_bsq = 1.0093
+insn_ratio_sq_over_bsq = 0.8701
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.9677
+paired_ci95_low = 0.9137
+paired_ci95_high = 1.2088
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "order_by_10k"
+kind = "read"
+family = "FULL_SORT"
+ops = 30
+description = "30x SELECT id, val FROM items WHERE id <= 10000 ORDER BY score on 100k RO DB"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "cfbd45f26e2a8672bba8fcbdd2bfd8287fc3ab32a5aaa9c918c1e147cbf7b342"
+host_load_1m = 0.6807
+max_load_gate = 2.0
+bsqlite_median_ms = 89.7664
+sqlite3_median_ms = 82.4503
+bsqlite_instructions = 788991406
+sqlite3_instructions = 716740061
+bsqlite_ipc = 2.721
+sqlite3_ipc = 2.688
+bsqlite_peak_rss_mib = 7.709
+sqlite3_peak_rss_mib = 3.918
+wall_ratio_sq_over_bsq = 0.9185
+insn_ratio_sq_over_bsq = 0.9084
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.917
+paired_ci95_low = 0.6988
+paired_ci95_high = 1.1218
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "in_subq_100k"
+kind = "read"
+family = "IN_NOT_IN"
+ops = 20
+description = "20x SELECT COUNT(*) FROM items WHERE kind IN (SELECT k FROM keys) on 100k RO DB"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "b1a229f0351d0690343ac77ee9a616b5e56fca01dd91a04f1341bf82a39e0860"
+host_load_1m = 0.7065
+max_load_gate = 2.0
+bsqlite_median_ms = 78.3115
+sqlite3_median_ms = 129.7001
+bsqlite_instructions = 926045703
+sqlite3_instructions = 1306326231
+bsqlite_ipc = 3.984
+sqlite3_ipc = 2.878
+bsqlite_peak_rss_mib = 5.949
+sqlite3_peak_rss_mib = 5.031
+wall_ratio_sq_over_bsq = 1.6562
+insn_ratio_sq_over_bsq = 1.4106
+bsqlite_verdict = "Faster"
+paired_ratio_sq_over_bsq = 1.6963
+paired_ci95_low = 1.5392
+paired_ci95_high = 1.775
+
+[[workload]]
+name = "join_10k_1k"
+kind = "read"
+family = "JOIN"
+ops = 50
+description = "50x SELECT COUNT(*), SUM(a.val) FROM a JOIN b ON a.kind = b.k (10k x 1k)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "10aa07daf1129fc954bec281b914eaced1f4d58ea9f660c93e771f34db29c265"
+host_load_1m = 0.7065
+max_load_gate = 2.0
+bsqlite_median_ms = 82.0554
+sqlite3_median_ms = 88.4336
+bsqlite_instructions = 757875519
+sqlite3_instructions = 807792602
+bsqlite_ipc = 2.877
+sqlite3_ipc = 2.71
+bsqlite_peak_rss_mib = 6.199
+sqlite3_peak_rss_mib = 3.781
+wall_ratio_sq_over_bsq = 1.0777
+insn_ratio_sq_over_bsq = 1.0659
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.173
+paired_ci95_low = 1.0721
+paired_ci95_high = 1.2148
+verdict_reason = "Noisy"
+
+[[workload]]
+name = "indexed_eq_100"
+kind = "read"
+family = "INDEXED_EQ"
+ops = 2000
+description = "2,000x prepared secondary-index equality queries returning 100 rows each (200k rows total)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "40d19078c028a78c82be66c08e736647e7783fa9bc9cfe2ba7c7d350b5a01c04"
+host_load_1m = 0.7305
+max_load_gate = 2.0
+bsqlite_median_ms = 175.2946
+sqlite3_median_ms = 108.6899
+bsqlite_instructions = 921388632
+sqlite3_instructions = 448093685
+bsqlite_ipc = 1.724
+sqlite3_ipc = 1.431
+bsqlite_peak_rss_mib = 9.33
+sqlite3_peak_rss_mib = 6.105
+wall_ratio_sq_over_bsq = 0.62
+insn_ratio_sq_over_bsq = 0.4863
+bsqlite_verdict = "Slower"
+paired_ratio_sq_over_bsq = 0.6134
+paired_ci95_low = 0.5433
+paired_ci95_high = 0.6639
+
+[[workload]]
+name = "wal_ac_pk_scatter_1"
+kind = "read"
+family = "PK"
+ops = 40000
+description = "40,000 autocommit scattered 1-col PK lookups on 100k WAL DB (1 uncheckpointed frame)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "ed51becd8e6cb8cecec0889dd0e1f2d0e8b1f889d5430c901b66555834ab09fe"
+host_load_1m = 0.7524
+max_load_gate = 2.0
+bsqlite_median_ms = 132.0852
+sqlite3_median_ms = 137.612
+bsqlite_instructions = 407832355
+sqlite3_instructions = 166220926
+bsqlite_ipc = 1.797
+sqlite3_ipc = 0.91
+bsqlite_peak_rss_mib = 9.625
+sqlite3_peak_rss_mib = 6.59
+wall_ratio_sq_over_bsq = 1.0418
+insn_ratio_sq_over_bsq = 0.4076
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.9286
+paired_ci95_low = 0.85
+paired_ci95_high = 1.0204
+verdict_reason = "Noisy"
+
+[[workload]]
+name = "wal_tx_pk_scatter_1"
+kind = "read"
+family = "PK"
+ops = 200000
+description = "200,000 transactional scattered 1-col PK lookups on 100k WAL DB (1 uncheckpointed frame)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "e1412d9d4189fc1f948d80b66f2753e3f2ed661b6a5506e2f21f4531b36aa90e"
+host_load_1m = 0.7725
+max_load_gate = 2.0
+bsqlite_median_ms = 143.73
+sqlite3_median_ms = 116.0212
+bsqlite_instructions = 834331281
+sqlite3_instructions = 490642731
+bsqlite_ipc = 1.812
+sqlite3_ipc = 1.401
+bsqlite_peak_rss_mib = 9.781
+sqlite3_peak_rss_mib = 6.543
+wall_ratio_sq_over_bsq = 0.8072
+insn_ratio_sq_over_bsq = 0.5881
+bsqlite_verdict = "Slower"
+paired_ratio_sq_over_bsq = 0.7938
+paired_ci95_low = 0.7623
+paired_ci95_high = 0.8855
+
+[[workload]]
+name = "wal_tx_range100_sum"
+kind = "read"
+family = "RANGE_SUM"
+ops = 20000
+description = "20,000x SELECT SUM(val) FROM items WHERE id BETWEEN ?1 AND ?2 (width 100) on 100k WAL DB (cold pool)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "a1b82c5d8ec0f2171f615b9916ac3349d8f35714da4b3a99cf6f5dad4fab8486"
+host_load_1m = 0.7725
+max_load_gate = 2.0
+bsqlite_median_ms = 276.6565
+sqlite3_median_ms = 144.8136
+bsqlite_instructions = 1882088288
+sqlite3_instructions = 1119448363
+bsqlite_ipc = 2.788
+sqlite3_ipc = 2.415
+bsqlite_peak_rss_mib = 7.945
+sqlite3_peak_rss_mib = 6.426
+wall_ratio_sq_over_bsq = 0.5234
+insn_ratio_sq_over_bsq = 0.5948
+bsqlite_verdict = "Slower"
+paired_ratio_sq_over_bsq = 0.5122
+paired_ci95_low = 0.4524
+paired_ci95_high = 0.6005
+
+[[workload]]
+name = "wal_tx_range100_rows"
+kind = "read"
+family = "RANGE_ROWS"
+ops = 5000
+description = "5,000x SELECT id, val FROM items WHERE id BETWEEN ?1 AND ?2 (width 100, 500k rows) on 100k WAL DB (cold pool)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "22907e6ff802112b2f8f59a466b06741da7b26aece06085d52889859b8d3e55d"
+host_load_1m = 0.8081
+max_load_gate = 2.0
+bsqlite_median_ms = 178.8376
+sqlite3_median_ms = 67.1729
+bsqlite_instructions = 1691853778
+sqlite3_instructions = 389631263
+bsqlite_ipc = 3.081
+sqlite3_ipc = 2.435
+bsqlite_peak_rss_mib = 8.004
+sqlite3_peak_rss_mib = 6.684
+wall_ratio_sq_over_bsq = 0.3756
+insn_ratio_sq_over_bsq = 0.2303
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.3756
+paired_ci95_low = 0.3157
+paired_ci95_high = 0.4532
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "mem_ins50k_app"
+kind = "write"
+family = "APPEND_INSERT"
+ops = 50000
+description = "50,000 sequential INSERTs in BEGIN..COMMIT on :memory: + post-commit aggregate checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "2d16b36360563b5e7ad2e426c58ad6c91c65dc855b15b609e4dd1f772af8234f"
+host_load_1m = 0.8081
+max_load_gate = 2.0
+bsqlite_median_ms = 25.6628
+sqlite3_median_ms = 24.4344
+bsqlite_instructions = 262278579
+sqlite3_instructions = 212763837
+bsqlite_ipc = 3.416
+sqlite3_ipc = 2.893
+bsqlite_peak_rss_mib = 8.254
+sqlite3_peak_rss_mib = 4.012
+wall_ratio_sq_over_bsq = 0.9521
+insn_ratio_sq_over_bsq = 0.8112
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.9315
+paired_ci95_low = 0.8289
+paired_ci95_high = 0.9935
+verdict_reason = "Noisy"
+
+[[workload]]
+name = "mem_ins50k_rnd"
+kind = "write"
+family = "RANDOM_INSERT"
+ops = 50000
+description = "50,000 random-permutation INSERTs in BEGIN..COMMIT on :memory: + post-commit aggregate checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "cee039f1a8fc5f3ac7590898d378833e3a6f102fdb0ff5ec179df8adafea4637"
+host_load_1m = 0.8237
+max_load_gate = 2.0
+bsqlite_median_ms = 77.9921
+sqlite3_median_ms = 49.3023
+bsqlite_instructions = 480949377
+sqlite3_instructions = 276235718
+bsqlite_ipc = 2.052
+sqlite3_ipc = 1.789
+bsqlite_peak_rss_mib = 9.01
+sqlite3_peak_rss_mib = 4.668
+wall_ratio_sq_over_bsq = 0.6321
+insn_ratio_sq_over_bsq = 0.5744
+bsqlite_verdict = "Slower"
+paired_ratio_sq_over_bsq = 0.6443
+paired_ci95_low = 0.5933
+paired_ci95_high = 0.7009
+
+[[workload]]
+name = "wal_ins50k_app"
+kind = "write"
+family = "APPEND_INSERT"
+ops = 50000
+description = "50,000 sequential INSERTs in BEGIN..COMMIT on WAL DB (synchronous=NORMAL) + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "b3357eecb1cc9dacd79d727730fe3bb475ce07c69f3bf4b1995ce1443031996b"
+host_load_1m = 0.8237
+max_load_gate = 2.0
+bsqlite_median_ms = 65.4744
+sqlite3_median_ms = 67.0746
+bsqlite_instructions = 275206195
+sqlite3_instructions = 213677174
+bsqlite_ipc = 2.544
+sqlite3_ipc = 2.186
+bsqlite_peak_rss_mib = 7.742
+sqlite3_peak_rss_mib = 4.277
+wall_ratio_sq_over_bsq = 1.0244
+insn_ratio_sq_over_bsq = 0.7764
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.1174
+paired_ci95_low = 0.6725
+paired_ci95_high = 1.6271
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "wal_ins50k_rnd"
+kind = "write"
+family = "RANDOM_INSERT"
+ops = 50000
+description = "50,000 random-permutation INSERTs in BEGIN..COMMIT on WAL DB (synchronous=NORMAL) + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "5808570a2a4df832811f30ad66be6b927b47f50ab59d2b0aa92dfc680980afe6"
+host_load_1m = 0.8237
+max_load_gate = 2.0
+bsqlite_median_ms = 104.3901
+sqlite3_median_ms = 88.4891
+bsqlite_instructions = 494274483
+sqlite3_instructions = 277287831
+bsqlite_ipc = 1.918
+sqlite3_ipc = 1.623
+bsqlite_peak_rss_mib = 8.371
+sqlite3_peak_rss_mib = 4.781
+wall_ratio_sq_over_bsq = 0.8477
+insn_ratio_sq_over_bsq = 0.561
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.8475
+paired_ci95_low = 0.6762
+paired_ci95_high = 1.0208
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "wal_upd10k_plain"
+kind = "write"
+family = "PLAIN_UPDATE"
+ops = 10000
+description = "10,000 random PK UPDATE SET val=?2 in BEGIN..COMMIT on 20k WAL DB + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "0daf9397d9135f9e59dc4194bcd57420a4af12f058d6f216646082b796f3a920"
+host_load_1m = 0.8511
+max_load_gate = 2.0
+bsqlite_median_ms = 15.2801
+sqlite3_median_ms = 17.8639
+bsqlite_instructions = 88365896
+sqlite3_instructions = 60469806
+bsqlite_ipc = 3.235
+sqlite3_ipc = 2.282
+bsqlite_peak_rss_mib = 7.455
+sqlite3_peak_rss_mib = 3.852
+wall_ratio_sq_over_bsq = 1.1691
+insn_ratio_sq_over_bsq = 0.6843
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.1903
+paired_ci95_low = 1.0451
+paired_ci95_high = 1.3832
+verdict_reason = "Noisy"
+
+[[workload]]
+name = "wal_upd10k_add"
+kind = "write"
+family = "ARITH_UPDATE"
+ops = 10000
+description = "10,000 random PK UPDATE SET val=val+1 in BEGIN..COMMIT on 20k WAL DB + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "f184870cf98c34386ffaa4aae9ec8f45a77d703378f8a5d214da287255b66de7"
+host_load_1m = 0.8511
+max_load_gate = 2.0
+bsqlite_median_ms = 15.0287
+sqlite3_median_ms = 19.9924
+bsqlite_instructions = 64959360
+sqlite3_instructions = 55530294
+bsqlite_ipc = 2.664
+sqlite3_ipc = 2.075
+bsqlite_peak_rss_mib = 7.543
+sqlite3_peak_rss_mib = 3.824
+wall_ratio_sq_over_bsq = 1.3303
+insn_ratio_sq_over_bsq = 0.8548
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.3149
+paired_ci95_low = 1.0582
+paired_ci95_high = 1.5598
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "wal_del10k"
+kind = "write"
+family = "DELETE"
+ops = 10000
+description = "10,000 random PK DELETEs in BEGIN..COMMIT from 20k WAL DB + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "d933cd2b0c7bfe3edce116266426b3a1c799675cd2674e7c4ca5b194f8ce653c"
+host_load_1m = 0.8511
+max_load_gate = 2.0
+bsqlite_median_ms = 21.7815
+sqlite3_median_ms = 22.6003
+bsqlite_instructions = 76269675
+sqlite3_instructions = 37159713
+bsqlite_ipc = 2.085
+sqlite3_ipc = 1.45
+bsqlite_peak_rss_mib = 7.824
+sqlite3_peak_rss_mib = 3.785
+wall_ratio_sq_over_bsq = 1.0376
+insn_ratio_sq_over_bsq = 0.4872
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.0261
+paired_ci95_low = 0.8414
+paired_ci95_high = 1.3578
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "wal_ac_ins1k"
+kind = "write"
+family = "WAL_AUTOCOMMIT_INSERT"
+ops = 1020
+description = "1,020 WAL autocommit INSERTs (synchronous=NORMAL, wal_autocheckpoint=0) + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "4640a06f7ec5a03f70b44f2631bc9fe6a7c05ffd7d402f058b440a0134863f78"
+host_load_1m = 0.8379
+max_load_gate = 2.0
+bsqlite_median_ms = 41.031
+sqlite3_median_ms = 37.8131
+bsqlite_instructions = 28052409
+sqlite3_instructions = 11885272
+bsqlite_ipc = 1.025
+sqlite3_ipc = 0.964
+bsqlite_peak_rss_mib = 6.426
+sqlite3_peak_rss_mib = 3.633
+wall_ratio_sq_over_bsq = 0.9216
+insn_ratio_sq_over_bsq = 0.4237
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.9941
+paired_ci95_low = 0.7442
+paired_ci95_high = 1.3577
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "wal_ac_ins1k_sync_off"
+kind = "write"
+family = "WAL_AUTOCOMMIT_INSERT"
+ops = 1020
+description = "1,020 WAL autocommit INSERTs (synchronous=OFF, wal_autocheckpoint=0) + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "a7ebb3d0dccc59f2b8db088444ebab7d8223bc71a61e78859bf8820c827988ff"
+host_load_1m = 0.8379
+max_load_gate = 2.0
+bsqlite_median_ms = 41.066
+sqlite3_median_ms = 26.3463
+bsqlite_instructions = 28052002
+sqlite3_instructions = 11880679
+bsqlite_ipc = 0.979
+sqlite3_ipc = 1.035
+bsqlite_peak_rss_mib = 6.434
+sqlite3_peak_rss_mib = 3.676
+wall_ratio_sq_over_bsq = 0.6416
+insn_ratio_sq_over_bsq = 0.4235
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.6276
+paired_ci95_low = 0.5527
+paired_ci95_high = 0.7653
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "wal_ac_ins1k_excl"
+kind = "write"
+family = "WAL_AUTOCOMMIT_INSERT"
+ops = 1020
+description = "1,020 WAL autocommit INSERTs (synchronous=NORMAL, locking_mode=EXCLUSIVE) + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "e614f9560d935446cd9d9018811416d10bf918b28092b0f4ac7f1d7453fce218"
+host_load_1m = 0.8511
+max_load_gate = 2.0
+bsqlite_median_ms = 36.2665
+sqlite3_median_ms = 30.5813
+bsqlite_instructions = 22819150
+sqlite3_instructions = 10228586
+bsqlite_ipc = 1.011
+sqlite3_ipc = 0.994
+bsqlite_peak_rss_mib = 6.484
+sqlite3_peak_rss_mib = 3.43
+wall_ratio_sq_over_bsq = 0.8432
+insn_ratio_sq_over_bsq = 0.4482
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.903
+paired_ci95_low = 0.7306
+paired_ci95_high = 1.0503
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "vacuum_delete_40k"
+kind = "write"
+family = "VACUUM"
+ops = 20000
+description = "VACUUM MAIN on 40k->20k DB after 50% DELETE (DELETE mode, synchronous=NORMAL) + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "9a6f7c45f14cfe3d6f1038b4a0a260856fd40e2467e6eacfd8af1e9c20a25e6c"
+host_load_1m = 0.8511
+max_load_gate = 2.0
+bsqlite_median_ms = 29.494
+sqlite3_median_ms = 30.0047
+bsqlite_instructions = 39790139
+sqlite3_instructions = 36436814
+bsqlite_ipc = 1.969
+sqlite3_ipc = 1.5
+bsqlite_peak_rss_mib = 11.193
+sqlite3_peak_rss_mib = 8.402
+wall_ratio_sq_over_bsq = 1.0173
+insn_ratio_sq_over_bsq = 0.9157
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.9341
+paired_ci95_low = 0.868
+paired_ci95_high = 1.1425
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "create_index_50k"
+kind = "write"
+family = "CREATE_INDEX"
+ops = 50000
+description = "CREATE INDEX idx_score ON items(score) on 50k rows + sqlite_master & range checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "839b21868b9eb33704dd16135836f8c8421c59d874e03eebc4c62a9459a909ec"
+host_load_1m = 0.8633
+max_load_gate = 2.0
+bsqlite_median_ms = 33.9178
+sqlite3_median_ms = 30.6948
+bsqlite_instructions = 214135786
+sqlite3_instructions = 164710887
+bsqlite_ipc = 3.457
+sqlite3_ipc = 2.632
+bsqlite_peak_rss_mib = 8.129
+sqlite3_peak_rss_mib = 5.902
+wall_ratio_sq_over_bsq = 0.905
+insn_ratio_sq_over_bsq = 0.7692
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 0.9618
+paired_ci95_low = 0.7807
+paired_ci95_high = 1.1096
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "upd_20k_spilled"
+kind = "write"
+family = "SPILLED_UPDATE"
+ops = 20000
+description = "Single-statement UPDATE w SET val = val + 7 across 20k rows (WAL, spills 64 KiB spool) + checksum"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "fb4584a428b57df10b274a92053d340d04323ce91222593a2b6121869f329d69"
+host_load_1m = 0.8511
+max_load_gate = 2.0
+bsqlite_median_ms = 13.8194
+sqlite3_median_ms = 26.1237
+bsqlite_instructions = 39114647
+sqlite3_instructions = 47743486
+bsqlite_ipc = 2.685
+sqlite3_ipc = 2.468
+bsqlite_peak_rss_mib = 7.535
+sqlite3_peak_rss_mib = 3.555
+wall_ratio_sq_over_bsq = 1.8904
+insn_ratio_sq_over_bsq = 1.2206
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.596
+paired_ci95_low = 0.993
+paired_ci95_high = 2.6347
+verdict_reason = "Bimodal"
+
+[[workload]]
+name = "aa_control_del_ro_sum"
+kind = "control"
+family = "control"
+ops = 40
+description = "A/A null control: bsqlite vs bsqlite on del_ro_sum (10 ABBA rounds)"
+runs = 10
+warmup = 3
+order = "abba"
+verify_mode = "exact-blake3"
+parity_ok = true
+stdout_blake3 = "bbef91708dbbc96f51a0c589b8c11dcdff3cc4838bbd5ff170b9341dd64760cd"
+host_load_1m = 0.8633
+max_load_gate = 2.0
+bsqlite_median_ms = 108.4384
+sqlite3_median_ms = 112.1181
+bsqlite_instructions = 1621849894
+sqlite3_instructions = 1621849871
+bsqlite_ipc = 4.907
+sqlite3_ipc = 4.719
+bsqlite_peak_rss_mib = 5.955
+sqlite3_peak_rss_mib = 5.91
+wall_ratio_sq_over_bsq = 1.0339
+insn_ratio_sq_over_bsq = 1.0
+bsqlite_verdict = "Inconclusive"
+paired_ratio_sq_over_bsq = 1.0046
+paired_ci95_low = 0.9603
+paired_ci95_high = 1.1102
+verdict_reason = "OverlappingCi"

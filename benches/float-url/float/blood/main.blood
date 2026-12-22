@@ -1,0 +1,139 @@
+namespace float_bench
+
+@overflow(wrap)
+priv fn parse_all(data: [u8]) -> (u64, u64, u64, u64) {
+    let n: u64 = data.len()
+    let at: u64 = 0
+    let count: u64 = 0
+    let errs: u64 = 0
+    let xsum: u64 = 0
+    let wsum: u64 = 0
+    while at < n {
+        let nl: u64 = std.bytes.find_byte(data, at, n, 10)
+        if nl > at {
+            let end: u64 = if data[nl - 1] == 13 { nl - 1 } else { nl }
+            if end > at {
+                try {
+                    let v: f64 = std.num.parse_f64_bytes(data[at..end])?
+                    let bits: u64 = v.to_bits()
+                    xsum = xsum ^ bits
+                    wsum = wsum + bits
+                    count = count + 1
+                } catch {
+                    std.Malformed { .. } => {
+                        errs = errs + 1
+                    }
+                }
+            }
+        }
+        at = if nl == n { n } else { nl + 1 }
+    }
+    (count, xsum, wsum, errs)
+}
+
+@overflow(wrap)
+pub fn run_opts(path: str, parse_only: bool, iters: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let raw: std.bytes.Bytes = std.bytes.Bytes.new()
+    try {
+        std.sys.Fs.read_into(path, mut raw)?
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            std.sys.Stdio.eprintln("float_bench: $p: $kind")
+            return 1
+        }
+    }
+    let t0: u64 = if parse_only { std.perf.now_ns() } else { 0u64 }
+    let tot_count: u64 = 0u64
+    let tot_xsum: u64 = 0u64
+    let tot_wsum: u64 = 0u64
+    let tot_errs: u64 = 0u64
+    let it: u64 = 0u64
+    while it < iters {
+        let (count, xsum, wsum, errs) = parse_all(raw)
+        tot_count = tot_count + count
+        tot_xsum = tot_xsum ^ xsum
+        tot_wsum = tot_wsum + wsum
+        tot_errs = tot_errs + errs
+        it = it + 1u64
+    }
+    let dt_ns: u64 = if parse_only { std.perf.now_ns().saturating_sub(t0) } else { 0u64 }
+    if tot_errs != 0 {
+        std.sys.Stdio.eprintln("float_bench: $tot_errs parse errors")
+        return 1
+    }
+    if parse_only {
+        let tot_bytes: u64 = raw.len() * iters
+        let ns_per: f64 = if tot_count > 0u64 { dt_ns.to_f64() / tot_count.to_f64() } else { 0.0 }
+        let mb_per_s: f64 = if dt_ns > 0u64 { (tot_bytes.to_f64() / dt_ns.to_f64()) * 1000.0 } else { 0.0 }
+        let msg: str = "parse_only iters=$iters floats=$tot_count bytes=$tot_bytes elapsed_ns=$dt_ns ns_per_float="
+        msg.push_f64(ns_per, 3u8)
+        msg.push(" mb_per_s=")
+        msg.push_f64(mb_per_s, 2u8)
+        std.sys.Stdio.eprintln(msg)
+    }
+    let xs: str = std.text.fmt_hex_u64(tot_xsum, 16)
+    let ws: str = std.text.fmt_hex_u64(tot_wsum, 16)
+    let out: str = "count=$tot_count xor=$xs sum=$ws\n"
+    try {
+        std.sys.Stdio.write_out(out)?
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            std.sys.Stdio.eprintln("float_bench: $p: $kind")
+            return 1
+        }
+    }
+    0
+}
+
+pub fn run(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    run_opts(path, false, 1u64)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let parse_only: bool = false
+        let iters: u64 = 1u64
+        let has_path: bool = false
+        let path: str = ""
+        let i: u64 = 0u64
+        while std.sys.Env.arg(i) is .Some(a) {
+            if a == "--parse-only" {
+                parse_only = true
+                i = i + 1u64
+            } else if a == "--iters" {
+                let .Some(v) = std.sys.Env.arg(i + 1u64) else {
+                    std.sys.Stdio.eprintln("usage: float_bench [--parse-only] [--iters N] <file>")
+                    return 2
+                }
+                let parsed: u64 = std.num.parse_u64(v) catch {
+                    std.Malformed { .. } => {
+                        std.sys.Stdio.eprintln("error: invalid --iters: $v")
+                        return 2
+                    },
+                    std.Overflow { .. } => {
+                        std.sys.Stdio.eprintln("error: --iters out of range: $v")
+                        return 2
+                    },
+                }
+                if parsed == 0u64 {
+                    std.sys.Stdio.eprintln("error: --iters must be >= 1")
+                    return 2
+                }
+                iters = parsed
+                i = i + 2u64
+            } else if !has_path {
+                path = a
+                has_path = true
+                i = i + 1u64
+            } else {
+                std.sys.Stdio.eprintln("usage: float_bench [--parse-only] [--iters N] <file>")
+                return 2
+            }
+        }
+        if !has_path {
+            std.sys.Stdio.eprintln("usage: float_bench [--parse-only] [--iters N] <file>")
+            return 2
+        }
+        run_opts(path, parse_only, iters)
+    }
+}

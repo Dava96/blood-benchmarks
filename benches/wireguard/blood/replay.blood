@@ -1,0 +1,58 @@
+/// RFC 6479 sliding replay-window filter with 64-bit packet counters.
+///
+/// Uses a 32-word ring of 64-bit bitmaps (2048 bits total; 1984 guaranteed
+/// out-of-order window behind `last`). Call `check` before AEAD authentication
+/// and `update` only after the tag verifies so forged packets never mutate state.
+namespace wireguard
+
+const REPLAY_BLOCK_BITS: u64 = 64
+const REPLAY_BLOCK_SHIFT: u64 = 6
+const REPLAY_BIT_MASK: u64 = 63
+const REPLAY_RING_BLOCKS: u64 = 32
+const REPLAY_RING_MASK: u64 = 31
+
+/// Maximum accepted distance behind the highest authenticated counter.
+pub const REPLAY_WINDOW_SIZE: u64 = (REPLAY_RING_BLOCKS - 1) * REPLAY_BLOCK_BITS
+
+pub struct ReplayFilter {
+    last: u64
+    ring: [u64; 32]
+}
+
+pub fn ReplayFilter.new() -> ReplayFilter {
+    ReplayFilter { last: 0, ring: [0u64; 32] }
+}
+
+pub fn ReplayFilter.reset(mut f: ReplayFilter) {
+    f.last = 0
+    for i in 0..REPLAY_RING_BLOCKS {
+        f.ring[i] = 0
+    }
+}
+
+/// Returns `true` if `counter` is below `limit`, inside the sliding window, and unseen.
+pub fn ReplayFilter.check(f: ReplayFilter, counter: u64, limit: u64) -> bool {
+    if counter >= limit { return false }
+    if counter > f.last { return true }
+    if f.last - counter > REPLAY_WINDOW_SIZE { return false }
+    let idx: u64 = (counter >> REPLAY_BLOCK_SHIFT) & REPLAY_RING_MASK
+    let bit: u64 = 1u64 << (counter & REPLAY_BIT_MASK)
+    (f.ring[idx] & bit) == 0
+}
+
+/// Records `counter` as received. Caller must have confirmed `check` and AEAD tag validity.
+pub fn ReplayFilter.update(mut f: ReplayFilter, counter: u64) {
+    if counter > f.last {
+        let cur_block: u64 = counter >> REPLAY_BLOCK_SHIFT
+        let top_block: u64 = f.last >> REPLAY_BLOCK_SHIFT
+        let diff: u64 = cur_block - top_block
+        let clear_n: u64 = if diff > REPLAY_RING_BLOCKS { REPLAY_RING_BLOCKS } else { diff }
+        for i in 1..(clear_n + 1) {
+            f.ring[top_block.wrapping_add(i) & REPLAY_RING_MASK] = 0
+        }
+        f.last = counter
+    }
+    let idx: u64 = (counter >> REPLAY_BLOCK_SHIFT) & REPLAY_RING_MASK
+    let bit: u64 = 1u64 << (counter & REPLAY_BIT_MASK)
+    f.ring[idx] = f.ring[idx] | bit
+}

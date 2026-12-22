@@ -1,0 +1,237 @@
+/// CLI entrypoint for `bsvg`: zero-unsafe SVG 1.1 CPU renderer.
+/// Usage:
+///   bsvg <input.svg> <output.png|ppm|raw> [--width W] [--height H]
+///        [--png-level 0..9] [--no-filter] [--bg COLOR] [--perf]
+///   bsvg <input.svg> --bench N [--width W] [--height H] [--bg COLOR]
+namespace bsvg
+
+const HEX_LOWER: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+
+fn hex_of_32(digest: [u8; 32]) -> str {
+    let b = std.bytes.Bytes.with_capacity(64)
+    for i in 0..32 {
+        let v = digest[i].to_u64()
+        b.push_byte(HEX_LOWER[v >> 4])
+        b.push_byte(HEX_LOWER[v & 15])
+    }
+    std.bytes.Bytes.to_str(b) ?? ""
+}
+
+fn parse_u64_opt(s: str) -> Option<u64> {
+    try { .Some(std.num.parse_u64(s)?) } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+fn ends_with_ci(s: str, suf: str) -> bool {
+    if s.len() < suf.len() { return false }
+    let off = s.len() - suf.len()
+    for i in 0..suf.len() {
+        let c = s.byte(off + i)
+        let lc = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if lc != suf.byte(i) { return false }
+    }
+    true
+}
+
+fn ns_to_ms_str(ns: u64) -> str {
+    let whole = ns / 1_000_000
+    let frac = (ns % 1_000_000) / 10_000
+    if frac < 10 { "${whole}.0${frac}" } else { "${whole}.${frac}" }
+}
+
+fn usage() -> str {
+    "usage: bsvg <input.svg> <output.png|ppm|raw> [--width W] [--height H] [--bench N] [--png-level 0..9] [--no-filter] [--bg COLOR] [--perf]"
+}
+
+struct CliOpts {
+    in_path: str,
+    out_path: str,
+    req_w: u64,
+    req_h: u64,
+    bench_n: u64,
+    png_level: u8,
+    use_sub: bool,
+    show_perf: bool,
+    bg_premul: u32,
+    help: bool,
+}
+
+fn parse_cli(args: [str]) -> Result<CliOpts, str> {
+    let opts = CliOpts {
+        in_path: "",
+        out_path: "",
+        req_w: 0,
+        req_h: 0,
+        bench_n: 0,
+        png_level: 1,
+        use_sub: true,
+        show_perf: false,
+        bg_premul: 0,
+        help: false,
+    }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "-h" || a == "--help" {
+            opts.help = true
+            return .Ok(move opts)
+        } else if (a == "--width" || a == "-w") && i + 1 < args.len() {
+            let .Some(v) = parse_u64_opt(args[i + 1]) else { return .Err("invalid --width") }
+            opts.req_w = v
+            i += 2
+        } else if (a == "--height" || a == "-H") && i + 1 < args.len() {
+            let .Some(v) = parse_u64_opt(args[i + 1]) else { return .Err("invalid --height") }
+            opts.req_h = v
+            i += 2
+        } else if a == "--bench" && i + 1 < args.len() {
+            let .Some(v) = parse_u64_opt(args[i + 1]) else { return .Err("invalid --bench") }
+            opts.bench_n = v
+            i += 2
+        } else if a == "--png-level" && i + 1 < args.len() {
+            let .Some(v) = parse_u64_opt(args[i + 1]) else { return .Err("invalid --png-level") }
+            if v > 9 { return .Err("--png-level must be 0..9") }
+            opts.png_level = v.to_u8()
+            i += 2
+        } else if a == "--no-filter" {
+            opts.use_sub = false
+            i += 1
+        } else if a == "--perf" {
+            opts.show_perf = true
+            i += 1
+        } else if a == "--bg" && i + 1 < args.len() {
+            let bs = args[i + 1]
+            let .Some(c) = parse_color(bs, Span { start: 0, end: bs.len() }) else {
+                return .Err("invalid --bg color")
+            }
+            opts.bg_premul = pack_premul_rgba(c)
+            i += 2
+        } else if opts.in_path.len() == 0 {
+            opts.in_path = a.clone()
+            i += 1
+        } else if opts.out_path.len() == 0 {
+            opts.out_path = a.clone()
+            i += 1
+        } else {
+            return .Err("unexpected argument '${a}'")
+        }
+    }
+    if opts.in_path.len() == 0 || (opts.out_path.len() == 0 && opts.bench_n == 0) {
+        return .Err(usage())
+    }
+    .Ok(move opts)
+}
+
+fn write_file_direct(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        std.sys.Stdio.eprintln(usage())
+        return 2
+    }
+    let opts = match parse_cli(args.view_of()) {
+        .Ok(o) => o
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("bsvg: ${msg}")
+            return 2
+        }
+    }
+    if opts.help {
+        std.sys.Stdio.eprintln(usage())
+        return 0
+    }
+
+    let t_read0 = std.sys.Clock.now()
+    let data = try { std.sys.Fs.read(opts.in_path)? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bsvg: failed to read '${opts.in_path}'")
+            return 1
+        }
+    }
+    let t_read1 = std.sys.Clock.now()
+
+    let ctx = svg_context_new()
+    let vp = match probe_svg_viewport(data.view_of(), opts.req_w, opts.req_h, mut ctx.attrs) {
+        .Ok(v) => v
+        .Err(e) => {
+            std.sys.Stdio.eprintln("bsvg: ${svg_error_message(e)}")
+            return 1
+        }
+    }
+    let canvas = match canvas_try_new(vp.width, vp.height) {
+        .Ok(c) => c
+        .Err(e) => {
+            std.sys.Stdio.eprintln("bsvg: ${svg_error_message(e)}")
+            return 1
+        }
+    }
+
+    if opts.bench_n > 0 {
+        let t0 = std.sys.Clock.now()
+        for iter in 0..opts.bench_n {
+            let need_clear = iter > 0 || opts.bg_premul != 0
+            render_svg_into(data.view_of(), vp, opts.bg_premul, need_clear, mut canvas, mut ctx)
+        }
+        let t1 = std.sys.Clock.now()
+        let rgba_buf: Vec<u8> = Vec.with_capacity_u8(vp.width * vp.height * 4)
+        canvas_to_rgba8(canvas, mut rgba_buf)
+        let digest = hex_of_32(std.hash.blake3(rgba_buf.view_of()))
+        let total_ns = if t1 >= t0 { t1 - t0 } else { 0 }
+        let per_ns = total_ns / opts.bench_n
+        std.sys.Stdio.eprintln(
+            "bench=${opts.bench_n} size=${vp.width}x${vp.height} total=${ns_to_ms_str(total_ns)}ms avg=${ns_to_ms_str(per_ns)}ms fills=${ctx.stats.fills} strokes=${ctx.stats.strokes} blake3=${digest}"
+        )
+        if opts.out_path.len() == 0 { return 0 }
+    } else {
+        render_svg_into(data.view_of(), vp, opts.bg_premul, opts.bg_premul != 0, mut canvas, mut ctx)
+    }
+    let t_ren1 = std.sys.Clock.now()
+
+    let encoded: Vec<u8> = if ends_with_ci(opts.out_path, ".ppm") {
+        encode_ppm(canvas)
+    } else if ends_with_ci(opts.out_path, ".raw") {
+        let raw_buf: Vec<u8> = Vec.with_capacity_u8(vp.width * vp.height * 4)
+        canvas_to_rgba8(canvas, mut raw_buf)
+        raw_buf
+    } else {
+        match encode_png(canvas, opts.png_level, opts.use_sub) {
+            .Ok(b) => b
+            .Err(e) => {
+                std.sys.Stdio.eprintln("bsvg: ${svg_error_message(e)}")
+                return 1
+            }
+        }
+    }
+    let t_enc1 = std.sys.Clock.now()
+
+    try { write_file_direct(opts.out_path, encoded.view_of())? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bsvg: failed to write '${opts.out_path}'")
+            return 1
+        }
+    }
+    let t_wr1 = std.sys.Clock.now()
+
+    if opts.show_perf {
+        let r_ns = if t_read1 >= t_read0 { t_read1 - t_read0 } else { 0 }
+        let ren_ns = if t_ren1 >= t_read1 { t_ren1 - t_read1 } else { 0 }
+        let enc_ns = if t_enc1 >= t_ren1 { t_enc1 - t_ren1 } else { 0 }
+        let wr_ns = if t_wr1 >= t_enc1 { t_wr1 - t_enc1 } else { 0 }
+        std.sys.Stdio.eprintln(
+            "Reading: ${ns_to_ms_str(r_ns)}ms\nRendering: ${ns_to_ms_str(ren_ns)}ms\nEncoding: ${ns_to_ms_str(enc_ns)}ms\nWriting: ${ns_to_ms_str(wr_ns)}ms\nSize: ${vp.width}x${vp.height} fills=${ctx.stats.fills} strokes=${ctx.stats.strokes}"
+        )
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_cli()
+    }
+}

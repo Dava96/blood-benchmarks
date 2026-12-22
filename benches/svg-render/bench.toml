@@ -1,0 +1,135 @@
+[benchmark]
+name = "svg-render"
+description = "Self-contained, zero-unsafe SVG 1.1 CPU renderer (bsvg) with exact analytic anti-aliased rasterizer, competing against resvg"
+tier = "idiomatic-safe"
+unsafe = false
+ffi = false
+status = "NEEDS_RERUN"
+needs_quiet_rerun = true
+scope_caveat = true
+blood_version = "0.0.12"
+cpu_target = "x86-64-v3"
+headline_metric = "l6_png_and_pure_render_directional_with_bytes_and_error"
+withdrawn_headline = "Unqualified 2.7x (2.65x tiger-1024 L1 PNG) highlight is withdrawn: tiger-1024 L1 writes +43.4% more PNG bytes (386,146 vs 269,211 B), and even L6 at 1.76x writes +24.0% more PNG bytes (333,838 vs 269,211 B). Both end-to-end L6 and pure parse+render are directional only pending a locked, quiet, matched-timer/ISA rerun on v0.0.13."
+parity_mode = "gated-pixel-mae-rmse-psnr+blake3"
+parity_note = "bbench runs with --no-verify because PNGs are written to disk and stdout is empty (0 bytes); image parity is gated exclusively by data/verify_parity.py with per-scene premultiplied PSNR and <=4-diff thresholds. Note: thresholds in verify_parity.py were fitted ~1.5-2 dB / ~1.5 percentage points below the verified bsvg vs resvg 0.51.0 baselines. On icons-grid, 10.09% of pixels differ by > 4/255 (max diff 104/255)."
+
+[environment]
+cpu_target = "x86-64-v3"
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+blood_overflow_checks = "default-on-with-7-wrap-opt-outs"
+blood_overflow_wrap_functions = [
+    "blood/src/raster.blood:accum_row_seg",
+    "blood/src/raster.blood:coverage_u32",
+    "blood/src/raster.blood:scale_premul",
+    "blood/src/raster.blood:blend_over_inv",
+    "blood/src/raster.blood:blend_over_inv_8",
+    "blood/src/raster.blood:blend_over",
+    "blood/src/png.blood:sub_u8x4",
+]
+blood_bounds_checks = true
+blood_zmm_instructions = 0
+resvg_version = "0.51.0"
+resvg_source = "https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-linux-x86_64.tar.gz"
+resvg_tarball_sha256 = "e2a3e1fd663fe4d1bb9569b8080dd86115194a47cdf3462c98bdcb2f1c453bb8"
+resvg_cpu_note = "ISA mismatch (NEEDS_RERUN): upstream prebuilt Linux x86-64 baseline release binary (0 AVX2 / 0 AVX-512 instructions; cargo unavailable on host to rebuild with -C target-cpu=x86-64-v3) vs bsvg compiled for x86-64-v3 (AVX2/BMI2, explicit std.simd.i32x8/u32x8; default overflow checks ON except 7 @overflow(wrap) kernels; bounds checks ON). No baseline x86-64 bsvg control was run in v0.0.12. Queued for matched-ISA rerun on v0.0.13."
+resvg_overflow_checks = false
+resvg_threading = "single-threaded"
+host_clang = "Ubuntu clang version 18.1.3 (1ubuntu1)"
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, 31.3 GiB RAM, Linux 7.0.0-linux-vm x86_64)"
+harness = "bbench 0.1.0"
+pmu_counters = "available (kernel.perf_event_paranoid=1)"
+allocators = "Blood default (libc.so.6) vs Rust default (glibc malloc)"
+pure_render_note = "Timer & allocation mismatch (NEEDS_RERUN): bsvg --bench N (e.g. N=25 on tiger-1024, 12 on tiger-2048/icons-grid, 8 on curves-stress) reports a warm in-process arithmetic mean over N iterations reusing scratch buffers, with file read, svg_context_new(), probe_svg_viewport(), and canvas_try_new() all executed outside the Clock.now() timer (iter 0 also skips clearing the zeroed canvas when bg_premul == 0). resvg --perf reports the 7-run median of fresh cold single-shot processes (XML Parsing + SVG Parsing + Rendering). Pure-render figures exist only as summary values in results/v0.0.12/svg-render.json (no raw per-run samples). Queued for matched-timer rerun on v0.0.13."
+png_encoder_note = "PNG save is 68.0-72.3% of resvg total time on tiger-1024, tiger-2048, and icons-grid (40.8% on curves-stress). bsvg uses a fixed Sub filter whereas resvg uses adaptive filtering (Sub/Up/Avg/Paeth). On tiger-1024, default --png-level 1 writes +43.4% more bytes (386,146 vs 269,211 B; unqualified 2.7x highlight withdrawn), and --png-level 6 writes +24.0% more bytes (333,838 vs 269,211 B) at 1.76x. Across all 4 scenes, L6 writes +16.5% to +27.8% more bytes on 3/4 scenes (-4.6% on curves-stress), and L1 writes +7.6% to +47.6% more bytes."
+
+[build.blood]
+dir = "blood"
+entry = "bsvg.main"
+deps = []
+variants = [
+    { name = "bsvg-release", flags = ["--release"], output = "out/bsvg-release" },
+    { name = "bsvg-thinlto", flags = ["--release", "--lto=thin"], output = "out/bsvg-thinlto" },
+]
+
+[data]
+setup = [
+    "sh data/fetch.sh data/generated",
+    "python3 data/gen.py data/generated",
+]
+assets = [
+    { file = "data/generated/tiger.svg", source = "Wikimedia Commons Ghostscript_Tiger.svg (viewBox 0 0 900 900)", sha256 = "5211e169283f43ab8ad7ea7998d917d5fbb3c568ac85c1a0217e86792822684d" },
+    { file = "data/generated/tiger-style.svg", source = "W3C SVGWeb tiger.svg (inline style parity check)", sha256 = "e14dab6b4811a6a12abf9aefe69b5e4d5e8af43f9e1cc2dc22416eebf87ed0c7" },
+    { file = "data/generated/icons-grid.svg", source = "deterministic data/gen.py (400 icons, 1024x1024)" },
+    { file = "data/generated/curves-stress.svg", source = "deterministic data/gen.py (5,000 cubic paths, 1024x1024)" },
+]
+
+[verify]
+blood_load = "blood --db out/db-svg-render load blood --all-errors"
+blood_check = "blood --db out/db-svg-render check --all-errors"
+blood_lint = "blood --db out/db-svg-render lint --dead --entry bsvg.main"
+blood_test = "blood --db out/db-svg-render test"
+blood_test_scrub = "BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 blood --db out/db-svg-render test --release"
+scrub_env = { BLOOD_RT_SCRUB = "1", BLOOD_RT_NOCACHE = "1" }
+parity_script = "python3 data/verify_parity.py --scene <scene> <blood.png> <resvg.png>"
+parity_thresholds = { tiger-1024 = { min_premul_psnr_db = 39.5, min_premul_le4_pct = 94.5 }, tiger-2048 = { min_premul_psnr_db = 40.5, min_premul_le4_pct = 96.5 }, icons-grid = { min_premul_psnr_db = 38.0, min_premul_le4_pct = 88.5 }, curves-stress = { min_premul_psnr_db = 47.5, min_premul_le4_pct = 99.0 }, tiger-style = { min_premul_psnr_db = 36.5, min_premul_le4_pct = 93.0 } }
+
+[bench]
+order = "abba"
+locked = false
+max_load = 2.0
+hw_counters = true
+stdout_verify = false
+baseline = "bsvg-release"
+verdict_note = "All 4 scenes ran unlocked (locked = false, --max-load 2.0, load_1m 0.26-0.425). bsvg-release (L1) was passed as the bbench baseline rather than resvg: resvg vs bsvg-release is Inconclusive (Bimodal) on tiger-1024, icons-grid, and curves-stress, and Slower on tiger-2048. There is no direct bbench paired verdict for bsvg-thinlto-l6 vs resvg in v0.0.12."
+
+[limits]
+max_canvas_dim = 32768
+max_canvas_bytes = 268435456
+max_idat_chunk_bytes = 1048576
+max_use_depth = 16
+max_element_visits = 1000000
+
+[[workloads]]
+name = "tiger-1024"
+kind = "real"
+input = "data/generated/tiger.svg"
+width = 1024
+height = 1024
+runs = 12
+warmup = 3
+description = "Ghostscript Tiger (240 paths, 227 fills, 78 strokes) rendered to 1024x1024 RGBA8 PNG"
+
+[[workloads]]
+name = "tiger-2048"
+kind = "real"
+input = "data/generated/tiger.svg"
+width = 2048
+height = 2048
+runs = 12
+warmup = 3
+description = "Ghostscript Tiger rendered to 2048x2048 RGBA8 PNG (4x pixels)"
+
+[[workloads]]
+name = "icons-grid"
+kind = "synthetic"
+input = "data/generated/icons-grid.svg"
+width = 1024
+height = 1024
+runs = 12
+warmup = 3
+description = "20x20 grid (400 icons, 1,051 fills, 1,250 strokes) exercising arcs, rounded rects, transforms, caps/joins, inline style, named colors, opacity, and linear gradients"
+
+[[workloads]]
+name = "curves-stress"
+kind = "synthetic"
+input = "data/generated/curves-stress.svg"
+width = 1024
+height = 1024
+runs = 8
+warmup = 2
+description = "5,000 overlapping translucent cubic Bezier paths (alternating evenodd/nonzero) at 1024x1024"

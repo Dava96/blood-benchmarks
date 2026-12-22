@@ -1,0 +1,125 @@
+/// Benchmark driver for `pkg/image` (PNG, JPEG, WebP VP8/VP8L, GIF).
+/// Modes: `dec`, `dec_fresh`, `enc_png`, `enc_jpg85`, `enc_jpg420_85`, `enc_webp`, `enc_gif`
+/// Usage: `imgbench MODE ITERS DUMP_PATH FILE`
+/// For decode modes, writes raw RGBA8 bytes to DUMP_PATH (when != "-") on iter 0 for exact maxd/PSNR parity,
+/// and prints `ok w=... h=... bytes=... fnv=...` to stdout (for lossy modes `maxd`/`PSNR` are checked out-of-band).
+namespace imgbench
+
+@overflow(wrap)
+fn fnv1a_bytes(xs: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    let i: u64 = 0u64
+    while i < xs.len() {
+        h ^= xs[i].to_u64()
+        h *= 1099511628211u64
+        i += 1u64
+    }
+    h
+}
+
+fn hex_u64(v: u64) -> str {
+    let digits: [u8] = b"0123456789abcdef"
+    let out: Vec<u8> = Vec.with_capacity_u8(16u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        out.push(digits[(v >> ((15u64 - i) * 4u64)) & 15u64])
+        i += 1u64
+    }
+    try { std.text.from_utf8(out)? } catch { _ => "0000000000000000" }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 4u64 {
+        std.sys.Stdio.eprintln("usage: imgbench MODE ITERS DUMP_PATH FILE")
+        return 1u8
+    }
+    let mode = args[0]
+    let iters = try { std.num.parse_u64(args[1])? } catch { _ => return 1u8 }
+    let dump = args[2]
+    let path = args[3]
+    let data: Vec<u8> = try { std.sys.Fs.read(path)? } catch { _ => return 2u8 }
+    let caps = image.Caps.default()
+
+    if mode == "dec" || mode == "dec_lossy" || mode == "dec_fresh" {
+        let out: Vec<u8> = if mode == "dec_fresh" { Vec.new<u8>() } else { Vec.filled<u8>(67_108_864u64, 1u8) }
+        let w: u32 = 0u32
+        let h: u32 = 0u32
+        let nbytes: u64 = 0u64
+        let digest: u64 = 0u64
+        for it: u64 in 0u64..iters {
+            if mode == "dec_fresh" {
+                let img = try { image.decode(data.view_of(), caps)? } catch { _ => return 3u8 }
+                w = img.w; h = img.h; nbytes = img.pixels.len()
+                if it == 0u64 {
+                    digest = fnv1a_bytes(img.pixels.view_of())
+                    if dump != "-" {
+                        let _ = try { std.sys.Fs.write(dump, img.pixels)? } catch { _ => return 5u8 }
+                    }
+                }
+            } else {
+                out.clear()
+                let hdr = try { image.decode_into(data.view_of(), caps, mut out)? } catch { _ => return 3u8 }
+                w = hdr.w; h = hdr.h; nbytes = out.len()
+                if it == 0u64 {
+                    if mode == "dec" { digest = fnv1a_bytes(out.view_of()) }
+                    if dump != "-" {
+                        let _ = try { std.sys.Fs.write(dump, out.clone())? } catch { _ => return 5u8 }
+                    }
+                }
+            }
+        }
+        let line: str = if mode == "dec_lossy" {
+            "ok w=${w} h=${h} bytes=${nbytes}\n"
+        } else {
+            "ok w=${w} h=${h} bytes=${nbytes} fnv=${hex_u64(digest)}\n"
+        }
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    // Encode modes: read raw .rgba (8-byte u32le w, h + w*h*4 RGBA8) when provided so neither
+    // driver pays PNG decoding inside the benchmarked process; fall back to decoding otherwise.
+    let img: image.Image = if data.len() >= 8u64 {
+        let rw: u32 = std.bytes.load_u32_le(data.view_of(), 0u64)
+        let rh: u32 = std.bytes.load_u32_le(data.view_of(), 4u64)
+        let want: u64 = rw.to_u64() * rh.to_u64() * 4u64 + 8u64
+        if rw > 0u32 && rh > 0u32 && want == data.len() {
+            let pix: Vec<u8> = Vec.with_capacity_u8(data.len() - 8u64)
+            pix.push_bytes(data.view_of()[8u64..data.len()])
+            image.Image { w: rw, h: rh, pixels: pix }
+        } else {
+            try { image.decode(data.view_of(), caps)? } catch { _ => return 3u8 }
+        }
+    } else {
+        try { image.decode(data.view_of(), caps)? } catch { _ => return 3u8 }
+    }
+    let out_len: u64 = 0u64
+    for it: u64 in 0u64..iters {
+        let enc: Vec<u8> = if mode == "enc_png" {
+            try { image.png.encode(img)? } catch { _ => return 4u8 }
+        } else if mode == "enc_jpg85" {
+            try { image.jpeg.encode(img, 85u32)? } catch { _ => return 4u8 }
+        } else if mode == "enc_jpg420_85" {
+            try { image.jpeg.encode_420(img, 85u32)? } catch { _ => return 4u8 }
+        } else if mode == "enc_webp" {
+            try { image.webp_encode(img)? } catch { _ => return 4u8 }
+        } else if mode == "enc_gif" {
+            try { image.gif_encode(img)? } catch { _ => return 4u8 }
+        } else {
+            return 1u8
+        }
+        out_len = enc.len()
+        if it == 0u64 && dump != "-" {
+            let _ = try { std.sys.Fs.write(dump, enc)? } catch { _ => return 5u8 }
+        }
+    }
+    std.sys.Stdio.eprintln("mode=${mode} w=${img.w} h=${img.h} out=${out_len}")
+    let line: str = "ok w=${img.w} h=${img.h}\n"
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { run() }
+}

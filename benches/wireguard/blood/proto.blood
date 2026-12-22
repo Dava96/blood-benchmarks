@@ -1,0 +1,512 @@
+/// WireGuard protocol constants, error types, BLAKE2s (RFC 7693), HMAC-BLAKE2s,
+/// KDF1/2/3, TAI64N encoding, and deterministic sans-I/O service interfaces.
+///
+/// Zero `unsafe`. Reuses `std.crypto` for X25519, ChaCha20-Poly1305, and `ct_eq`;
+/// BLAKE2s is implemented here because Blood 0.0.12 `std.crypto`/`std.hash` omits it.
+namespace wireguard
+
+pub const MSG_HANDSHAKE_INIT: u8 = 1
+pub const MSG_HANDSHAKE_RESP: u8 = 2
+pub const MSG_COOKIE_REPLY: u8 = 3
+pub const MSG_TRANSPORT: u8 = 4
+
+pub const HANDSHAKE_INIT_LEN: u64 = 148
+pub const HANDSHAKE_RESP_LEN: u64 = 92
+pub const TRANSPORT_HEADER_LEN: u64 = 16
+pub const AEAD_TAG_LEN: u64 = 16
+pub const TRANSPORT_OVERHEAD: u64 = 32
+
+pub const KEY_LEN: u64 = 32
+pub const MAC_LEN: u64 = 16
+pub const TAI64N_LEN: u64 = 12
+pub const BLAKE2S_BLOCK_LEN: u64 = 64
+
+/// WireGuard §6.1 timer & rekey constants (nanoseconds for time values).
+pub const NS_PER_SEC: u64 = 1000000000
+pub const REKEY_AFTER_MESSAGES: u64 = 1u64 << 60
+pub const REJECT_AFTER_MESSAGES: u64 = std.u64.MAX - (1u64 << 13)
+pub const REKEY_AFTER_TIME_NS: u64 = 120 * NS_PER_SEC
+pub const REJECT_AFTER_TIME_NS: u64 = 180 * NS_PER_SEC
+pub const REKEY_ATTEMPT_TIME_NS: u64 = 90 * NS_PER_SEC
+pub const REKEY_TIMEOUT_NS: u64 = 5 * NS_PER_SEC
+pub const KEEPALIVE_TIMEOUT_NS: u64 = 10 * NS_PER_SEC
+
+/// TAI64 epoch offset matching wireguard-go (`2^62 + 10`).
+pub const TAI64_BASE: u64 = 0x400000000000000a
+
+pub const CONSTRUCTION: [u8; 37] = b"Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s"
+pub const IDENTIFIER: [u8; 34] = b"WireGuard v1 zx2c4 Jason@zx2c4.com"
+pub const LABEL_MAC1: [u8; 8] = b"mac1----"
+
+@derive(Copy, Eq, Show)
+pub enum WgError {
+    RngFailed
+    LowOrderKey
+    BadPacket
+    BadMac
+    BadTag
+    UnknownPeer
+    ReplayedTimestamp
+    BadHandshakeState
+    WrongReceiverIndex
+    NoSession
+    SessionExpired
+    ReplayedPacket
+    InputTooLong
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic services (clock, entropy, packet I/O)
+// ---------------------------------------------------------------------------
+
+pub service Clock {
+    fn now_ns() -> u64;
+    fn wall_unix_sec() -> u64;
+    fn wall_unix_ns() -> u32;
+}
+
+pub service Rng {
+    fn key_32() -> [u8; 32] fails { WgError };
+    fn index_u32() -> u32 fails { WgError };
+}
+
+pub service PacketIo {
+    fn send(peer_id: u32, packet: [u8]) fails { WgError };
+    fn recv(mut out: std.bytes.Bytes) -> Option<u32> fails { WgError };
+}
+
+pub layer SystemClock: Clock needs { std.sys.Clock } {
+    fn now_ns() -> u64 { std.sys.Clock.now() }
+    fn wall_unix_sec() -> u64 {
+        let w: i64 = std.time.wall_ns()
+        if w <= 0 { 0 } else { (w / 1000000000).to_u64() }
+    }
+    fn wall_unix_ns() -> u32 {
+        let w: i64 = std.time.wall_ns()
+        if w <= 0 { 0 } else { (w % 1000000000).to_u32() }
+    }
+}
+
+pub layer SystemRng: Rng needs { std.sys.Random } {
+    fn key_32() -> [u8; 32] fails { WgError } {
+        let v: Vec<u8> = try { std.sys.Random.bytes(32)? } catch { std.os.Errno { .. } => fail .RngFailed }
+        let raw = std.bytes.Bytes.from_vec(move v)
+        defer raw.zeroize()
+        if raw.len() != 32 { fail .RngFailed }
+        let out: [u8; 32] = [0u8; 32]
+        let _ = std.slice.copy_bytes(mut out, raw)
+        out
+    }
+    fn index_u32() -> u32 fails { WgError } {
+        let v: Vec<u8> = try { std.sys.Random.bytes(4)? } catch { std.os.Errno { .. } => fail .RngFailed }
+        if v.len() != 4 { fail .RngFailed }
+        std.bytes.load_u32_le(v, 0)
+    }
+}
+
+@derive(Copy)
+pub struct SimClockState {
+    pub mono_ns: u64
+    pub unix_sec: u64
+    pub unix_ns: u32
+}
+
+pub layer SimClock(move st: std.sync.Shared<std.sync.Mutex<SimClockState>>): Clock {
+    fn now_ns() -> u64 {
+        std.sync.Shared.with_mutex<SimClockState, u64>(st, |mut s: SimClockState| -> u64 { s.mono_ns })
+    }
+    fn wall_unix_sec() -> u64 {
+        std.sync.Shared.with_mutex<SimClockState, u64>(st, |mut s: SimClockState| -> u64 { s.unix_sec })
+    }
+    fn wall_unix_ns() -> u32 {
+        std.sync.Shared.with_mutex<SimClockState, u32>(st, |mut s: SimClockState| -> u32 { s.unix_ns })
+    }
+}
+
+/// Stateless constant clock layer for zero-overhead benchmarks.
+pub layer FixedClock(move mono_ns: u64, move unix_sec: u64, move unix_ns: u32): Clock {
+    fn now_ns() -> u64 { mono_ns }
+    fn wall_unix_sec() -> u64 { unix_sec }
+    fn wall_unix_ns() -> u32 { unix_ns }
+}
+
+pub struct SimRngState {
+    pub keys: [[u8; 32]; 4]
+    pub key_pos: u64
+    pub key_len: u64
+    pub ids: [u32; 4]
+    pub id_pos: u64
+    pub id_len: u64
+    pub seed: u64
+}
+
+pub fn SimRngState.new(k0: [u8; 32], k1: [u8; 32], id0: u32, id1: u32) -> SimRngState {
+    let z: [u8; 32] = [0u8; 32]
+    SimRngState {
+        keys: [k0, k1, z, z],
+        key_pos: 0,
+        key_len: 2,
+        ids: [id0, id1, 0, 0],
+        id_pos: 0,
+        id_len: 2,
+        seed: 0x243f6a8885a308d3,
+    }
+}
+
+pub layer SimRng(move st: std.sync.Shared<std.sync.Mutex<SimRngState>>): Rng {
+    fn key_32() -> [u8; 32] {
+        std.sync.Shared.with_mutex<SimRngState, [u8; 32]>(st, |mut s: SimRngState| -> [u8; 32] {
+            if s.key_pos < s.key_len {
+                let k: [u8; 32] = s.keys[s.key_pos]
+                s.key_pos += 1
+                k
+            } else {
+                let out: [u8; 32] = [0u8; 32]
+                for i in 0..4 {
+                    s.seed = s.seed.wrapping_add(0x9e3779b97f4a7c15)
+                    let w: u64 = std.rand.splitmix_mix(s.seed)
+                    std.bytes.store_u64_le_slice(mut out, i * 8, w)
+                }
+                out
+            }
+        })
+    }
+    fn index_u32() -> u32 {
+        std.sync.Shared.with_mutex<SimRngState, u32>(st, |mut s: SimRngState| -> u32 {
+            if s.id_pos < s.id_len {
+                let id: u32 = s.ids[s.id_pos]
+                s.id_pos += 1
+                id
+            } else {
+                s.seed = s.seed.wrapping_add(0x9e3779b97f4a7c15)
+                std.rand.splitmix_mix(s.seed).to_u32()
+            }
+        })
+    }
+}
+
+pub struct QueuedPacket {
+    pub peer_id: u32
+    pub data: Vec<u8>
+}
+
+pub struct LoopbackQueue {
+    pub packets: Vec<QueuedPacket>
+    pub head: u64
+}
+
+pub fn LoopbackQueue.new() -> LoopbackQueue {
+    LoopbackQueue { packets: Vec.new<QueuedPacket>(), head: 0 }
+}
+
+pub layer QueueIo(move st: std.sync.Shared<std.sync.Mutex<LoopbackQueue>>): PacketIo {
+    fn send(peer_id: u32, packet: [u8]) {
+        let v: Vec<u8> = Vec.with_capacity<u8>(packet.len())
+        v.push_bytes(packet)
+        let _ = std.sync.Shared.with_mutex<LoopbackQueue, u8>(st, |mut q: LoopbackQueue| -> u8 {
+            q.packets.push(QueuedPacket { peer_id, data: v })
+            0
+        })
+    }
+    fn recv(mut out: std.bytes.Bytes) -> Option<u32> {
+        let got: Option<QueuedPacket> = std.sync.Shared.with_mutex<LoopbackQueue, Option<QueuedPacket>>(
+            st,
+            |mut q: LoopbackQueue| -> Option<QueuedPacket> {
+                if q.head >= q.packets.len() {
+                    .None
+                } else {
+                    try {
+                        let pkt: QueuedPacket = Vec.replace<QueuedPacket>(
+                            mut q.packets,
+                            q.head,
+                            QueuedPacket { peer_id: 0, data: Vec.new<u8>() },
+                        )?
+                        q.head += 1
+                        if q.head == q.packets.len() {
+                            q.packets.clear()
+                            q.head = 0
+                        }
+                        .Some(pkt)
+                    } catch {
+                        std.NotFound {} => .None
+                    }
+                }
+            },
+        )
+        if got is .Some(pkt) {
+            out.clear()
+            out.push_bytes(pkt.data)
+            .Some(pkt.peer_id)
+        } else {
+            .None
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TAI64N helpers
+// ---------------------------------------------------------------------------
+
+pub fn encode_tai64n(unix_sec: u64, unix_ns: u32) -> [u8; 12] {
+    let out: [u8; 12] = [0u8; 12]
+    let secs: u64 = TAI64_BASE.wrapping_add(unix_sec)
+    std.bytes.store_u64_be_slice(mut out, 0, secs)
+    std.bytes.store_u32_be_slice(mut out, 8, unix_ns)
+    out
+}
+
+/// Returns `true` iff 12-byte big-endian TAI64N timestamp `a` is strictly after `b`.
+pub fn tai64n_after(a: [u8; 12], b: [u8; 12]) -> bool {
+    for i in 0..12 {
+        if a[i] != b[i] { return a[i] > b[i] }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// BLAKE2s (RFC 7693) — keyed & unkeyed, 1..=32 byte digest
+// ---------------------------------------------------------------------------
+
+const BLAKE2S_IV: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+]
+
+const BLAKE2S_SIGMA: [u8; 160] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+    11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4,
+    7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8,
+    9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13,
+    2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9,
+    12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11,
+    13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10,
+    6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5,
+    10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0,
+]
+
+pub struct Blake2s {
+    h: [u8; 32]
+    t0: u32
+    t1: u32
+    buf: [u8; 64]
+    buflen: u64
+    out_len: u64
+}
+
+/// Wipes a 16-word scratch array with opaque zero stores and masked read-backs to prevent DSE.
+fn b2s_wipe_words(mut w: [u32; 16]) {
+    for i in 0..16 { w[i] = 0u32.black_box() }
+    let seen: u32 = 0
+    for i in 0..16 { seen = seen | w[i.black_box() & 15] }
+    let _kept: u32 = seen.black_box()
+}
+
+@overflow(wrap)
+fn b2s_g(mut v: [u32; 16], a: u64, b: u64, c: u64, d: u64, x: u32, y: u32) {
+    v[a] = v[a] + v[b] + x
+    v[d] = (v[d] ^ v[a]).rotate_right(16)
+    v[c] = v[c] + v[d]
+    v[b] = (v[b] ^ v[c]).rotate_right(12)
+    v[a] = v[a] + v[b] + y
+    v[d] = (v[d] ^ v[a]).rotate_right(8)
+    v[c] = v[c] + v[d]
+    v[b] = (v[b] ^ v[c]).rotate_right(7)
+}
+
+@overflow(wrap)
+fn b2s_compress(mut st: Blake2s, last: bool) {
+    let v: [u32; 16] = [0u32; 16]
+    let m: [u32; 16] = [0u32; 16]
+    for i in 0..8 {
+        v[i] = std.bytes.load_u32_le(st.h, i * 4)
+        v[i + 8] = BLAKE2S_IV[i]
+    }
+    v[12] = v[12] ^ st.t0
+    v[13] = v[13] ^ st.t1
+    if last { v[14] = v[14] ^ 0xffffffff }
+    for i in 0..16 {
+        m[i] = std.bytes.load_u32_le(st.buf, i * 4)
+    }
+    for r in 0..10 {
+        let base: u64 = r * 16
+        b2s_g(mut v, 0, 4, 8, 12, m[BLAKE2S_SIGMA[base + 0].to_u64()], m[BLAKE2S_SIGMA[base + 1].to_u64()])
+        b2s_g(mut v, 1, 5, 9, 13, m[BLAKE2S_SIGMA[base + 2].to_u64()], m[BLAKE2S_SIGMA[base + 3].to_u64()])
+        b2s_g(mut v, 2, 6, 10, 14, m[BLAKE2S_SIGMA[base + 4].to_u64()], m[BLAKE2S_SIGMA[base + 5].to_u64()])
+        b2s_g(mut v, 3, 7, 11, 15, m[BLAKE2S_SIGMA[base + 6].to_u64()], m[BLAKE2S_SIGMA[base + 7].to_u64()])
+        b2s_g(mut v, 0, 5, 10, 15, m[BLAKE2S_SIGMA[base + 8].to_u64()], m[BLAKE2S_SIGMA[base + 9].to_u64()])
+        b2s_g(mut v, 1, 6, 11, 12, m[BLAKE2S_SIGMA[base + 10].to_u64()], m[BLAKE2S_SIGMA[base + 11].to_u64()])
+        b2s_g(mut v, 2, 7, 8, 13, m[BLAKE2S_SIGMA[base + 12].to_u64()], m[BLAKE2S_SIGMA[base + 13].to_u64()])
+        b2s_g(mut v, 3, 4, 9, 14, m[BLAKE2S_SIGMA[base + 14].to_u64()], m[BLAKE2S_SIGMA[base + 15].to_u64()])
+    }
+    for i in 0..8 {
+        let hi: u32 = std.bytes.load_u32_le(st.h, i * 4) ^ v[i] ^ v[i + 8]
+        std.bytes.store_u32_le_slice(mut st.h, i * 4, hi)
+    }
+    b2s_wipe_words(mut v)
+    b2s_wipe_words(mut m)
+}
+
+fn b2s_inc_counter(mut st: Blake2s, inc: u32) {
+    let next: u32 = st.t0.wrapping_add(inc)
+    if next < st.t0 { st.t1 = st.t1.wrapping_add(1) }
+    st.t0 = next
+}
+
+pub fn Blake2s.new(out_len: u64, key: [u8]) -> Blake2s requires out_len >= 1 && out_len <= 32 && key.len() <= 32 {
+    let h: [u8; 32] = [0u8; 32]
+    let h0: u32 = BLAKE2S_IV[0] ^ 0x01010000 ^ (key.len().to_u32() << 8) ^ out_len.to_u32()
+    std.bytes.store_u32_le_slice(mut h, 0, h0)
+    for i in 1..8 {
+        std.bytes.store_u32_le_slice(mut h, i * 4, BLAKE2S_IV[i])
+    }
+    let buf: [u8; 64] = [0u8; 64]
+    let buflen: u64 = 0
+    if key.len() > 0 {
+        for i in 0..key.len() { buf[i] = key[i] }
+        buflen = BLAKE2S_BLOCK_LEN
+    }
+    Blake2s { h, t0: 0, t1: 0, buf, buflen, out_len }
+}
+
+/// Wipes BLAKE2s chaining state, input block buffer, and counters in place.
+pub fn Blake2s.wipe(mut st: Blake2s) {
+    std.mem.volatile_zero(mut st.h)
+    std.mem.volatile_zero(mut st.buf)
+    st.t0 = 0
+    st.t1 = 0
+    st.buflen = 0
+}
+
+pub fn Blake2s.update(mut st: Blake2s, data: [u8]) {
+    let at: u64 = 0
+    while at < data.len() {
+        if st.buflen == BLAKE2S_BLOCK_LEN {
+            b2s_inc_counter(mut st, 64)
+            b2s_compress(mut st, false)
+            st.buflen = 0
+        }
+        let space: u64 = BLAKE2S_BLOCK_LEN - st.buflen
+        let rem: u64 = data.len() - at
+        let take: u64 = if rem < space { rem } else { space }
+        for i in 0..take {
+            st.buf[st.buflen + i] = data[at + i]
+        }
+        st.buflen += take
+        at += take
+    }
+}
+
+pub fn Blake2s.finish_into(mut st: Blake2s, mut out: [u8]) requires out.len() >= st.out_len {
+    b2s_inc_counter(mut st, st.buflen.to_u32())
+    for i in st.buflen..BLAKE2S_BLOCK_LEN {
+        st.buf[i] = 0
+    }
+    b2s_compress(mut st, true)
+    for i in 0..st.out_len {
+        out[i] = st.h[i]
+    }
+    st.wipe()
+}
+
+pub fn blake2s_256(data: [u8]) -> [u8; 32] {
+    let st = Blake2s.new(32, b"")
+    st.update(data)
+    let out: [u8; 32] = [0u8; 32]
+    st.finish_into(mut out)
+    out
+}
+
+pub fn blake2s_256_pair(a: [u8], b: [u8]) -> [u8; 32] {
+    let st = Blake2s.new(32, b"")
+    st.update(a)
+    st.update(b)
+    let out: [u8; 32] = [0u8; 32]
+    st.finish_into(mut out)
+    out
+}
+
+pub fn blake2s_128_mac(key: [u8], data: [u8]) -> [u8; 16] requires key.len() <= 32 {
+    let st = Blake2s.new(16, key)
+    st.update(data)
+    let out: [u8; 16] = [0u8; 16]
+    st.finish_into(mut out)
+    out
+}
+
+// ---------------------------------------------------------------------------
+// HMAC-BLAKE2s and WireGuard KDF1 / KDF2 / KDF3
+// ---------------------------------------------------------------------------
+
+pub fn hmac_blake2s(key: [u8], a: [u8], b: [u8]) -> [u8; 32] {
+    let kblock: [u8; 64] = [0u8; 64]
+    if key.len() > BLAKE2S_BLOCK_LEN {
+        let kh: [u8; 32] = blake2s_256(key)
+        for i in 0..32 { kblock[i] = kh[i] }
+        std.mem.volatile_zero(mut kh)
+    } else {
+        for i in 0..key.len() { kblock[i] = key[i] }
+    }
+    let pad: [u8; 64] = [0u8; 64]
+    for i in 0..64 { pad[i] = kblock[i] ^ 0x36 }
+    let inner = Blake2s.new(32, b"")
+    inner.update(pad)
+    inner.update(a)
+    inner.update(b)
+    let inner_hash: [u8; 32] = [0u8; 32]
+    inner.finish_into(mut inner_hash)
+
+    for i in 0..64 { pad[i] = kblock[i] ^ 0x5c }
+    let outer = Blake2s.new(32, b"")
+    outer.update(pad)
+    outer.update(inner_hash)
+    let out: [u8; 32] = [0u8; 32]
+    outer.finish_into(mut out)
+
+    std.mem.volatile_zero(mut kblock)
+    std.mem.volatile_zero(mut pad)
+    std.mem.volatile_zero(mut inner_hash)
+    out
+}
+
+pub fn kdf1(key: [u8; 32], input: [u8]) -> [u8; 32] {
+    let t0: [u8; 32] = hmac_blake2s(key, input, b"")
+    let t1: [u8; 32] = hmac_blake2s(t0, b"\x01", b"")
+    std.mem.volatile_zero(mut t0)
+    t1
+}
+
+pub fn kdf2(key: [u8; 32], input: [u8]) -> ([u8; 32], [u8; 32]) {
+    let t0: [u8; 32] = hmac_blake2s(key, input, b"")
+    let t1: [u8; 32] = hmac_blake2s(t0, b"\x01", b"")
+    let t2: [u8; 32] = hmac_blake2s(t0, t1, b"\x02")
+    std.mem.volatile_zero(mut t0)
+    (t1, t2)
+}
+
+pub fn kdf3(key: [u8; 32], input: [u8]) -> ([u8; 32], [u8; 32], [u8; 32]) {
+    let t0: [u8; 32] = hmac_blake2s(key, input, b"")
+    let t1: [u8; 32] = hmac_blake2s(t0, b"\x01", b"")
+    let t2: [u8; 32] = hmac_blake2s(t0, t1, b"\x02")
+    let t3: [u8; 32] = hmac_blake2s(t0, t2, b"\x03")
+    std.mem.volatile_zero(mut t0)
+    (t1, t2, t3)
+}
+
+pub fn wg_nonce(counter: u64) -> [u8; 12] {
+    let n: [u8; 12] = [0u8; 12]
+    std.bytes.store_u64_le_slice(mut n, 4, counter)
+    n
+}
+
+pub fn copy_key(src: [u8]) -> [u8; 32] requires src.len() >= 32 {
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..32 { out[i] = src[i] }
+    out
+}
+
+pub fn copy_16(src: [u8]) -> [u8; 16] requires src.len() >= 16 {
+    let out: [u8; 16] = [0u8; 16]
+    for i in 0..16 { out[i] = src[i] }
+    out
+}

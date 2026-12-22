@@ -1,0 +1,177 @@
+name = "wasm-opt"
+description = "WebAssembly 1.0/2.0 binary decoder, validator, custom-section stripper, and core optimizer (bwasmopt)"
+tier = "idiomatic-safe-zero-unsafe"
+blood_version = "0.0.12"
+cpu_target = "x86-64-v3"
+zero_unsafe = true
+comparison_note = "Binaryen wasm-opt-matched compares a streaming byte peephole vs full IR pipeline (not identical pass internals or equal byte reduction: on bwasmopt_self.wasm, bwasmopt -O2 saves 484 B vs 8,639 B for wasm-opt matched). v0.0.12 headline withdrawn pending quiet v0.0.13 rerun."
+
+[build.blood_release]
+workdir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db ../out/db-wasm-opt build --release bwasmopt.main -o ../out/bwasmopt-release"
+binary = "out/bwasmopt-release"
+lto = "off"
+overflow_checks = "default"
+
+[build.blood_thinlto]
+workdir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db ../out/db-wasm-opt build --release --lto=thin bwasmopt.main -o ../out/bwasmopt-thinlto"
+binary = "out/bwasmopt-thinlto"
+lto = "thin"
+overflow_checks = "default"
+
+[build.blood_wasm32]
+workdir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db ../out/db-wasm-opt build --release --target wasm32 bwasmopt.wasm_self_check -o ../data/generated/bwasmopt_self.wasm"
+binary = "data/generated/bwasmopt_self.wasm"
+
+[data]
+# Real compiled modules (primary):
+#   - clang_real.wasm: generated C kernels compiled with clang --target=wasm32 -O2 -g
+#   - bwasmopt_self.wasm: bwasmopt's own core pipeline compiled with blood --target wasm32
+# Synthetic microbenchmarks (secondary, from data/gen.py):
+#   - bench_{medium,large,xl}.wasm: seeded with 1/3 dead functions + nops + foldable i32.const chains + padded .debug_info custom sections
+setup = [
+  "python3 data/gen.py data/generated",
+  "python3 data/gen_c.py > data/generated/real_kernels.c",
+  "clang --target=wasm32 -nostdlib -O2 -g -Wl,--no-entry -Wl,--export=dispatch -Wl,--allow-undefined data/generated/real_kernels.c -o data/generated/clang_real.wasm",
+]
+
+[rivals]
+wasm_tools = "wasm-tools 1.264.0 (Rust, wasmparser)"
+wasm_opt = "wasm-opt version 134 (C++, Binaryen)"
+
+[bench]
+runs = 8
+warmup = 2
+order = "abba"
+max_load = 2.0
+hw_counters = true
+
+# ---------------------------------------------------------------------------
+# Primary workloads: real compiled modules
+# ---------------------------------------------------------------------------
+
+[[bench.suite]]
+name = "validate_clang"
+workload_kind = "real"
+input = "data/generated/clang_real.wasm"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release validate data/generated/clang_real.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto validate data/generated/clang_real.wasm" },
+  { name = "wasm-tools-1t", cmd = "env RAYON_NUM_THREADS=1 wasm-tools validate --features=wasm2 data/generated/clang_real.wasm" },
+  { name = "wasm-tools-mt", cmd = "wasm-tools validate --features=wasm2 data/generated/clang_real.wasm" },
+]
+
+[[bench.suite]]
+name = "validate_self"
+workload_kind = "real"
+input = "data/generated/bwasmopt_self.wasm"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release validate data/generated/bwasmopt_self.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto validate data/generated/bwasmopt_self.wasm" },
+  { name = "wasm-tools-1t", cmd = "env RAYON_NUM_THREADS=1 wasm-tools validate --features=wasm2 data/generated/bwasmopt_self.wasm" },
+  { name = "wasm-tools-mt", cmd = "wasm-tools validate --features=wasm2 data/generated/bwasmopt_self.wasm" },
+]
+
+[[bench.suite]]
+name = "strip_clang"
+workload_kind = "real"
+input = "data/generated/clang_real.wasm"
+parity = "byte-exact output vs wasm-tools strip --all"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release strip data/generated/clang_real.wasm -o out/sc_bw.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto strip data/generated/clang_real.wasm -o out/sc_bwt.wasm" },
+  { name = "wasm-tools-strip", cmd = "wasm-tools strip --all data/generated/clang_real.wasm -o out/sc_wt.wasm" },
+]
+
+[[bench.suite]]
+name = "opt_clang"
+workload_kind = "real"
+input = "data/generated/clang_real.wasm"
+note = "streaming byte peephole vs full IR pipeline, similar output size (-O1/-O2/-O3/-Os/-Oz alias the Wave 0 core pass pipeline)"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release -O2 data/generated/clang_real.wasm -o out/oc_bw.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto -O2 data/generated/clang_real.wasm -o out/oc_bwt.wasm" },
+  { name = "wasm-opt-matched", cmd = "wasm-opt --all-features --strip-debug --strip-dwarf --strip-producers --strip-target-features --remove-unused-module-elements --vacuum --precompute data/generated/clang_real.wasm -o out/oc_bm.wasm" },
+  { name = "wasm-opt-O2", cmd = "wasm-opt --all-features -O2 data/generated/clang_real.wasm -o out/oc_b2.wasm" },
+]
+
+[[bench.suite]]
+name = "opt_self"
+workload_kind = "real"
+input = "data/generated/bwasmopt_self.wasm"
+note = "streaming byte peephole vs full IR pipeline; valid, output differs (saves 484 B vs 8,639 B for wasm-opt matched; -O1/-O2/-O3/-Os/-Oz alias the Wave 0 core pass pipeline)"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release -O2 data/generated/bwasmopt_self.wasm -o out/os_bw.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto -O2 data/generated/bwasmopt_self.wasm -o out/os_bwt.wasm" },
+  { name = "wasm-opt-matched", cmd = "wasm-opt --all-features --strip-debug --strip-dwarf --strip-producers --strip-target-features --remove-unused-module-elements --vacuum --precompute data/generated/bwasmopt_self.wasm -o out/os_bm.wasm" },
+  { name = "wasm-opt-O2", cmd = "wasm-opt --all-features -O2 data/generated/bwasmopt_self.wasm -o out/os_b2.wasm" },
+]
+
+# ---------------------------------------------------------------------------
+# Secondary workloads: synthetic microbenchmarks (data/gen.py)
+# Seeded with 1/3 dead functions + nops + foldable i32.const chains + padded .debug_info
+# ---------------------------------------------------------------------------
+
+[[bench.suite]]
+name = "validate_xl"
+workload_kind = "synthetic"
+input = "data/generated/bench_xl.wasm"
+note = "synthetic microbenchmark (data/gen.py): 6400 live + 3200 dead (1/3) funcs, nops, foldable i32.const chains, 1024 KB .debug_info"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release validate data/generated/bench_xl.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto validate data/generated/bench_xl.wasm" },
+  { name = "wasm-tools-1t", cmd = "env RAYON_NUM_THREADS=1 wasm-tools validate --features=wasm2 data/generated/bench_xl.wasm" },
+  { name = "wasm-tools-mt", cmd = "wasm-tools validate --features=wasm2 data/generated/bench_xl.wasm" },
+]
+
+[[bench.suite]]
+name = "validate_large"
+workload_kind = "synthetic"
+input = "data/generated/bench_large.wasm"
+note = "synthetic microbenchmark (data/gen.py): 3200 live + 1600 dead (1/3) funcs, nops, foldable i32.const chains, 512 KB .debug_info"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release validate data/generated/bench_large.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto validate data/generated/bench_large.wasm" },
+  { name = "wasm-tools-1t", cmd = "env RAYON_NUM_THREADS=1 wasm-tools validate --features=wasm2 data/generated/bench_large.wasm" },
+  { name = "wasm-tools-mt", cmd = "wasm-tools validate --features=wasm2 data/generated/bench_large.wasm" },
+]
+
+[[bench.suite]]
+name = "strip_xl"
+workload_kind = "synthetic"
+input = "data/generated/bench_xl.wasm"
+parity = "byte-exact output vs wasm-tools strip --all"
+note = "synthetic microbenchmark (data/gen.py) with 1024 KB padded .debug_info + name custom sections"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release strip data/generated/bench_xl.wasm -o out/st_bw.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto strip data/generated/bench_xl.wasm -o out/st_bwt.wasm" },
+  { name = "wasm-tools-strip", cmd = "wasm-tools strip --all data/generated/bench_xl.wasm -o out/st_wt.wasm" },
+]
+
+[[bench.suite]]
+name = "opt_large"
+workload_kind = "synthetic"
+input = "data/generated/bench_large.wasm"
+note = "synthetic microbenchmark (data/gen.py) seeded with 1/3 dead functions + nops + foldable i32.const chains; streaming byte peephole vs full IR pipeline, similar output size"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release -O2 data/generated/bench_large.wasm -o out/ol_bw.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto -O2 data/generated/bench_large.wasm -o out/ol_bwt.wasm" },
+  { name = "wasm-opt-matched-1t", cmd = "env BINARYEN_CORES=1 wasm-opt --all-features --strip-debug --strip-dwarf --strip-producers --strip-target-features --remove-unused-module-elements --vacuum --precompute data/generated/bench_large.wasm -o out/ol_bm1.wasm" },
+  { name = "wasm-opt-matched", cmd = "wasm-opt --all-features --strip-debug --strip-dwarf --strip-producers --strip-target-features --remove-unused-module-elements --vacuum --precompute data/generated/bench_large.wasm -o out/ol_bm.wasm" },
+  { name = "wasm-opt-O2", cmd = "wasm-opt --all-features -O2 data/generated/bench_large.wasm -o out/ol_b2.wasm" },
+]
+
+[[bench.suite]]
+name = "opt_medium"
+workload_kind = "synthetic"
+input = "data/generated/bench_medium.wasm"
+note = "synthetic microbenchmark (data/gen.py) seeded with 1/3 dead functions + nops + foldable i32.const chains; streaming byte peephole vs full IR pipeline, similar output size"
+commands = [
+  { name = "bwasmopt-release", cmd = "./out/bwasmopt-release -O2 data/generated/bench_medium.wasm -o out/om_bw.wasm" },
+  { name = "bwasmopt-thinlto", cmd = "./out/bwasmopt-thinlto -O2 data/generated/bench_medium.wasm -o out/om_bwt.wasm" },
+  { name = "wasm-opt-matched-1t", cmd = "env BINARYEN_CORES=1 wasm-opt --all-features --strip-debug --strip-dwarf --strip-producers --strip-target-features --remove-unused-module-elements --vacuum --precompute data/generated/bench_medium.wasm -o out/om_bm1.wasm" },
+  { name = "wasm-opt-matched", cmd = "wasm-opt --all-features --strip-debug --strip-dwarf --strip-producers --strip-target-features --remove-unused-module-elements --vacuum --precompute data/generated/bench_medium.wasm -o out/om_bm.wasm" },
+  { name = "wasm-opt-O2", cmd = "wasm-opt --all-features -O2 data/generated/bench_medium.wasm -o out/om_b2.wasm" },
+]

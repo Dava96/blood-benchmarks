@@ -1,0 +1,40 @@
+namespace sieve;
+
+pub fn run() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n: u64 = 10000000;
+    let is_comp: buf<u8> = std.buf.filled(n + 1, 0u8);
+    let i: u64 = 2;
+    while i * i <= n {
+        if is_comp[i] == 0 {
+            let j: u64 = i * i;
+            while j <= n {
+                is_comp[j] = 1u8;
+                j = j + i;
+            }
+        }
+        i = i + 1;
+    }
+    let count: u64 = 0;
+    let sum: u64 = 0;
+    i = 2;
+    while i <= n {
+        if is_comp[i] == 0 {
+            count = count + 1;
+            sum = sum + i;
+        }
+        i = i + 1;
+    }
+    let msg: str = "$count $sum\n";
+    std.sys.Stdio.write_out(msg)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        try {
+            run()?
+            0u8
+        } catch {
+            std.sys.IoError { .. } => 1u8
+        }
+    }
+}

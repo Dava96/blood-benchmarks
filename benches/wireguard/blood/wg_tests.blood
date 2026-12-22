@@ -1,0 +1,436 @@
+/// Known-answer tests (RFC 7693, RFC 7748, RFC 8439, WireGuard Noise_IKpsk2),
+/// negative controls (tamper, wrong MAC, replay, low-order X25519), timers, and PacketIo.
+namespace wireguard
+
+fn parse_hex_32(s: str) -> [u8; 32] {
+    let out: [u8; 32] = [0u8; 32]
+    let _ = std.enc.hex_decode(s, mut out) ?? 0
+    out
+}
+
+test "blake2s rfc7693 and multi-block kats" {
+    assert(std.enc.hex_32(blake2s_256(b"abc")) == "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982")
+    assert(std.enc.hex_32(blake2s_256(b"")) == "69217a3079908094e11121d042354a7c1f55b6482ca1a51e1b250dfd1ed0eef9")
+    assert(std.enc.hex_str(blake2s_128_mac(b"", b"")) == "64550d6ffe2c0a01a14aba1eade0200c")
+
+    let key32: [u8; 32] = [0u8; 32]
+    for i in 0..32 { key32[i] = i.to_u8() }
+    assert(std.enc.hex_str(blake2s_128_mac(key32, b"abc")) == "61ba5f165c194692e09d12520cc4c74a")
+
+    let b64: [u8; 64] = [0u8; 64]
+    for i in 0..64 { b64[i] = i.to_u8() }
+    assert(std.enc.hex_32(blake2s_256(b64)) == "56f34e8b96557e90c1f24b52d0c89d51086acf1b00f634cf1dde9233b8eaaa3e")
+
+    let b200: [u8; 200] = [0u8; 200]
+    for i in 0..200 { b200[i] = ((i * 17 + 3) & 0xff).to_u8() }
+    assert(std.enc.hex_32(blake2s_256(b200)) == "75205abd1696e50e547d6324aae9b1823a8d1e779b6a4b34b6cb2db596bdda9a")
+
+    let k5a: [u8; 32] = [0x5au8; 32]
+    let b128: [u8; 128] = [0u8; 128]
+    for i in 0..128 { b128[i] = i.to_u8() }
+    assert(std.enc.hex_str(blake2s_128_mac(k5a, b128)) == "dacc0e0bc6b65a863692b0e655cd891d")
+
+    let hk: [u8; 20] = [0x0bu8; 20]
+    assert(std.enc.hex_32(hmac_blake2s(hk, b"Hi There", b"")) == "65a8b7c5cc9136d424e82c37e2707e74e913c0655b99c75f40edf387453a3260")
+
+    let longk: [u8; 80] = [0u8; 80]
+    for i in 0..80 { longk[i] = i.to_u8() }
+    assert(std.enc.hex_32(hmac_blake2s(longk, b"Test Using Larger Than Block-Size Key", b"")) == "de6b4d60d6fef1007322cb229d7973d670d66f8d727caa2996009b3ebb83a479")
+}
+
+test "x25519 rfc7748 kat and low-order rejection" {
+    let a_priv = parse_hex_32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    let a_pub = std.crypto.x25519_public(a_priv)
+    assert(std.enc.hex_32(a_pub) == "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+
+    let b_priv = parse_hex_32("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+    let b_pub = std.crypto.x25519_public(b_priv)
+    assert(std.enc.hex_32(b_pub) == "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+
+    let shared = std.crypto.x25519_shared(a_priv, b_pub)?
+    assert(std.enc.hex_32(shared) == "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
+
+    let zero_pub: [u8; 32] = [0u8; 32]
+    let rejected: bool = try {
+        let _ = PeerConfig.new(a_priv, zero_pub, zero_pub)?
+        false
+    } catch {
+        WgError.LowOrderKey => true
+        _ => ?
+    }
+    assert(rejected)
+}
+
+test "chacha20-poly1305 rfc8439 kat" {
+    let key = parse_hex_32("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+    let nonce: [u8; 12] = [0x07, 0x00, 0x00, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47]
+    let aad: [u8; 12] = [0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7]
+    let plain = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+    let sealed = std.bytes.Bytes.with_capacity(200)
+    std.crypto.chacha20_poly1305_seal(key, nonce, aad, plain, mut sealed)?
+    let expected = "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691"
+    assert(std.enc.hex_str(sealed) == expected)
+
+    let opened = std.bytes.Bytes.with_capacity(200)
+    std.crypto.chacha20_poly1305_open(key, nonce, aad, sealed, mut opened)?
+    assert(std.slice.eq<u8>(opened, plain))
+}
+
+test "wireguard noise_ikpsk2 full handshake and transport kat" {
+    let ck0 = initial_chaining_key()
+    let h0 = initial_hash(ck0)
+    assert(std.enc.hex_32(ck0) == "60e26daef327efc02ec335e2a025d2d016eb4206f87277f52d38d1988b78cd36")
+    assert(std.enc.hex_32(h0) == "2211b361081ac566691243db458ad5322d9c6c662293e8b70ee19c65ba079ef3")
+
+    let (si, sr, ei, er, psk) = bench_keys()
+    let si_pub = std.crypto.x25519_public(si)
+    let sr_pub = std.crypto.x25519_public(sr)
+    assert(std.enc.hex_32(si_pub) == "34906f2080416e1a5f1bd306c6b740edde35440c58516c4c57b40c4e6e2f6c01")
+    assert(std.enc.hex_32(sr_pub) == "675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f")
+
+    let init = Tunnel.new(move PeerConfig.new(si, sr_pub, psk)?)
+    let resp = Tunnel.new(move PeerConfig.new(sr, si_pub, psk)?)
+    let msg1 = std.bytes.Bytes.with_capacity(148)
+    let msg2 = std.bytes.Bytes.with_capacity(92)
+
+    let rng_st = std.sync.Shared.new_mutex<SimRngState>(SimRngState.new(ei, er, 0x11223344, 0x55667788))
+    provide { FixedClock(1000 * NS_PER_SEC, 1700000000, 123456789), SimRng(move rng_st) } {
+        init.format_handshake_initiation(mut msg1)?
+        assert(msg1.len() == 148)
+        let expected_msg1 = "0100000044332211493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d2cf0386c0d3b666ab22d71da7b7ecba8f2d8d8a927807081b129c9c343fd168b14dc0d5f6aa5853b0192e7ea4efabfdceb82da160c50043ce68a053c8fe141dbc1e0c644e8d802f46c2234ead5c46af8df6e42887a0c0902ba33912500000000000000000000000000000000"
+        assert(std.enc.hex_str(msg1) == expected_msg1)
+
+        // Negative control: replaying exact same initiation after acceptance fails with ReplayedTimestamp.
+        resp.consume_handshake_initiation(msg1)?
+        let replayed: bool = try {
+            resp.consume_handshake_initiation(msg1)?
+            false
+        } catch {
+            WgError.ReplayedTimestamp => true
+            _ => ?
+        }
+        assert(replayed)
+
+        resp.format_handshake_response(mut msg2)?
+        assert(msg2.len() == 92)
+        let expected_msg2 = "020000008877665544332211ea25bebbbf04862e5836d5581aae4325d79e660487a6b9f7f739930f6387f446caec60e1b2e33beb5a80c53bf001cf905fd2d4c11cfa4075a42c7152b68463bc00000000000000000000000000000000"
+        assert(std.enc.hex_str(msg2) == expected_msg2)
+
+        init.consume_handshake_response(msg2)?
+    }
+
+    assert(std.enc.hex_32(init.current.send_key) == "cdcee11499fb6fe9555124e0696bbbe2e16461c31dd68850d2f969a734681dbc")
+    assert(std.enc.hex_32(init.current.recv_key) == "696ab8b077506faf6a3ab8659de63f93e4e31c1bfbf156c1cdd9aae57fda6f8a")
+    assert(std.slice.eq<u8>(init.current.send_key, resp.next_unconfirmed.recv_key))
+    assert(std.slice.eq<u8>(init.current.recv_key, resp.next_unconfirmed.send_key))
+
+    let pkt = std.bytes.Bytes.with_capacity(64)
+    let out = std.bytes.Bytes.with_capacity(64)
+    let _ = init.encapsulate_at(1000 * NS_PER_SEC, b"Hello, WireGuard!", mut pkt)?
+    let expected_pkt0 = "04000000887766550000000000000000bc887047a0916793c16d3c238ab0090dc756ae1633b8094b1e6d64b2e80bd3ee50"
+    assert(std.enc.hex_str(pkt) == expected_pkt0)
+
+    // Responder promotes unconfirmed session on first authenticated transport packet.
+    let n = resp.decapsulate_at(1000 * NS_PER_SEC, pkt, mut out)?
+    assert(n == 17)
+    assert(std.slice.eq<u8>(out, b"Hello, WireGuard!"))
+    assert(resp.current.active && !resp.next_unconfirmed.active)
+
+    // Negative control: replaying counter 0 is rejected.
+    let replay_rejected: bool = try {
+        let _ = resp.decapsulate_at(1000 * NS_PER_SEC, pkt, mut out)?
+        false
+    } catch {
+        WgError.ReplayedPacket => true
+        _ => ?
+    }
+    assert(replay_rejected)
+
+    // Responder -> Initiator round-trip + tamper rejection.
+    let pkt_r = std.bytes.Bytes.with_capacity(64)
+    let _ = resp.encapsulate_at(1000 * NS_PER_SEC, b"pong", mut pkt_r)?
+    let tampered = pkt_r.clone()
+    let ts: [u8] = tampered.slice_mut(0, tampered.len())
+    ts[20] = ts[20] ^ 0x01
+    let bad_tag: bool = try {
+        let _ = init.decapsulate_at(1000 * NS_PER_SEC, tampered, mut out)?
+        false
+    } catch {
+        WgError.BadTag => true
+        _ => ?
+    }
+    assert(bad_tag)
+    // Original valid packet MUST still succeed (tampered packet did not advance replay window).
+    assert(init.decapsulate_at(1000 * NS_PER_SEC, pkt_r, mut out)? == 4)
+    assert(std.slice.eq<u8>(out, b"pong"))
+}
+
+test "handshake negative controls: mac1 and wrong psk" {
+    let (si, sr, ei, er, psk) = bench_keys()
+    let si_pub = std.crypto.x25519_public(si)
+    let sr_pub = std.crypto.x25519_public(sr)
+    let bad_psk: [u8; 32] = psk
+    bad_psk[0] = 0xff
+
+    let init = Tunnel.new(move PeerConfig.new(si, sr_pub, psk)?)
+    let resp = Tunnel.new(move PeerConfig.new(sr, si_pub, bad_psk)?)
+    let msg1 = std.bytes.Bytes.with_capacity(148)
+    let msg2 = std.bytes.Bytes.with_capacity(92)
+    let rng_st = std.sync.Shared.new_mutex<SimRngState>(SimRngState.new(ei, er, 1, 2))
+
+    provide { FixedClock(1000 * NS_PER_SEC, 1700000000, 0), SimRng(move rng_st) } {
+        init.format_handshake_initiation(mut msg1)?
+        let bad_msg1 = msg1.clone()
+        let bs: [u8] = bad_msg1.slice_mut(0, bad_msg1.len())
+        bs[120] = bs[120] ^ 0x80
+        let bad_mac: bool = try {
+            resp.consume_handshake_initiation(bad_msg1)?
+            false
+        } catch {
+            WgError.BadMac => true
+            _ => ?
+        }
+        assert(bad_mac)
+
+        resp.consume_handshake_initiation(msg1)?
+        resp.format_handshake_response(mut msg2)?
+        let psk_mismatch: bool = try {
+            init.consume_handshake_response(msg2)?
+            false
+        } catch {
+            WgError.BadTag => true
+            _ => ?
+        }
+        assert(psk_mismatch)
+    }
+}
+
+test "rfc6479 replay window edges" {
+    let f = ReplayFilter.new()
+    assert(f.check(0, REJECT_AFTER_MESSAGES))
+    f.update(0)
+    assert(!f.check(0, REJECT_AFTER_MESSAGES))
+
+    // Out-of-order acceptance.
+    assert(f.check(10, REJECT_AFTER_MESSAGES))
+    f.update(10)
+    assert(f.check(5, REJECT_AFTER_MESSAGES))
+    f.update(5)
+    assert(!f.check(5, REJECT_AFTER_MESSAGES))
+    assert(f.check(9, REJECT_AFTER_MESSAGES))
+    f.update(9)
+
+    // Jump to boundary of window (1984 behind last).
+    assert(f.check(2048, REJECT_AFTER_MESSAGES))
+    f.update(2048)
+    assert(!f.check(63, REJECT_AFTER_MESSAGES))
+    assert(f.check(64, REJECT_AFTER_MESSAGES))
+    f.update(64)
+    assert(!f.check(64, REJECT_AFTER_MESSAGES))
+
+    // Limit rejection.
+    assert(!f.check(REJECT_AFTER_MESSAGES, REJECT_AFTER_MESSAGES))
+    assert(!f.check(std.u64.MAX, REJECT_AFTER_MESSAGES))
+
+    // Huge forward jump clears entire ring.
+    let big: u64 = 100000
+    assert(f.check(big, REJECT_AFTER_MESSAGES))
+    f.update(big)
+    assert(!f.check(big - REPLAY_WINDOW_SIZE - 1, REJECT_AFTER_MESSAGES))
+    assert(f.check(big - REPLAY_WINDOW_SIZE, REJECT_AFTER_MESSAGES))
+}
+
+test "deterministic timers: keepalive, rekey, and expiry plus packet io" {
+    let (si, sr, ei, er, psk) = bench_keys()
+    let si_pub = std.crypto.x25519_public(si)
+    let sr_pub = std.crypto.x25519_public(sr)
+    let init = Tunnel.new(move PeerConfig.new(si, sr_pub, psk)?)
+    let resp = Tunnel.new(move PeerConfig.new(sr, si_pub, psk)?)
+
+    let clk = std.sync.Shared.new_mutex<SimClockState>(SimClockState { mono_ns: 0, unix_sec: 1700000000, unix_ns: 0 })
+    defer std.sync.Shared.release_mutex(move clk)
+    let clk_layer = clk.share()
+    let rng = std.sync.Shared.new_mutex<SimRngState>(SimRngState.new(ei, er, 10, 20))
+    let q = std.sync.Shared.new_mutex<LoopbackQueue>(LoopbackQueue.new())
+
+    provide { SimClock(move clk_layer), SimRng(move rng), QueueIo(move q) } {
+        let scratch = std.bytes.Bytes.with_capacity(256)
+        let out = std.bytes.Bytes.with_capacity(256)
+        init.format_handshake_initiation(mut scratch)?
+        // Before 5s, tick is Nothing; at 5s, retransmit initiation.
+        assert(init.tick() == .Nothing)
+        let _ = std.sync.Shared.with_mutex<SimClockState, u8>(clk, |mut s: SimClockState| -> u8 {
+            s.mono_ns = 5 * NS_PER_SEC
+            0
+        })
+        assert(init.tick() == .SendInitiation)
+
+        resp.consume_handshake_initiation(scratch)?
+        resp.format_handshake_response(mut scratch)?
+        init.consume_handshake_response(scratch)?
+
+        // Send a packet via PacketIo service.
+        let need_rekey = init.send_via_io(1, b"hello-io", mut scratch)?
+        assert(!need_rekey)
+        assert(resp.recv_via_io(mut scratch, mut out)? is .Some(8))
+        assert(std.slice.eq<u8>(out, b"hello-io"))
+
+        // Advance 10s -> responder wants passive keepalive.
+        let _ = std.sync.Shared.with_mutex<SimClockState, u8>(clk, |mut s: SimClockState| -> u8 {
+            s.mono_ns = 15 * NS_PER_SEC
+            0
+        })
+        assert(resp.tick() == .SendKeepalive)
+        // Advance to 125s (120s since session creation at t=5s) -> initiator wants rekey.
+        let _ = std.sync.Shared.with_mutex<SimClockState, u8>(clk, |mut s: SimClockState| -> u8 {
+            s.mono_ns = 125 * NS_PER_SEC
+            0
+        })
+        assert(init.tick() == .SendInitiation)
+        // Advance to 190s (185s since creation) -> session expires and is wiped.
+        let _ = std.sync.Shared.with_mutex<SimClockState, u8>(clk, |mut s: SimClockState| -> u8 {
+            s.mono_ns = 190 * NS_PER_SEC
+            0
+        })
+        let _ = init.tick()
+        assert(!init.current.active)
+    }
+}
+test "seamless rekey keeps previous session for in-flight packet" {
+    let (si, sr, ei, er, psk) = bench_keys()
+    let si_pub = std.crypto.x25519_public(si)
+    let sr_pub = std.crypto.x25519_public(sr)
+    let init = Tunnel.new(move PeerConfig.new(si, sr_pub, psk)?)
+    let resp = Tunnel.new(move PeerConfig.new(sr, si_pub, psk)?)
+
+    let clk = std.sync.Shared.new_mutex<SimClockState>(SimClockState { mono_ns: 0, unix_sec: 1700000000, unix_ns: 1 })
+    defer std.sync.Shared.release_mutex(move clk)
+    let clk_layer = clk.share()
+    let rng = std.sync.Shared.new_mutex<SimRngState>(SimRngState.new(ei, er, 100, 200))
+
+    provide { SimClock(move clk_layer), SimRng(move rng) } {
+        let m1 = std.bytes.Bytes.with_capacity(256)
+        let m2 = std.bytes.Bytes.with_capacity(256)
+        let old_pkt = std.bytes.Bytes.with_capacity(256)
+        let new_pkt = std.bytes.Bytes.with_capacity(256)
+        let out = std.bytes.Bytes.with_capacity(256)
+
+        // Session 1
+        init.format_handshake_initiation(mut m1)?
+        resp.consume_handshake_initiation(m1)?
+        resp.format_handshake_response(mut m2)?
+        init.consume_handshake_response(m2)?
+        let _ = init.encapsulate(b"confirm1", mut old_pkt)?
+        assert(resp.decapsulate(old_pkt, mut out)? == 8)
+
+        // Encrypt an in-flight packet on session 1 before rekeying.
+        let _ = init.encapsulate(b"inflight", mut old_pkt)?
+
+        // Advance wall clock for TAI64N monotonicity and perform session 2 handshake.
+        let _ = std.sync.Shared.with_mutex<SimClockState, u8>(clk, |mut s: SimClockState| -> u8 {
+            s.mono_ns = 121 * NS_PER_SEC
+            s.unix_sec = 1700000121
+            0
+        })
+        assert(init.tick() == .SendInitiation)
+        init.format_handshake_initiation(mut m1)?
+        resp.consume_handshake_initiation(m1)?
+        resp.format_handshake_response(mut m2)?
+        init.consume_handshake_response(m2)?
+
+        // Promote session 2 on responder, then deliver the delayed session 1 packet.
+        let _ = init.encapsulate(b"session2", mut new_pkt)?
+        assert(resp.decapsulate(new_pkt, mut out)? == 8)
+        assert(std.slice.eq<u8>(out, b"session2"))
+        assert(resp.decapsulate(old_pkt, mut out)? == 8)
+        assert(std.slice.eq<u8>(out, b"inflight"))
+    }
+}
+
+fn all_zero(xs: [u8]) -> bool {
+    for i in 0..xs.len() {
+        if xs[i] != 0 { return false }
+    }
+    true
+}
+
+test "crypto hygiene: wipe handshake, blake2s state, and clear out on bad tag" {
+    // 1. Blake2s.finish_into wipes h, buf, and counters.
+    let key: [u8; 32] = [0x5au8; 32]
+    let st = Blake2s.new(32, key)
+    st.update(b"secret handshake transcript material")
+    let digest: [u8; 32] = [0u8; 32]
+    st.finish_into(mut digest)
+    assert(!all_zero(digest))
+    assert(all_zero(st.h))
+    assert(all_zero(st.buf))
+    assert(st.t0 == 0 && st.t1 == 0 && st.buflen == 0)
+
+    // 2. wipe_handshake zeroes chaining_key, hash, local_ephemeral_priv in place.
+    let (si, sr, ei, er, psk) = bench_keys()
+    let si_pub = std.crypto.x25519_public(si)
+    let sr_pub = std.crypto.x25519_public(sr)
+    let init = Tunnel.new(move PeerConfig.new(si, sr_pub, psk)?)
+    let resp = Tunnel.new(move PeerConfig.new(sr, si_pub, psk)?)
+    let msg1 = std.bytes.Bytes.with_capacity(148)
+    let msg2 = std.bytes.Bytes.with_capacity(92)
+    let rng = std.sync.Shared.new_mutex<SimRngState>(SimRngState.new(ei, er, 7, 8))
+    provide { FixedClock(1000 * NS_PER_SEC, 1700000000, 1), SimRng(move rng) } {
+        init.format_handshake_initiation(mut msg1)?
+        assert(init.handshake.phase == .InitiationCreated)
+        assert(!all_zero(init.handshake.chaining_key))
+        assert(!all_zero(init.handshake.hash))
+        assert(!all_zero(init.handshake.local_ephemeral_priv))
+
+        resp.consume_handshake_initiation(msg1)?
+        assert(resp.handshake.phase == .InitiationConsumed)
+        resp.format_handshake_response(mut msg2)?
+        assert(resp.handshake.phase == .Empty)
+        assert(all_zero(resp.handshake.chaining_key))
+        assert(all_zero(resp.handshake.hash))
+
+        init.consume_handshake_response(msg2)?
+        assert(init.handshake.phase == .Empty)
+        assert(all_zero(init.handshake.chaining_key))
+        assert(all_zero(init.handshake.hash))
+        assert(all_zero(init.handshake.local_ephemeral_priv))
+    }
+
+    // 3. open_session / decapsulate_at clears & zeroes out on BadTag.
+    let pkt = std.bytes.Bytes.with_capacity(64)
+    let _ = init.encapsulate_at(1000 * NS_PER_SEC, b"sensitive", mut pkt)?
+    let bad = pkt.clone()
+    let bs: [u8] = bad.slice_mut(0, bad.len())
+    bs[20] = bs[20] ^ 0xff
+    let out = std.bytes.Bytes.with_capacity(64)
+    out.push_bytes(b"stale-plaintext-sentinel")
+    let failed: bool = try {
+        let _ = resp.decapsulate_at(1000 * NS_PER_SEC, bad, mut out)?
+        false
+    } catch {
+        WgError.BadTag => true
+        _ => ?
+    }
+    assert(failed)
+    assert(out.len() == 0)
+
+    // 4. Tunnel.wipe clears pending handshake keys and session keys.
+    let init2 = Tunnel.new(move PeerConfig.new(si, sr_pub, psk)?)
+    let rng2 = std.sync.Shared.new_mutex<SimRngState>(SimRngState.new(ei, er, 9, 10))
+    provide { FixedClock(1000 * NS_PER_SEC, 1700000001, 0), SimRng(move rng2) } {
+        init2.format_handshake_initiation(mut msg1)?
+    }
+    init2.wipe()
+    assert(init2.handshake.phase == .Empty)
+    assert(all_zero(init2.handshake.chaining_key))
+    assert(all_zero(init2.handshake.hash))
+    assert(all_zero(init2.handshake.local_ephemeral_priv))
+    assert(all_zero(init2.config.local_static_priv))
+    assert(all_zero(init2.config.preshared_key))
+    assert(all_zero(init2.config.static_shared))
+
+    init.wipe()
+    resp.wipe()
+    assert(all_zero(init.current.send_key))
+    assert(all_zero(init.current.recv_key))
+}

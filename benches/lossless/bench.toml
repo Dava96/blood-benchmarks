@@ -1,0 +1,98 @@
+[benchmark]
+name = "lossless"
+title = "FLAC streams and FFV1 keyframes"
+category = "media"
+tier = "idiomatic-safe"
+blood_repo_dep = true
+unsafe_allowed_blood = false
+ffi_allowed_blood = false
+headline = "No headline: exploratory single-threaded conversions on a shared VM."
+variant = "One fresh codec per conversion. Time from packed input in memory to owned output in memory."
+verifier = "cmp and SHA-256 of the full independently decoded PCM or YUV, empty diagnostics, exit status, and corruption controls."
+
+[blood]
+repo = "https://github.com/anomalyco/blood"
+visibility = "private"
+commit = "4347b1be90bb0f1c08cd09d8eaeb232165c57ac7"
+source_sha256 = "bc246a867a15b2c915f6cbc45d848e64811e5b0cca4c77ab588cd7ec4519276f"
+seed = "v0.0.16"
+binary_sha256 = "f7de0b3a6b4c96dacf1c54a20c644e4291cb43a79b18ddca17c47c8a80d09ff2"
+cpu = "x86-64-v3"
+flags = ["--release", "--opt=3", "--lto=off", "--pgo=off"]
+
+[flac]
+url = "https://downloads.xiph.org/releases/flac/flac-1.5.0.tar.xz"
+sha256 = "f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920"
+levels = [5, 0]
+
+[ffv1]
+blood_configuration_sha256 = "95b2291c465d74b5e302c835b5fb98a81bf062c38c02bc7020fee23dc73dc395"
+url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+configuration_sha256 = "ddaf6ce365ce1192551b86fa2b336f3dc8fbfb947f8c26e0369f2f34053d30e3"
+profile = "FFV1 level 3, range_def, context 0, g=1, four slices, slicecrc=1, SAR 0/0, YUV420P"
+
+[run]
+compiler = "clang-21"
+cflags = "-O3 -march=x86-64-v3 -fno-lto"
+build = "bash run.sh"
+schedule = "ABBA"
+pairs = 10
+warmup_pairs = 3
+cpu = 2
+
+# FLAC parameters: channels, bit depth, rate in Hz. The input is the whole stream.
+[[workload]]
+name = "cd"
+codec = "flac"
+url = "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/01%20-%20blocksize%204096.flac"
+sha256 = "02c7e60ae7788c2cb6898a0a46985d759f1e62482ddd965a374dfd09a2a8390f"
+raw_sha256 = "3b489985f9b2c217dea35cf80c3ae967b3d09d1de62b6e009aacac212428e404"
+parameters = [2, 16, 44100]
+
+[[workload]]
+name = "hd"
+codec = "flac"
+url = "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/28%20-%20high%20resolution%20audio,%20default%20settings.flac"
+sha256 = "62322a5c7821081bae99cc1a3f398f177a17cf9312131a5fbcfcc2ee38539346"
+raw_sha256 = "531cefa441d73996129cb890b1bd73637f55e8ee68edc8895abc01b9d087f39c"
+parameters = [2, 24, 96000]
+
+[[workload]]
+name = "speech"
+codec = "flac"
+url = "https://raw.githubusercontent.com/openai/whisper/6e3be77e1a105e59086e3e21ff5f609fd6fa89a5/tests/jfk.flac"
+sha256 = "63a4b1e4c1dc655ac70961ffbf518acd249df237e5a0152faae9a4a836949715"
+raw_sha256 = "ee27babf6f19eed498d686738da15c83d6f309f6d3adc5a628a63b4f643394f6"
+parameters = [2, 24, 44100]
+
+# Video parameters: width, height. Fetch the Y4M header and exactly the first frame.
+[[workload]]
+name = "park"
+codec = "ffv1"
+url = "https://media.xiph.org/video/derf/y4m/park_joy_1080p50.y4m"
+prefix_bytes = 3110442
+sha256 = "4f5c4a2a711b47a7163ad062b8e66d7a83aff9c9394e14ba4f35ee106a5b644e"
+raw_sha256 = "a905c0767c369e3bb5daa7bece3ea246ff2acea9fe558bbb9888890f003928ff"
+packet_sha256 = "1326e32568a0cdcd6d01f8acf18ff77dd6d2ce0799c148235f106de069d41c47"
+parameters = [1920, 1080]
+
+[[workload]]
+name = "rush"
+codec = "ffv1"
+url = "https://media.xiph.org/video/derf/y4m/rush_hour_1080p25.y4m"
+prefix_bytes = 3110442
+sha256 = "d78ae7b4bf0aa1f881126657a8b35dae9c6dc966e44b74030cbd2b1369f3879b"
+raw_sha256 = "d1d5dee3336e3c3b97791757c6bd6b389b339ca03dc317b5f6221a23478cad2f"
+packet_sha256 = "1cd96a78d44ae3d887dd226e2c8c0e57374c52dd70529bb0e657858b7089457f"
+parameters = [1920, 1080]
+
+[[workload]]
+name = "foreman"
+codec = "ffv1"
+url = "https://media.xiph.org/video/derf/y4m/foreman_cif.y4m"
+prefix_bytes = 152114
+sha256 = "c3846f76f43618e4b6c918a93df612c5ac232483ec3c2f44616a9924855e812e"
+raw_sha256 = "149c66f7ee3c155adcdcf282bdb3b6b8999c99cac03f8d61123e05ff18c8e1ce"
+packet_sha256 = "6cdf8ec7090403e22ad2f354052b50f200db609bdeee54f12667a542c3bb7b46"
+parameters = [352, 288]

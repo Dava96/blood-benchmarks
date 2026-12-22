@@ -1,0 +1,106 @@
+namespace bench.sched;
+
+fn run(workload: str, threads: u64, arg: str) -> Option<Metrics> needs {
+    std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Poll, CpuClock
+} fails { std.sys.IoError } {
+    if workload == "s1" {
+        let n = parse_u64_default(arg, 128)
+        if n != 16 && n != 64 && n != 128 && n != 256 && n != 512 { return .None }
+        return .Some(s1_elastic_blocking(n, threads, arg))
+    }
+    if workload == "s2" {
+        let a = split_colon(arg, "bal:24")
+        if a.len() != 2 { return .None }
+        if a[0] != "bal" && a[0] != "unbal" && a[0] != "fan4" { return .None }
+        let depth = a[1].parse_u64() ?? return .None
+        return .Some(s2_deep_join_tree(a[0], depth))
+    }
+    if workload == "s3" {
+        let a = split_colon(arg, "64:1:8")
+        if a.len() != 3 { return .None }
+        let n = a[0].parse_u64() ?? return .None
+        let shards = a[1].parse_u64() ?? return .None
+        let steps = a[2].parse_u64() ?? return .None
+        if n == 0 || shards == 0 { return .None }
+        return .Some(s3_short_lock_cascade(n, shards, steps))
+    }
+    if workload == "s4" {
+        let a = split_colon(arg, "mpmc:64")
+        if a.len() != 2 { return .None }
+        let size = a[1].parse_u64() ?? return .None
+        if size == 0 { return .None }
+        if a[0] != "spsc" && a[0] != "mpsc" && a[0] != "spmc" && a[0] != "mpmc" && a[0] != "pipe" { return .None }
+        return .Some(s4_channel_topology(a[0], size))
+    }
+    if workload == "s5" {
+        let a = split_colon(arg, "200:3")
+        if a.len() != 2 { return .None }
+        let idle_ms = a[0].parse_u64() ?? return .None
+        let bursts = a[1].parse_u64() ?? return .None
+        if bursts == 0 { return .None }
+        return .Some(s5_idle_breathe(idle_ms, bursts))
+    }
+    if workload == "s6" {
+        if arg.len() == 0 { return .Some(s6_imbalanced_steal("99")) }
+        if arg != "99" && arg != "90" && arg != "sp" && arg != "a2a" { return .None }
+        return .Some(s6_imbalanced_steal(arg))
+    }
+    if workload == "r1" || workload == "r2" {
+        let a = split_colon(arg, if workload == "r1" { "256:8" } else { "64:4" })
+        if a.len() != 2 { return .None }
+        let n = a[0].parse_u64() ?? return .None
+        let rounds = a[1].parse_u64() ?? return .None
+        if n == 0 || rounds == 0 { return .None }
+        if workload == "r1" { return .Some(r1_io_mux(n, rounds)?) }
+        return .Some(r2_fanout_rpc(n, rounds))
+    }
+    if workload == "r3" {
+        let a = split_colon(arg, "4:15000000:16:50")
+        if a.len() != 4 { return .None }
+        let hogs = a[0].parse_u64() ?? return .None
+        let hog_steps = a[1].parse_u64() ?? return .None
+        let probes = a[2].parse_u64() ?? return .None
+        let iters = a[3].parse_u64() ?? return .None
+        return .Some(r3_hog_probes(hogs, hog_steps, probes, iters))
+    }
+    if workload == "r4" {
+        let n = parse_u64_default(arg, 50_000)
+        if n == 0 { return .None }
+        return .Some(r4_queue_flood(n))
+    }
+    if workload == "steady" {
+        let a = split_colon(arg, "4000:4")
+        if a.len() != 2 { return .None }
+        let duration_ms = a[0].parse_u64() ?? return .None
+        let workers = a[1].parse_u64() ?? return .None
+        if duration_ms == 0 { return .None }
+        return .Some(steady(duration_ms, workers))
+    }
+    .None
+}
+
+fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage: sched-bench s1..s6|r1..r4|steady THREADS|auto [ARG]")
+    2
+}
+
+// PoolTasks reads BLOOD_THREADS at startup. The requested width and the pool's
+// current width can differ when the CPU quota changes during the run.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    let workload = std.sys.Env.arg(0) ?? return usage()
+    let requested = std.sys.Env.arg(1) ?? return usage()
+    let threads: u64 = if requested == "auto" { 0 } else { requested.parse_u64() ?? return usage() }
+    let arg = std.sys.Env.arg(2) ?? ""
+    if std.sys.Env.arg(3) is .Some { return usage() }
+    provide { CpuClock, std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live } {
+        let result = run(workload, threads, arg) catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("$workload: ${kind.message()}")
+                return 3
+            },
+        }
+        let m = result ?? return usage()
+        emit_result(workload, threads, arg, m, "")
+        0
+    }
+}

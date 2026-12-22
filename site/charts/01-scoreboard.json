@@ -1,0 +1,112 @@
+{
+  "theme": "dark",
+  "preset": "instrument",
+  "width": 1280,
+  "kicker": "blood-benchmarks · blood 0.0.17 receipts",
+  "title": "6 measured suites: 1 qualified, 1 dir-consistent, 2 inconclusive, 2 provisional",
+  "subtitle": "Rival median ÷ Blood median per suite headline (> **1.0×** faster; shared-VM exploratory). **235/235** config gates met · 233 parity-checked / 2 skipped · 564/887 NOISY · 1/6 A/A-gated qualified.",
+  "source": "Source: results/v0.0.17/*.json · AMD EPYC 9554P 64-Core Processor (1/8 vCPU, Linux x86_64) · bbench 0.1.0",
+  "kpis": [
+    {
+      "label": "Measured suites",
+      "value": "6",
+      "detail": "41 measured · 10 on disk · 25 pending"
+    },
+    {
+      "label": "Qualified / Dir-cons.",
+      "value": "1 / 1",
+      "tone": "accent",
+      "detail": "1↑ 0↓ dir-cons. · 2 incl. · 2 prov."
+    },
+    {
+      "label": "Config gates (VM)",
+      "value": "235/235",
+      "tone": "neutral",
+      "detail": "38 quiet · 564 noisy rows"
+    },
+    {
+      "label": "Unsafe blocks",
+      "value": "0",
+      "detail": "across 113 .blood files"
+    }
+  ],
+  "panels": [
+    {
+      "type": "hbar",
+      "title": "Headline speedup by suite",
+      "legend": [
+        {
+          "label": "Qualified faster",
+          "tone": "good"
+        },
+        {
+          "label": "Dir-consistent (expl.)",
+          "tone": "accent"
+        },
+        {
+          "label": "Dir-consistent (expl.), scope*",
+          "tone": "violet"
+        },
+        {
+          "label": "Inconclusive / prov.",
+          "tone": "neutral"
+        },
+        {
+          "label": "Slower / <0.95×",
+          "tone": "warn"
+        }
+      ],
+      "data": [
+        {
+          "label": "compile-scale",
+          "value": 6.9524,
+          "valueLabel": "6.95×",
+          "tone": "neutral",
+          "note": "vs cargo check --workspace · 77.84 ms vs 541.2 ms · provisional"
+        },
+        {
+          "label": "image",
+          "value": 3.2419,
+          "valueLabel": "3.24×",
+          "tone": "good",
+          "note": "vs libpng 1.6.43 · 272.1 ms vs 882.2 ms"
+        },
+        {
+          "label": "zlib",
+          "value": 1.2732,
+          "valueLabel": "1.27×",
+          "tone": "accent",
+          "note": "vs libdeflate (x86-64-v3) · 945.8 ms vs 1204 ms · expl."
+        },
+        {
+          "label": "json",
+          "value": 1.0322,
+          "valueLabel": "1.03×",
+          "tone": "neutral",
+          "note": "vs yyjson (notrim) · 30.55 ms vs 31.54 ms · inconclusive"
+        },
+        {
+          "label": "clbg-kernels",
+          "value": 0.9842,
+          "valueLabel": "0.98×",
+          "tone": "neutral",
+          "note": "vs clang-23 -O3 · geomean of 5 workloads · provisional"
+        },
+        {
+          "label": "lz4",
+          "value": 0.9377,
+          "valueLabel": "0.94×",
+          "tone": "warn",
+          "note": "vs liblz4 1.10.0 · 1116 ms vs 1046 ms · inconclusive"
+        }
+      ],
+      "thresholds": [
+        {
+          "value": 1,
+          "label": "parity 1.0×",
+          "tone": "neutral"
+        }
+      ]
+    }
+  ]
+}

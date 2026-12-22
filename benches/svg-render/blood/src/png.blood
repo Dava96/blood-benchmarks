@@ -1,0 +1,205 @@
+/// RGBA8 PNG encoder (unpremultiply, SWAR/word-oriented Sub scanline filter,
+/// zlib via `std.compress.deflate` levels 1..=9 or RFC 1951 stored blocks for
+/// level 0, plus IEEE CRC-32), alongside raw RGBA8 and PPM (P6) serializers.
+namespace bsvg
+
+/// Unpremultiplies packed premultiplied `0xAABBGGRR` into packed straight `0xAABBGGRR`.
+@inline
+fn unpremul_word(px: u32) -> u32 {
+    let a = (px >> 24) & 0xFF
+    if a == 0 { return 0 }
+    if a == 255 { return px }
+    let r = px & 0xFF
+    let g = (px >> 8) & 0xFF
+    let b = (px >> 16) & 0xFF
+    let half = a >> 1
+    let ur = (r * 255 + half) / a
+    let ug = (g * 255 + half) / a
+    let ub = (b * 255 + half) / a
+    let cr = if ur > 255 { 255 } else { ur }
+    let cg = if ug > 255 { 255 } else { ug }
+    let cb = if ub > 255 { 255 } else { ub }
+    cr | (cg << 8) | (cb << 16) | (a << 24)
+}
+
+const MAX_IDAT_CHUNK: u64 = 1024 * 1024
+
+/// Converts premultiplied `Canvas` pixels to tightly packed straight RGBA8 bytes,
+/// reusing `out`'s existing allocation when its capacity is already sufficient.
+pub fn canvas_to_rgba8(canvas: Canvas, mut out: Vec<u8>) {
+    let n = canvas.pixels.len()
+    out.clear()
+    out.reserve_u8(n)
+    if n == 0 { return }
+    out.push_bytes(canvas.pixels.view_of())
+    let i: u64 = 0
+    while i + 4 <= n {
+        let px = std.bytes.load_u32_le(canvas.pixels, i)
+        if px != 0 && (px >> 24) != 255 {
+            std.bytes.store_u32_le(mut out.items, i, unpremul_word(px))
+        }
+        i += 4
+    }
+}
+
+/// Serializes `Canvas` as binary PPM (`P6`, RGB8 composited over opaque black).
+pub fn encode_ppm(canvas: Canvas) -> Vec<u8> {
+    let hdr: str = "P6\n${canvas.width} ${canvas.height}\n255\n"
+    let n = canvas.pixels.len()
+    let out = std.bytes.Bytes.with_capacity(hdr.len() + (n >> 2) * 3)
+    out.push_str(hdr)
+    let i: u64 = 0
+    while i + 4 <= n {
+        out.push_byte(canvas.pixels[i])
+        out.push_byte(canvas.pixels[i + 1])
+        out.push_byte(canvas.pixels[i + 2])
+        i += 4
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+@inline
+fn push_u32_be(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24) & 0xFF).to_u8())
+    out.push(((v >> 16) & 0xFF).to_u8())
+    out.push(((v >> 8) & 0xFF).to_u8())
+    out.push((v & 0xFF).to_u8())
+}
+
+fn push_chunk(mut out: Vec<u8>, ctype: [u8; 4], payload: [u8]) {
+    let plen = payload.len()
+    push_u32_be(mut out, plen.to_u32())
+    let crc_start = out.len()
+    out.push(ctype[0]); out.push(ctype[1]); out.push(ctype[2]); out.push(ctype[3])
+    if plen > 0 {
+        out.push_bytes(payload)
+    }
+    let crc = std.hash.crc32(out[crc_start..out.len()])
+    push_u32_be(mut out, crc)
+}
+
+/// SWAR wrapping lane-wise byte subtraction `a - b` on 4 packed bytes in `u32`.
+@inline
+@overflow(wrap)
+fn sub_u8x4(a: u32, b: u32) -> u32 {
+    let lo = ((a | 0x8080_8080) - (b & 0x7F7F_7F7F))
+    lo ^ ((a ^ (b ^ 0xFFFF_FFFF)) & 0x8080_8080)
+}
+
+fn fill_filtered_rows(canvas: Canvas, use_sub: bool) -> Vec<u8> {
+    let w = canvas.width
+    let h = canvas.height
+    let row_bytes = 1 + w * 4
+    let raw = Vec.filled<u8>(row_bytes * h, 0)
+    for y in 0..h {
+        let src_row = (y * w) << 2
+        let dst_row = y * row_bytes
+        if use_sub {
+            raw[dst_row] = 1
+            let prev_raw: u32 = 0
+            let prev_st: u32 = 0
+            for x in 0..w {
+                let px = std.bytes.load_u32_le(canvas.pixels, src_row + (x << 2))
+                if px == prev_raw {
+                    // Unchanged pixel -> Sub diff is 0; `raw` is already zero-filled.
+                    continue
+                }
+                let st = if px == 0 { 0u32 } else if (px >> 24) == 255 { px } else { unpremul_word(px) }
+                let diff = sub_u8x4(st, prev_st)
+                if diff != 0 {
+                    std.bytes.store_u32_le(mut raw.items, dst_row + 1 + (x << 2), diff)
+                }
+                prev_raw = px
+                prev_st = st
+            }
+        } else {
+            for x in 0..w {
+                let px = std.bytes.load_u32_le(canvas.pixels, src_row + (x << 2))
+                if px != 0 {
+                    let st = if (px >> 24) == 255 { px } else { unpremul_word(px) }
+                    std.bytes.store_u32_le(mut raw.items, dst_row + 1 + (x << 2), st)
+                }
+            }
+        }
+    }
+    raw
+}
+
+fn push_zlib_stored(input: [u8], mut out: Vec<u8>) {
+    out.push(0x78)
+    out.push(0x01)
+    let n = input.len()
+    let pos: u64 = 0
+    if n == 0 {
+        out.push(1)
+        out.push(0); out.push(0)
+        out.push(0xFF); out.push(0xFF)
+    } else {
+        while pos < n {
+            let rem = n - pos
+            let chunk = if rem > 65535 { 65535u64 } else { rem }
+            let is_last: u8 = if pos + chunk >= n { 1 } else { 0 }
+            let len16 = chunk.to_u16()
+            let nlen16 = len16 ^ 0xFFFF
+            out.push(is_last)
+            out.push((len16 & 0xFF).to_u8())
+            out.push((len16 >> 8).to_u8())
+            out.push((nlen16 & 0xFF).to_u8())
+            out.push((nlen16 >> 8).to_u8())
+            out.push_bytes(input[pos..pos + chunk])
+            pos += chunk
+        }
+    }
+    let adler = std.compress.deflate.adler32(input)
+    push_u32_be(mut out, adler)
+}
+
+/// Encodes `canvas` as a valid 8-bit RGBA PNG, splitting `IDAT` into chunks of at most 1 MiB.
+/// `level == 0` emits uncompressed stored zlib blocks; `1..=9` uses `std.compress.deflate`.
+pub fn encode_png(canvas: Canvas, level: u8, use_sub: bool) -> Result<Vec<u8>, SvgError> {
+    let w = canvas.width
+    let h = canvas.height
+    let expected_bytes = match validate_canvas_size(w, h) {
+        .Ok(b) => b
+        .Err(e) => return .Err(e)
+    }
+    if canvas.pixels.len() != expected_bytes {
+        return .Err(.InvalidDimension)
+    }
+    let raw = fill_filtered_rows(canvas, use_sub)
+    let zbuf: Vec<u8> = Vec.with_capacity_u8(raw.len() / 2 + 4096)
+    if level == 0 {
+        push_zlib_stored(raw.view_of(), mut zbuf)
+    } else {
+        let scratch = std.compress.deflate.CompressScratch.new()
+        let before = zbuf.len()
+        let written = std.compress.deflate.deflate_zlib_level_with_scratch_into(raw.view_of(), level, mut scratch, mut zbuf)
+        if written == 0 || zbuf.len() - before != written {
+            return .Err(.DeflateFailed)
+        }
+    }
+
+    let zlen = zbuf.len()
+    let idat_chunks = if zlen == 0 { 1u64 } else { (zlen + MAX_IDAT_CHUNK - 1) / MAX_IDAT_CHUNK }
+    let out: Vec<u8> = Vec.with_capacity_u8(zlen + idat_chunks * 12 + 64)
+
+    out.push(137); out.push(80); out.push(78); out.push(71)
+    out.push(13); out.push(10); out.push(26); out.push(10)
+
+    let ihdr: Vec<u8> = Vec.with_capacity_u8(13)
+    push_u32_be(mut ihdr, w.to_u32())
+    push_u32_be(mut ihdr, h.to_u32())
+    ihdr.push(8); ihdr.push(6); ihdr.push(0); ihdr.push(0); ihdr.push(0)
+    push_chunk(mut out, [73, 72, 68, 82], ihdr.view_of())
+
+    let pos: u64 = 0
+    while pos < zlen {
+        let rem = zlen - pos
+        let chunk = if rem > MAX_IDAT_CHUNK { MAX_IDAT_CHUNK } else { rem }
+        push_chunk(mut out, [73, 68, 65, 84], zbuf[pos..pos + chunk])
+        pos += chunk
+    }
+
+    push_chunk(mut out, [73, 69, 78, 68], [])
+    .Ok(move out)
+}

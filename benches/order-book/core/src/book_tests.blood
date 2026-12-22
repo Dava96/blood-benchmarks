@@ -1,0 +1,144 @@
+namespace order_book_core
+
+struct RecordedReports {
+    items: Vec<Report>,
+}
+
+priv layer VecSink(move buf: std.sync.Shared<std.sync.Mutex<RecordedReports>>): ReportSink {
+    fn push(r: Report) {
+        std.sync.Shared.with_mutex<RecordedReports, ()>(buf, |mut st: RecordedReports| {
+            st.items.push(r)
+        })
+    }
+}
+
+fn new_msg(kind: u8, order_id: u64, seq: u64, price: i64, qty: u32, side: u8, ioc: u8) -> Msg {
+    Msg {
+        kind, _pad0: 0u8, _pad1: 0u16, _pad2: 0u32,
+        order_id, seq, price, qty, side, ioc, _pad3: 0u16,
+    }
+}
+
+fn run_batch(mut b: Book, msgs: [Msg]) -> Vec<Report> {
+    let buf = std.sync.Shared.new_mutex<RecordedReports>(RecordedReports { items: Vec.new<Report>() })
+    defer std.sync.Shared.release_mutex(move buf)
+    let sink_buf = buf.share()
+    provide { VecSink(move sink_buf) } {
+        process_batch(mut b, msgs)
+    }
+    std.sync.Shared.with_mutex<RecordedReports, Vec<Report>>(buf, |mut st: RecordedReports| {
+        let out: Vec<Report> = st.items.clone()
+        st.items.clear()
+        out
+    })
+}
+
+test "duplicate live order id is rejected without orphaning direct slot" {
+    let b: Book = book_new()
+    let msgs: [Msg; 3] = [
+        new_msg(MSG_NEW, 42u64, 1u64, 100i64, 10u32, SIDE_BUY, 0u8),
+        // Duplicate live ID at a different price and quantity must be ignored.
+        new_msg(MSG_NEW, 42u64, 2u64, 200i64, 99u32, SIDE_BUY, 0u8),
+        // Cancel must still cancel the original resting order (10 @ 100).
+        new_msg(MSG_CANCEL, 42u64, 3u64, 0i64, 0u32, 0u8, 0u8),
+    ]
+    let reps: Vec<Report> = run_batch(mut b, msgs)
+    assert reps.len() == 2u64
+    assert reps[0].kind == REP_ORDER_ACK && reps[0].price == 100i64 && reps[0].qty == 10u32
+    assert reps[1].kind == REP_CANCEL_ACK && reps[1].price == 100i64 && reps[1].qty == 10u32
+    assert best_bid(b) == std.i64.MIN
+    assert depth_at(b, 100i64, SIDE_BUY) == 0u64
+    assert depth_at(b, 200i64, SIDE_BUY) == 0u64
+    assert b.slab_used == 1u32
+}
+
+test "duplicate live order id in overflow id_map is rejected" {
+    let b: Book = book_new()
+    let big_id: u64 = DIRECT_ID_CAP + 77u64
+    let msgs: [Msg; 3] = [
+        new_msg(MSG_NEW, big_id, 1u64, 500i64, 25u32, SIDE_SELL, 0u8),
+        // Crossing opposite-side duplicate ID must also be rejected before ACK or fill.
+        new_msg(MSG_NEW, big_id, 2u64, 600i64, 25u32, SIDE_BUY, 0u8),
+        new_msg(MSG_CANCEL, big_id, 3u64, 0i64, 0u32, 0u8, 0u8),
+    ]
+    let reps: Vec<Report> = run_batch(mut b, msgs)
+    assert reps.len() == 2u64
+    assert reps[0].kind == REP_ORDER_ACK && reps[0].order_id == big_id && reps[0].qty == 25u32
+    assert reps[1].kind == REP_CANCEL_ACK && reps[1].order_id == big_id && reps[1].price == 500i64
+    assert best_ask(b) == std.i64.MAX
+    assert best_bid(b) == std.i64.MIN
+    assert depth_at(b, 500i64, SIDE_SELL) == 0u64
+    assert depth_at(b, 600i64, SIDE_BUY) == 0u64
+}
+
+test "rest_new_order directly rejects duplicate live id" {
+    let b: Book = book_new()
+    rest_new_order(mut b, .Buy, 7u64, 150i64, 10u32)
+    rest_new_order(mut b, .Buy, 7u64, 160i64, 20u32)
+    assert best_bid(b) == 150i64
+    assert depth_at(b, 150i64, SIDE_BUY) == 10u64
+    assert depth_at(b, 160i64, SIDE_BUY) == 0u64
+    assert b.slab_used == 1u32
+}
+
+test "order id reuse succeeds after cancel and after full fill" {
+    let b: Book = book_new()
+    let msgs: [Msg; 6] = [
+        new_msg(MSG_NEW, 10u64, 1u64, 100i64, 5u32, SIDE_BUY, 0u8),
+        new_msg(MSG_CANCEL, 10u64, 2u64, 0i64, 0u32, 0u8, 0u8),
+        new_msg(MSG_NEW, 10u64, 3u64, 105i64, 5u32, SIDE_BUY, 0u8),
+        new_msg(MSG_NEW, 11u64, 4u64, 105i64, 5u32, SIDE_SELL, 0u8),
+        new_msg(MSG_NEW, 10u64, 5u64, 110i64, 8u32, SIDE_BUY, 0u8),
+        new_msg(MSG_NEW, 11u64, 6u64, 120i64, 3u32, SIDE_SELL, 0u8),
+    ]
+    let reps: Vec<Report> = run_batch(mut b, msgs)
+    assert reps.len() == 7u64
+    assert best_bid(b) == 110i64 && depth_at(b, 110i64, SIDE_BUY) == 8u64
+    assert best_ask(b) == 120i64 && depth_at(b, 120i64, SIDE_SELL) == 3u64
+}
+
+test "unknown message kind and invalid side are ignored" {
+    let b: Book = book_new()
+    let msgs: [Msg; 6] = [
+        new_msg(MSG_NEW, 1u64, 1u64, 100i64, 10u32, SIDE_BUY, 0u8),
+        // Previously fell through to MSG_MODIFY and mutated resting order 1.
+        new_msg(3u8, 1u64, 2u64, 999i64, 999u32, SIDE_BUY, 0u8),
+        new_msg(255u8, 999u64, 3u64, 100i64, 10u32, SIDE_BUY, 0u8),
+        // Invalid side on new order.
+        new_msg(MSG_NEW, 2u64, 4u64, 100i64, 10u32, 2u8, 0u8),
+        new_msg(MSG_NEW, 3u64, 5u64, 100i64, 10u32, 255u8, 0u8),
+        // Valid cancel confirms order 1 was untouched.
+        new_msg(MSG_CANCEL, 1u64, 6u64, 0i64, 0u32, 0u8, 0u8),
+    ]
+    let reps: Vec<Report> = run_batch(mut b, msgs)
+    assert reps.len() == 2u64
+    assert reps[0].kind == REP_ORDER_ACK && reps[0].order_id == 1u64
+    assert reps[1].kind == REP_CANCEL_ACK && reps[1].price == 100i64 && reps[1].qty == 10u32
+    assert depth_at(b, 100i64, 2u8) == 0u64
+    assert best_bid(b) == std.i64.MIN
+    assert best_ask(b) == std.i64.MAX
+}
+
+test "overflow prices match and maintain best bid and ask" {
+    let b: Book = book_new()
+    let hi: i64 = PRICE_CAP_I64 + 100i64
+    let lo: i64 = -50i64
+    let msgs: [Msg; 6] = [
+        new_msg(MSG_NEW, 1u64, 1u64, lo, 10u32, SIDE_BUY, 0u8),
+        new_msg(MSG_NEW, 2u64, 2u64, hi, 10u32, SIDE_SELL, 0u8),
+        new_msg(MSG_NEW, 3u64, 3u64, hi + 10i64, 5u32, SIDE_SELL, 0u8),
+        // Sweep across `hi` overflow ask and partially into `hi + 10`.
+        new_msg(MSG_NEW, 4u64, 4u64, hi + 10i64, 12u32, SIDE_BUY, 0u8),
+        // Sweep `lo` overflow bid.
+        new_msg(MSG_NEW, 5u64, 5u64, lo - 1i64, 10u32, SIDE_SELL, 1u8),
+        // Check direct + overflow ordering.
+        new_msg(MSG_NEW, 6u64, 6u64, 50i64, 4u32, SIDE_BUY, 0u8),
+    ]
+    let reps: Vec<Report> = run_batch(mut b, msgs)
+    assert reps.len() == 9u64
+    assert reps[4].kind == REP_TRADE && reps[4].side == 0u8 && reps[4].price == hi && reps[4].qty == 10u32
+    assert reps[5].kind == REP_TRADE && reps[5].side == 0u8 && reps[5].price == hi + 10i64 && reps[5].qty == 2u32
+    assert reps[7].kind == REP_TRADE && reps[7].side == 0u8 && reps[7].price == lo && reps[7].qty == 10u32
+    assert best_ask(b) == hi + 10i64 && depth_at(b, hi + 10i64, SIDE_SELL) == 3u64
+    assert best_bid(b) == 50i64 && depth_at(b, 50i64, SIDE_BUY) == 4u64
+}

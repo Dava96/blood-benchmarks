@@ -1,0 +1,131 @@
+namespace regex_bench
+
+priv fn parse_u64(s: str) -> u64 {
+    let b: [u8] = s
+    let n: u64 = 0u64
+    for i in 0..b.len {
+        let c: u8 = b[i]
+        if c >= 48u8 && c <= 57u8 {
+            n = n * 10u64 + (c - 48u8).to_u64()
+        }
+    }
+    n
+}
+
+priv fn println_out(s: str) needs { std.sys.Stdio } {
+    let line: str = "${s}\n"
+    let _ = (try std.sys.Stdio.write_out(line)).ok()
+}
+
+priv fn compile(engine: str, pat: str) -> regex.Matcher fails { regex.Refused } {
+    if engine == "bytes" {
+        return regex.Matcher.compile(pat, regex.CompileOptions { unicode: false, budget: regex.BudgetMode.Runtime })?
+    }
+    if engine == "const" {
+        return regex.Matcher.compile(pat, regex.CompileOptions {})?
+    }
+    regex.Matcher.compile(pat, regex.CompileOptions { budget: regex.BudgetMode.Runtime })?
+}
+
+priv fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len < 3u64 {
+        std.sys.Stdio.eprintln("usage: regex_bench <mode> <pattern> <file> [iters]")
+        return 2u8
+    }
+    let mode: str = args[0u64]
+    let pat: str = args[1u64]
+    let path: str = args[2u64]
+    let iters: u64 = if args.len >= 4u64 { parse_u64(args[3u64]) } else { 1u64 }
+
+    let text: str = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("read error")
+            return 2u8
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("utf8 error")
+            return 2u8
+        },
+    }
+    let hay: [u8] = text
+
+    let engine: str = if mode == "bytes_find_all" || mode == "bytes_is_match" || mode == "bytes_info" {
+        "bytes"
+    } else if mode == "const_find_all" || mode == "const_info" {
+        "const"
+    } else {
+        "unicode"
+    }
+    let m: regex.Matcher = try {
+        compile(engine, pat)?
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("regex error: ${err.why}")
+            return 2u8
+        },
+    }
+
+    if mode == "info" || mode == "bytes_info" || mode == "const_info" {
+        println_out("uses_pike=${m.uses_pike()} flat_dfa=${m.has_flat_dfa()} teddy=${m.has_teddy()} teddy_full=${m.teddy_is_full()}")
+        return 0u8
+    }
+
+    let scratch: regex.Scratch = m.scratch()
+    let out: buf<regex.Span> = std.buf.new<regex.Span>()
+    let total_count: u64 = 0u64
+    let total_lo: u64 = 0u64
+    let total_hi: u64 = 0u64
+
+    let is_is_match: bool = mode == "is_match" || mode == "bytes_is_match"
+    let is_find_at: bool = mode == "find_at"
+
+    for _it in 0..iters {
+        out.clear()
+        if is_is_match {
+            if m.is_match_bytes_at_scratch(hay, 0u64, mut scratch) {
+                total_count = total_count.wrapping_add(1u64)
+            }
+        } else if is_find_at {
+            let at: u64 = 0u64
+            let last_end: u64 = 0u64
+            let has_last: bool = false
+            while at <= hay.len {
+                match m.find_bytes_at_scratch(hay, at, mut scratch) {
+                    Option.None => break,
+                    Option.Some(sp) => {
+                        if has_last && sp.lo == sp.hi && sp.lo == last_end {
+                            at = at + 1u64
+                            continue
+                        }
+                        total_count = total_count.wrapping_add(1u64)
+                        total_lo = total_lo.wrapping_add(sp.lo)
+                        total_hi = total_hi.wrapping_add(sp.hi)
+                        last_end = sp.hi
+                        has_last = true
+                        at = if sp.hi > sp.lo { sp.hi } else { sp.hi + 1u64 }
+                    },
+                }
+            }
+        } else {
+            m.find_all_bytes_into_scratch(hay, mut scratch, mut out)
+            let n: u64 = out.len()
+            total_count = total_count.wrapping_add(n)
+            for i in 0..n {
+                let sp: regex.Span = out.get(i)
+                total_lo = total_lo.wrapping_add(sp.lo)
+                total_hi = total_hi.wrapping_add(sp.hi)
+            }
+        }
+    }
+    println_out("${total_count} ${total_lo} ${total_hi}")
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args: Vec<str> = std.os.args()
+        run(args.view_of())
+    }
+}

@@ -1,0 +1,207 @@
+[benchmark]
+name = "tree-sitter"
+description = "Full-featured zero-unsafe incremental GLR parser runtime (bsitter) vs C libtree-sitter on tree-sitter-json (ABI 14), tree-sitter-regex (ABI 15, parity-tested 37/37, not timed), tree-sitter-c (ABI 15, GLR + keyword lexing), and tree-sitter-javascript (ABI 15, GLR + keyword lexing + reserved words + pure-Blood external scanner). Conclusive bbench Faster headline (11/18 Blood rows; 7/18 Blood and 9/9 C-LTO rows Inconclusive due to Bimodal/Noisy/OverlappingCi; 27/36 rows carry NOISY warnings; locked = false): 1.78-2.08x fresh, 1.23-1.37x incremental. Includes TSPoint row/column tracking, persistent copy-on-write edits, and generational suffix compaction. Remaining gaps vs full libtree-sitter: no minimum-cost error recovery, no non-contiguous included_ranges, no UTF-16/TSQuery, no WASM/cancellation, static ScannerKind dispatch (currently JavaScript + None), MAX_ZERO_WIDTH_STEPS=4096 guard, and U+FFFD vs TS_DECODE_ERROR (-1) on invalid UTF-8."
+status = "HISTORICAL_PRE_HARDENING / NEEDS_RERUN"
+needs_quiet_rerun = true
+scope_caveat = true
+parity_only_grammars = ["regex"]
+headline_conclusive_fresh = "1.78-2.08x vs C -O3 (7/10 Blood rows Faster; 3/10 Inconclusive: Bimodal — c_fresh_corpus_10x is excluded)"
+headline_conclusive_incremental = "1.23-1.37x vs C -O3 (4/8 Blood rows Faster; 4/8 Inconclusive: 3 Bimodal, 1 Noisy)"
+headline_caveat = "Historical pre-hardening measurements (timed bsitter binaries 324,208/317,080 B vs committed post-hardening 335,792/329,624 B; post-hardening paired A/B wall-clock verdicts are 7/7 Inconclusive and C was not rerun). All 9/9 suites ran unlocked (locked = false, --max-load 2.0, load_1m 0.24-0.90; 8/9 above the 0.5 methodology cap). Committed hardened code is awaiting a locked, quiet v0.0.13 rerun against both C builds."
+noisy_rows = "27/36 (32/36 with any warning; locked = false on 9/9 suites)"
+redactions = "Host-specific upstream checkout paths were normalized to $TS_REF in bench.toml, BUILD.md, and results/v0.0.12/tree-sitter.json (16 command occurrences across 4 suites), and kernel strings were normalized to 7.0.0-linux-vm in BUILD.md and results/v0.0.12/tree-sitter.json."
+tier = "idiomatic-safe"
+unsafe = false
+blood_version = "0.0.12"
+cpu_target = "x86-64-v3"
+results = "results/v0.0.12/tree-sitter.json"
+build_notes = "benches/tree-sitter/BUILD.md"
+
+[upstream]
+tree_sitter_repo = "https://github.com/tree-sitter/tree-sitter"
+tree_sitter_commit = "dd909459af39a0dabdbbf3762626f5bbd10bd7bb"
+tree_sitter_json_repo = "https://github.com/tree-sitter/tree-sitter-json"
+tree_sitter_json_commit = "254c42a6476413b776221e03982ac8ae159eeb72"
+tree_sitter_regex_repo = "https://github.com/tree-sitter/tree-sitter-regex"
+tree_sitter_regex_commit = "b2ac15e27fce703d2f37a79ccd94a5c0cbe9720b"
+tree_sitter_c_repo = "https://github.com/tree-sitter/tree-sitter-c"
+tree_sitter_c_commit = "b780e47fc780ddc8da13afa35a3f4ed5c157823d"
+tree_sitter_javascript_repo = "https://github.com/tree-sitter/tree-sitter-javascript"
+tree_sitter_javascript_commit = "58404d8cf191d69f2674a8fd507bd5776f46cb11"
+lodash_repo = "https://github.com/lodash/lodash"
+lodash_commit = "2b5e6f7399a7b48005140b5d5c6bc6c0e62919a8"
+acorn_repo = "https://github.com/acornjs/acorn"
+acorn_commit = "9e3a9ebf2e4d94bb74dc8fcbd3804654c59c85a8"
+lua_repo = "https://github.com/lua/lua"
+lua_commit = "febad3d2559631411aaa9916597617ed5a76a185"
+jquery_js_source = "tree-sitter-javascript/examples/jquery.js (commit 58404d8cf191d69f2674a8fd507bd5776f46cb11)"
+jquery_js_bytes = 247351
+jquery_js_sha256 = "140ff438eaaede046f1ceba27579d16dc980595709391873fa9bf74d7dbe53ac"
+text_editor_component_js_source = "tree-sitter-javascript/examples/text-editor-component.js (commit 58404d8cf191d69f2674a8fd507bd5776f46cb11)"
+text_editor_component_js_bytes = 151531
+text_editor_component_js_sha256 = "abe4f0e324382be35a6c11a659d3de1133017178f9a45113502f345cee00f76a"
+cluster_c_source = "tree-sitter-c/examples/cluster.c (commit b780e47fc780ddc8da13afa35a3f4ed5c157823d)"
+cluster_c_bytes = 216674
+cluster_c_sha256 = "6be2385d2c5cc453479e99dc89e881e58d5cca6f4bbb08198bc09af3931d8486"
+lodash_js_source = "lodash/lodash.js (commit 2b5e6f7399a7b48005140b5d5c6bc6c0e62919a8)"
+lodash_js_bytes = 545953
+lodash_js_sha256 = "9bd765def21a6704a6d7e54ecf76004811ba7df19b387b60e04740785794e376"
+
+[data]
+bstb_version = 2
+grammar_json = "benches/tree-sitter/data/json.bstb"
+grammar_json_bytes = 4133
+grammar_json_sha256 = "836325cb55c2ee1c788c629862d369a37073750ea924b772d076272e7826c194"
+grammar_regex = "benches/tree-sitter/data/regex.bstb"
+grammar_regex_bytes = 17851
+grammar_regex_sha256 = "010923beefa20d6003d64523a89fdb0021cbebcb858a90db80098d6ee71e233e"
+grammar_c = "benches/tree-sitter/data/c.bstb"
+grammar_c_bytes = 398967
+grammar_c_sha256 = "0159e213550729ea9f6ce61d51901603b334d9fef1c2546fcb6c1cb7d211398b"
+grammar_javascript = "benches/tree-sitter/data/javascript.bstb"
+grammar_javascript_bytes = 318826
+grammar_javascript_sha256 = "f044145229a4d5a8fec5f123d9079873bcbea784f0629d91a457e6cc320f2774"
+extractor = "benches/tree-sitter/data/extract_tables.py"
+generator = "benches/tree-sitter/data/gen_json.py"
+corpus_builder = "benches/tree-sitter/data/build_corpus.py"
+corpus_builder_note = "Run 'python3 benches/tree-sitter/data/build_corpus.py --ref $TS_REF --out benches/tree-sitter/data/generated' (or --fetch) to assemble bench_c.c and bench_js.js in exact order with a single LF after each file and SHA-256 verification. Historical v0.0.12 receipt commands referenced benches/tree-sitter/data/ directly; data/generated/ is gitignored."
+generated_fixture = "benches/tree-sitter/data/generated/bench_1mb.json"
+generated_fixture_bytes = 1055225
+generated_fixture_sha256 = "7782d93acb0b7b9209a35e0412bcda5fe9d1a445924ca38cea91928d61901ac5"
+c_corpus_fixture = "benches/tree-sitter/data/generated/bench_c.c"
+c_corpus_files = 13
+c_corpus_bytes = 344251
+c_corpus_sha256 = "396e0618e38856f24b7f3a0c618d6d7c65fe17ee9cfa3c3f90392470182d51d4"
+js_corpus_fixture = "benches/tree-sitter/data/generated/bench_js.js"
+js_corpus_files = 27
+js_corpus_bytes = 1245037
+js_corpus_sha256 = "7c1ea6952c8a6da90950c64329cfba8589d2cdf9e8d7391a55394e17fbaaffe0"
+generated_fixture_mid_edit_offset = 527685
+cluster_c_mid_edit_offset = 114551
+lodash_js_mid_edit_offset = 302803
+verifier = "benches/tree-sitter/data/verify.py"
+
+[caveats]
+scope_gaps = "No minimum-cost error recovery, no non-contiguous included_ranges, no TSQuery, no UTF-16, no WASM grammar loading, and no cancellation/progress callbacks. All timed inputs are valid files, so missing error recovery is never exercised during timing."
+incremental_edit_shape = "All timed incremental workloads toggle a single ASCII digit ('1' <-> '2') at one fixed mid-file offset (same length, same token kind — best case for reuse). Inserts, deletes, and structural edits are parity-tested only and queued for timing in v0.0.13."
+c_allocator = "C rivals use untuned per-node glibc malloc/free vs Blood's flat append-only arena (1.47-1.70x higher fresh-parse peak RSS vs C -O3). No C control using ts_set_allocator (mimalloc or bump arena) was run in v0.0.12; queued for v0.0.13."
+stale_receipts = "Standalone files results/v0.0.12/tree-sitter-{fresh,inc-1k,inc-20k}.json are superseded by results/v0.0.12/tree-sitter.json (captured at load 1.74-1.80 without PMU counters) and must not be cited."
+
+[build.blood_release]
+workdir = "benches/tree-sitter/blood"
+env = { BLOOD_CPU = "x86-64-v3", BLOOD_JOBS = "3" }
+command = "blood build --release bsitter.main -o ../out/bsitter-rel"
+
+[build.blood_thin_lto]
+workdir = "benches/tree-sitter/blood"
+env = { BLOOD_CPU = "x86-64-v3", BLOOD_JOBS = "3" }
+command = "blood build --release --lto=thin bsitter.main -o ../out/bsitter-thin"
+
+[build.c_json_release]
+notes = "Requires shallow clones under $TS_REF"
+command = "clang-23 -O3 -DNDEBUG -march=x86-64-v3 -I$TS_REF/tree-sitter/lib/include -I$TS_REF/tree-sitter/lib/src -I$TS_REF/tree-sitter-json/src $TS_REF/tree-sitter/lib/src/lib.c $TS_REF/tree-sitter-json/src/parser.c benches/tree-sitter/c/main.c -o benches/tree-sitter/out/ts_json"
+
+[build.c_json_thin_lto]
+notes = "Requires shallow clones under $TS_REF"
+command = "clang-23 -O3 -DNDEBUG -flto=thin -march=x86-64-v3 -I$TS_REF/tree-sitter/lib/include -I$TS_REF/tree-sitter/lib/src -I$TS_REF/tree-sitter-json/src $TS_REF/tree-sitter/lib/src/lib.c $TS_REF/tree-sitter-json/src/parser.c benches/tree-sitter/c/main.c -o benches/tree-sitter/out/ts_json_lto"
+
+[build.c_regex_release]
+notes = "Parity-only (37/37); not timed. Requires shallow clones under $TS_REF"
+command = "clang-23 -O3 -DNDEBUG -march=x86-64-v3 -I$TS_REF/tree-sitter/lib/include -I$TS_REF/tree-sitter/lib/src -I$TS_REF/tree-sitter-regex/src -Dtree_sitter_json=tree_sitter_regex $TS_REF/tree-sitter/lib/src/lib.c $TS_REF/tree-sitter-regex/src/parser.c benches/tree-sitter/c/main.c -o benches/tree-sitter/out/ts_regex"
+
+[build.c_c_release]
+notes = "Requires shallow clones under $TS_REF"
+command = "clang-23 -O3 -DNDEBUG -march=x86-64-v3 -I$TS_REF/tree-sitter/lib/include -I$TS_REF/tree-sitter/lib/src -I$TS_REF/tree-sitter-c/src -Dtree_sitter_json=tree_sitter_c $TS_REF/tree-sitter/lib/src/lib.c $TS_REF/tree-sitter-c/src/parser.c benches/tree-sitter/c/main.c -o benches/tree-sitter/out/ts_c"
+
+[build.c_c_thin_lto]
+notes = "Requires shallow clones under $TS_REF"
+command = "clang-23 -O3 -DNDEBUG -flto=thin -march=x86-64-v3 -I$TS_REF/tree-sitter/lib/include -I$TS_REF/tree-sitter/lib/src -I$TS_REF/tree-sitter-c/src -Dtree_sitter_json=tree_sitter_c $TS_REF/tree-sitter/lib/src/lib.c $TS_REF/tree-sitter-c/src/parser.c benches/tree-sitter/c/main.c -o benches/tree-sitter/out/ts_c_lto"
+
+[build.c_js_release]
+notes = "Requires shallow clones under $TS_REF"
+command = "clang-23 -O3 -DNDEBUG -march=x86-64-v3 -I$TS_REF/tree-sitter/lib/include -I$TS_REF/tree-sitter/lib/src -I$TS_REF/tree-sitter-javascript/src -Dtree_sitter_json=tree_sitter_javascript $TS_REF/tree-sitter/lib/src/lib.c $TS_REF/tree-sitter-javascript/src/parser.c $TS_REF/tree-sitter-javascript/src/scanner.c benches/tree-sitter/c/main.c -o benches/tree-sitter/out/ts_js"
+
+[build.c_js_thin_lto]
+notes = "Requires shallow clones under $TS_REF"
+command = "clang-23 -O3 -DNDEBUG -flto=thin -march=x86-64-v3 -I$TS_REF/tree-sitter/lib/include -I$TS_REF/tree-sitter/lib/src -I$TS_REF/tree-sitter-javascript/src -Dtree_sitter_json=tree_sitter_javascript $TS_REF/tree-sitter/lib/src/lib.c $TS_REF/tree-sitter-javascript/src/parser.c $TS_REF/tree-sitter-javascript/src/scanner.c benches/tree-sitter/c/main.c -o benches/tree-sitter/out/ts_js_lto"
+
+[[workloads]]
+name = "json_fresh_1mb_10x"
+language = "json"
+description = "Fresh parse of 1,055,225-byte JSON document repeated 10 times (dropping tree between parses)"
+iterations = 10
+c_bin = "ts_json"
+c_args = ["fresh", "json", "benches/tree-sitter/data/generated/bench_1mb.json", "10"]
+blood_args = ["fresh", "benches/tree-sitter/data/json.bstb", "benches/tree-sitter/data/generated/bench_1mb.json", "10"]
+
+[[workloads]]
+name = "json_inc_1byte_1000x"
+language = "json"
+description = "Initial fresh parse + 1,000 incremental 1-byte edits toggling byte at offset 527685 ('1' <-> '2')"
+iterations = 1000
+c_bin = "ts_json"
+c_args = ["inc", "json", "benches/tree-sitter/data/generated/bench_1mb.json", "1000", "527685", "1", "2"]
+blood_args = ["inc", "benches/tree-sitter/data/json.bstb", "benches/tree-sitter/data/generated/bench_1mb.json", "1000", "527685", "1", "2"]
+
+[[workloads]]
+name = "json_inc_1byte_20000x"
+language = "json"
+description = "Initial fresh parse + 20,000 incremental 1-byte edits toggling byte at offset 527685 ('1' <-> '2')"
+iterations = 20000
+c_bin = "ts_json"
+c_args = ["inc", "json", "benches/tree-sitter/data/generated/bench_1mb.json", "20000", "527685", "1", "2"]
+blood_args = ["inc", "benches/tree-sitter/data/json.bstb", "benches/tree-sitter/data/generated/bench_1mb.json", "20000", "527685", "1", "2"]
+
+[[workloads]]
+name = "c_fresh_cluster_10x"
+language = "c"
+description = "Fresh parse of tree-sitter-c/examples/cluster.c (216,674 B) repeated 10 times"
+iterations = 10
+c_bin = "ts_c"
+c_args = ["fresh", "c", "$TS_REF/tree-sitter-c/examples/cluster.c", "10"]
+blood_args = ["fresh", "benches/tree-sitter/data/c.bstb", "$TS_REF/tree-sitter-c/examples/cluster.c", "10"]
+
+[[workloads]]
+name = "c_fresh_corpus_10x"
+language = "c"
+description = "Fresh parse of 13 concatenated valid real C files (344,251 B, built via data/build_corpus.py) repeated 10 times. v0.0.12 verdict is Inconclusive (Bimodal) and excluded from the headline range."
+iterations = 10
+c_bin = "ts_c"
+c_args = ["fresh", "c", "benches/tree-sitter/data/generated/bench_c.c", "10"]
+blood_args = ["fresh", "benches/tree-sitter/data/c.bstb", "benches/tree-sitter/data/generated/bench_c.c", "10"]
+
+[[workloads]]
+name = "c_inc_1byte_10000x"
+language = "c"
+description = "Initial fresh parse + 10,000 incremental 1-byte edits on cluster.c at offset 114551 ('1' <-> '2')"
+iterations = 10000
+c_bin = "ts_c"
+c_args = ["inc", "c", "$TS_REF/tree-sitter-c/examples/cluster.c", "10000", "114551", "1", "2"]
+blood_args = ["inc", "benches/tree-sitter/data/c.bstb", "$TS_REF/tree-sitter-c/examples/cluster.c", "10000", "114551", "1", "2"]
+
+[[workloads]]
+name = "js_fresh_lodash_10x"
+language = "javascript"
+description = "Fresh parse of lodash.js (545,953 B) repeated 10 times"
+iterations = 10
+c_bin = "ts_js"
+c_args = ["fresh", "js", "$TS_REF/lodash/lodash.js", "10"]
+blood_args = ["fresh", "benches/tree-sitter/data/javascript.bstb", "$TS_REF/lodash/lodash.js", "10"]
+
+[[workloads]]
+name = "js_fresh_corpus_5x"
+language = "javascript"
+description = "Fresh parse of 27 concatenated valid real JS files (1,245,037 B, built via data/build_corpus.py) repeated 5 times."
+iterations = 5
+c_bin = "ts_js"
+c_args = ["fresh", "js", "benches/tree-sitter/data/generated/bench_js.js", "5"]
+blood_args = ["fresh", "benches/tree-sitter/data/javascript.bstb", "benches/tree-sitter/data/generated/bench_js.js", "5"]
+
+[[workloads]]
+name = "js_inc_1byte_10000x"
+language = "javascript"
+description = "Initial fresh parse + 10,000 incremental 1-byte edits on lodash.js at offset 302803 ('1' <-> '2')"
+iterations = 10000
+c_bin = "ts_js"
+c_args = ["inc", "js", "$TS_REF/lodash/lodash.js", "10000", "302803", "1", "2"]
+blood_args = ["inc", "benches/tree-sitter/data/javascript.bstb", "$TS_REF/lodash/lodash.js", "10000", "302803", "1", "2"]

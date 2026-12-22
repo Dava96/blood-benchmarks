@@ -1,0 +1,1028 @@
+namespace related_post_gen
+
+@derive(Copy)
+struct PostMeta {
+    id_off: u32,
+    id_len: u32,
+    tags_off: u32,
+    tags_len: u32,
+    json_off: u32,
+    json_len: u32,
+}
+
+@derive(Copy)
+struct ByteSpan {
+    off: u32,
+    len: u32,
+}
+
+struct ParsedPosts {
+    posts: Vec<PostMeta>,
+    post_json: std.bytes.Bytes,
+    post_tag_off: Vec<u32>,
+    tag_keys: std.bytes.Bytes,
+    tag_spans: Vec<ByteSpan>,
+    max_tags: u64,
+}
+
+struct EmitTile {
+    bytes: std.bytes.Bytes,
+}
+
+struct RunConfig {
+    in_path: str,
+    out_path: str,
+    to_stdout: bool,
+    sequential: bool,
+    checked_add: bool,
+    show_stages: bool,
+    chunk_posts: u64,
+}
+
+fn parse_args(args: [str]) -> Option<RunConfig> needs { std.sys.Stdio } {
+    let cfg = RunConfig {
+        in_path: "../posts.json",
+        out_path: "../related_posts_blood.json",
+        to_stdout: false,
+        sequential: false,
+        checked_add: false,
+        show_stages: false,
+        chunk_posts: 0,
+    }
+    let pos: u64 = 0
+    let i: u64 = 0
+    let n = args.len()
+    while i < n {
+        let a = args[i]
+        if a == "--stdout" {
+            cfg.to_stdout = true
+        } else if a == "--seq" || a == "--sequential" {
+            cfg.sequential = true
+        } else if a == "--checked" {
+            cfg.checked_add = true
+        } else if a == "--stages" {
+            cfg.show_stages = true
+        } else if a == "--chunk" {
+            if i + 1 >= n {
+                std.sys.Stdio.eprintln("error: --chunk requires a value")
+                return .None
+            }
+            i += 1
+            let raw_chunk = args[i]
+            cfg.chunk_posts = std.num.parse_u64(raw_chunk) catch {
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("error: invalid --chunk value: $raw_chunk")
+                    return .None
+                },
+                std.Overflow { .. } => {
+                    std.sys.Stdio.eprintln("error: --chunk value out of range: $raw_chunk")
+                    return .None
+                },
+            }
+        } else if (a == "--input" || a == "-i") && i + 1 < n {
+            i += 1
+            cfg.in_path = args[i].clone()
+        } else if (a == "--output" || a == "-o") && i + 1 < n {
+            i += 1
+            cfg.out_path = args[i].clone()
+        } else if !a.starts_with("-") {
+            if pos == 0 {
+                cfg.in_path = a.clone()
+            } else if pos == 1 {
+                cfg.out_path = a.clone()
+            }
+            pos += 1
+        }
+        i += 1
+    }
+    .Some(cfg)
+}
+
+@inline
+fn is_ws(b: u8) -> bool {
+    b == ' ' || b == '\n' || b == '\r' || b == '\t'
+}
+
+@inline
+fn skip_ws(src: [u8], pos: u64) -> u64 {
+    let p = pos
+    let n = src.len()
+    while p < n && is_ws(src[p]) {
+        p += 1
+    }
+    p
+}
+
+/// Scans an unescaped RFC 8259 JSON string body starting right after `"`.
+/// Rejects unescaped control bytes `< 0x20` and EOF; returns the closing `"` index.
+@inline
+fn scan_plain_str(src: [u8], start: u64) -> u64 {
+    let p = start
+    let n = src.len()
+    let v32 = std.simd.u8x32.splat(32u8)
+    let vq = std.simd.u8x32.splat('"')
+    while p + 32 <= n {
+        let v = std.simd.u8x32.load(src, p)
+        let m = ((v < v32) | (v == vq)).bitmask()
+        if m != 0u32 {
+            let hit = p + std.u32.trailing_zeros(m).to_u64()
+            return if src[hit] == '"' { hit } else { n }
+        }
+        p += 32
+    }
+    while p < n {
+        let b = src[p]
+        if b == '"' {
+            return p
+        }
+        if b < 32u8 {
+            return n
+        }
+        p += 1
+    }
+    n
+}
+
+/// Single-pass strict parser for escape-free UTF-8 `posts.json` inputs.
+/// Returns `None` on unexpected shape/syntax so the caller delegates to `std.json.Cursor`.
+fn try_parse_posts_fast(src: [u8]) -> Option<ParsedPosts> {
+    let n = src.len()
+    // Reject files containing backslash escapes (delegated to full std.json.Cursor).
+    if std.bytes.find_byte(src, 0, n, '\\') != n {
+        return .None
+    }
+    if std.bytes.find_non_ascii(src, 0, n) != n {
+        if !std.bytes.is_valid_utf8(src) {
+            return .None
+        }
+    }
+
+    let p = skip_ws(src, 0)
+    if p >= n || src[p] != '[' {
+        return .None
+    }
+    p += 1
+
+    let est_posts = n / 110 + 64
+    let posts: Vec<PostMeta> = Vec.with_capacity(est_posts)
+    let post_json = std.bytes.Bytes.with_capacity(n + 64)
+    let post_tag_off: Vec<u32> = Vec.with_capacity(est_posts + 1)
+    post_tag_off.push(0u32)
+    let tag_spans: Vec<ByteSpan> = Vec.with_capacity(est_posts * 5)
+    let max_tags: u64 = 0
+    let cur_tags: Vec<ByteSpan> = Vec.with_capacity(8)
+
+    p = skip_ws(src, p)
+    if p < n && src[p] == ']' {
+        p = skip_ws(src, p + 1)
+        if p == n {
+            return .Some(ParsedPosts {
+                posts: move posts,
+                post_json: move post_json,
+                post_tag_off: move post_tag_off,
+                tag_keys: std.bytes.Bytes.new(),
+                tag_spans: move tag_spans,
+                max_tags: 0,
+            })
+        }
+        return .None
+    }
+
+    loop {
+        p = skip_ws(src, p)
+        if p >= n || src[p] != '{' {
+            return .None
+        }
+        p += 1
+
+        let id_lo: u64 = 0
+        let id_hi: u64 = 0
+        let title_lo: u64 = 0
+        let title_hi: u64 = 0
+        cur_tags.clear()
+
+        p = skip_ws(src, p)
+        if p < n && src[p] == '}' {
+            p += 1
+        } else {
+            loop {
+                p = skip_ws(src, p)
+                if p >= n || src[p] != '"' {
+                    return .None
+                }
+                let k_lo = p + 1
+                let k_hi = scan_plain_str(src, k_lo)
+                if k_hi >= n {
+                    return .None
+                }
+                p = skip_ws(src, k_hi + 1)
+                if p >= n || src[p] != ':' {
+                    return .None
+                }
+                p = skip_ws(src, p + 1)
+                let klen = k_hi - k_lo
+                if klen == 3 && src[k_lo] == '_' && src[k_lo + 1] == 'i' && src[k_lo + 2] == 'd' {
+                    if p >= n || src[p] != '"' { return .None }
+                    id_lo = p + 1
+                    id_hi = scan_plain_str(src, id_lo)
+                    if id_hi >= n { return .None }
+                    p = id_hi + 1
+                } else if klen == 5 && std.bytes.eq(src[k_lo..k_hi], "title") {
+                    if p >= n || src[p] != '"' { return .None }
+                    title_lo = p + 1
+                    title_hi = scan_plain_str(src, title_lo)
+                    if title_hi >= n { return .None }
+                    p = title_hi + 1
+                } else if klen == 4 && src[k_lo] == 't' && src[k_lo + 1] == 'a' && src[k_lo + 2] == 'g' && src[k_lo + 3] == 's' {
+                    if p >= n || src[p] != '[' { return .None }
+                    p = skip_ws(src, p + 1)
+                    if p < n && src[p] == ']' {
+                        p += 1
+                    } else {
+                        loop {
+                            p = skip_ws(src, p)
+                            if p >= n || src[p] != '"' { return .None }
+                            let t_lo = p + 1
+                            let t_hi = scan_plain_str(src, t_lo)
+                            if t_hi >= n { return .None }
+                            cur_tags.push(ByteSpan { off: t_lo.to_u32(), len: (t_hi - t_lo).to_u32() })
+                            p = skip_ws(src, t_hi + 1)
+                            if p >= n { return .None }
+                            if src[p] == ',' {
+                                p += 1
+                                continue
+                            }
+                            if src[p] == ']' {
+                                p += 1
+                                break
+                            }
+                            return .None
+                        }
+                    }
+                } else {
+                    return .None
+                }
+
+                p = skip_ws(src, p)
+                if p >= n { return .None }
+                if src[p] == ',' {
+                    p += 1
+                    continue
+                }
+                if src[p] == '}' {
+                    p += 1
+                    break
+                }
+                return .None
+            }
+        }
+
+        let tc_count = cur_tags.len()
+        if tc_count > max_tags {
+            max_tags = tc_count
+        }
+        let id_len = id_hi - id_lo
+        let title_len = title_hi - title_lo
+        let tags_bytes: u64 = 2
+        for k in 0..tc_count {
+            tags_bytes += cur_tags[k].len.to_u64() + 3
+        }
+        let need = 36 + id_len + title_len + tags_bytes
+
+        let json_off = post_json.len().to_u32()
+        let id_off = json_off + 8u32
+        let tags_off = (json_off.to_u64() + 8 + id_len + 11 + title_len + 9).to_u32()
+        let first_tag_json_off = tags_off + 2u32
+
+        let _ = post_json.write_spare(need, |mut w: std.bytes.SpareWriter| -> () {
+            w.push_bytes("{\"_id\":\"")
+            w.push_bytes(src[id_lo..id_hi])
+            w.push_bytes("\",\"title\":\"")
+            w.push_bytes(src[title_lo..title_hi])
+            w.push_bytes("\",\"tags\":[")
+            for k in 0..tc_count {
+                if k > 0 {
+                    w.push(',')
+                }
+                let sp = cur_tags[k]
+                let slo = sp.off.to_u64()
+                w.push('"')
+                w.push_bytes(src[slo..slo + sp.len.to_u64()])
+                w.push('"')
+            }
+            w.push_bytes("]}")
+        })
+
+        let cur_off = first_tag_json_off
+        for k in 0..tc_count {
+            let tlen = cur_tags[k].len
+            tag_spans.push(ByteSpan { off: cur_off, len: tlen })
+            cur_off = cur_off + tlen + 3u32
+        }
+
+        let end_off = post_json.len().to_u32()
+        posts.push(PostMeta {
+            id_off: id_off,
+            id_len: id_len.to_u32(),
+            tags_off: tags_off,
+            tags_len: (end_off - 1u32) - tags_off,
+            json_off: json_off,
+            json_len: end_off - json_off,
+        })
+        post_tag_off.push(tag_spans.len().to_u32())
+
+        p = skip_ws(src, p)
+        if p >= n { return .None }
+        if src[p] == ',' {
+            p += 1
+            continue
+        }
+        if src[p] == ']' {
+            p += 1
+            break
+        }
+        return .None
+    }
+
+    p = skip_ws(src, p)
+    if p != n {
+        return .None
+    }
+    .Some(ParsedPosts {
+        posts: move posts,
+        post_json: move post_json,
+        post_tag_off: move post_tag_off,
+        tag_keys: std.bytes.Bytes.new(),
+        tag_spans: move tag_spans,
+        max_tags: max_tags,
+    })
+}
+
+/// Full RFC 8259 fallback parser via `std.json.Cursor` (handles escapes & extra fields).
+fn parse_posts_cursor(src: [u8]) -> ParsedPosts fails { std.json.Bad } {
+    let est_posts = src.len() / 120 + 64
+    let posts: Vec<PostMeta> = Vec.with_capacity(est_posts)
+    let post_json = std.bytes.Bytes.with_capacity(src.len() + 64)
+    let post_tag_off: Vec<u32> = Vec.with_capacity(est_posts + 1)
+    post_tag_off.push(0u32)
+    let tag_keys = std.bytes.Bytes.with_capacity(est_posts * 32)
+    let tag_spans: Vec<ByteSpan> = Vec.with_capacity(est_posts * 5)
+    let max_tags: u64 = 0
+
+    let cur_id_buf = std.bytes.Bytes.with_capacity(32)
+    let cur_title_buf = std.bytes.Bytes.with_capacity(128)
+    let cur_tags_buf = std.bytes.Bytes.with_capacity(128)
+    let cur_tags_spans: Vec<ByteSpan> = Vec.with_capacity(8)
+
+    let root = std.json.Cursor.new(src)
+    while root.next_elem()? is .Some(elem) {
+        let obj = elem
+        cur_id_buf.clear()
+        cur_title_buf.clear()
+        cur_tags_buf.clear()
+        cur_tags_spans.clear()
+
+        while obj.next_field()? is .Some(field) {
+            if std.bytes.eq(field.key_raw, "_id") {
+                cur_id_buf.push_bytes(field.value.as_str_raw()?)
+            } else if std.bytes.eq(field.key_raw, "title") {
+                cur_title_buf.push_bytes(field.value.as_str_raw()?)
+            } else if std.bytes.eq(field.key_raw, "tags") {
+                let arr = field.value
+                while arr.next_elem()? is .Some(tc) {
+                    let traw = tc.as_str_raw()?
+                    let off = cur_tags_buf.len().to_u32()
+                    cur_tags_buf.push_bytes(traw)
+                    cur_tags_spans.push(ByteSpan { off: off, len: traw.len().to_u32() })
+                    let key_str = tc.as_str()?
+                    let koff = tag_keys.len().to_u32()
+                    tag_keys.push_str(key_str)
+                    tag_spans.push(ByteSpan { off: koff, len: key_str.len().to_u32() })
+                }
+            }
+        }
+
+        let tc_count = cur_tags_spans.len()
+        if tc_count > max_tags {
+            max_tags = tc_count
+        }
+
+        let json_off = post_json.len().to_u32()
+        post_json.push_str("{\"_id\":\"")
+        let id_off = post_json.len().to_u32()
+        post_json.push_bytes(cur_id_buf.view_of())
+        post_json.push_str("\",\"title\":\"")
+        post_json.push_bytes(cur_title_buf.view_of())
+        post_json.push_str("\",\"tags\":")
+        let tags_off = post_json.len().to_u32()
+        post_json.push_byte('[')
+        let tb = cur_tags_buf.view_of()
+        for k in 0..tc_count {
+            if k > 0 {
+                post_json.push_byte(',')
+            }
+            let sp = cur_tags_spans[k]
+            let s_lo = sp.off.to_u64()
+            let s_hi = s_lo + sp.len.to_u64()
+            post_json.push_byte('"')
+            post_json.push_bytes(tb[s_lo..s_hi])
+            post_json.push_byte('"')
+        }
+        post_json.push_byte(']')
+        let tags_len = post_json.len().to_u32() - tags_off
+        post_json.push_byte('}')
+        let json_len = post_json.len().to_u32() - json_off
+
+        posts.push(PostMeta {
+            id_off: id_off,
+            id_len: cur_id_buf.len().to_u32(),
+            tags_off: tags_off,
+            tags_len: tags_len,
+            json_off: json_off,
+            json_len: json_len,
+        })
+        post_tag_off.push(tag_spans.len().to_u32())
+    }
+
+    ParsedPosts {
+        posts: move posts,
+        post_json: move post_json,
+        post_tag_off: move post_tag_off,
+        tag_keys: move tag_keys,
+        tag_spans: move tag_spans,
+        max_tags: max_tags,
+    }
+}
+
+fn parse_posts(src: [u8]) -> ParsedPosts fails { std.json.Bad } {
+    if try_parse_posts_fast(src) is .Some(parsed) {
+        parsed
+    } else {
+        parse_posts_cursor(src)?
+    }
+}
+
+@inline @overflow(wrap)
+fn fnv1a_bytes(xs: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    for i in 0..xs.len() {
+        h = (h ^ xs[i].to_u64()) * 1099511628211u64
+    }
+    h
+}
+
+@derive(Copy)
+struct TagSlot {
+    hash: u64,
+    off: u32,
+    len: u32,
+    id: u32,
+}
+
+const EMPTY_TAG_ID: u32 = 4294967295u32
+
+struct InvertedIndex {
+    post_tags: Vec<u32>,
+    tag_off: Vec<u32>,
+    tag_posts_u16: Vec<u16>,
+    tag_posts_u32: Vec<u32>,
+}
+
+fn build_index(n: u64, post_tag_off: [u32], key_buf: [u8], tag_spans: [ByteSpan]) -> InvertedIndex {
+    let total = tag_spans.len()
+    let cap: u64 = 128
+    let slots: Vec<TagSlot> = Vec.filled(cap, TagSlot { hash: 0, off: 0, len: 0, id: EMPTY_TAG_ID })
+    let tag_counts: Vec<u32> = Vec.with_capacity(64)
+    let post_tags: Vec<u32> = Vec.with_capacity(total)
+
+    for k in 0..total {
+        let sp = tag_spans[k]
+        let slo = sp.off.to_u64()
+        let slen = sp.len.to_u64()
+        let key = key_buf[slo..slo + slen]
+        let h = fnv1a_bytes(key)
+        let mask = cap - 1
+        let pos = h & mask
+        let tid: u32 = EMPTY_TAG_ID
+        loop {
+            let entry = slots[pos]
+            if entry.id == EMPTY_TAG_ID {
+                tid = tag_counts.len().to_u32()
+                slots[pos] = TagSlot { hash: h, off: sp.off, len: sp.len, id: tid }
+                tag_counts.push(0u32)
+                if tag_counts.len() * 2 >= cap {
+                    let new_cap = cap * 2
+                    let new_mask = new_cap - 1
+                    let new_slots: Vec<TagSlot> = Vec.filled(new_cap, TagSlot { hash: 0, off: 0, len: 0, id: EMPTY_TAG_ID })
+                    for s in 0..cap {
+                        let e = slots[s]
+                        if e.id != EMPTY_TAG_ID {
+                            let np = e.hash & new_mask
+                            while new_slots[np].id != EMPTY_TAG_ID {
+                                np = (np + 1) & new_mask
+                            }
+                            new_slots[np] = e
+                        }
+                    }
+                    slots = move new_slots
+                    cap = new_cap
+                }
+                break
+            }
+            if entry.hash == h && entry.len == sp.len {
+                let elo = entry.off.to_u64()
+                if std.bytes.eq(key_buf[elo..elo + slen], key) {
+                    tid = entry.id
+                    break
+                }
+            }
+            pos = (pos + 1) & mask
+        }
+        let ti = tid.to_u64()
+        tag_counts[ti] = tag_counts[ti] + 1u32
+        post_tags.push(tid)
+    }
+
+    let num_tags = tag_counts.len()
+    let tag_off: Vec<u32> = Vec.with_capacity(num_tags + 1)
+    let write_pos: Vec<u32> = Vec.with_capacity(num_tags)
+    let acc: u32 = 0
+    for t in 0..num_tags {
+        tag_off.push(acc)
+        write_pos.push(acc)
+        acc = acc + tag_counts[t]
+    }
+    tag_off.push(acc)
+
+    if n <= 65535 {
+        let tag_posts_u16: Vec<u16> = Vec.filled(total, 0u16)
+        for i in 0..n {
+            let lo = post_tag_off[i].to_u64()
+            let hi = post_tag_off[i + 1].to_u64()
+            let pid = i.to_u16()
+            for k in lo..hi {
+                let ti = post_tags[k].to_u64()
+                let pos = write_pos[ti].to_u64()
+                tag_posts_u16[pos] = pid
+                write_pos[ti] = write_pos[ti] + 1u32
+            }
+        }
+        InvertedIndex {
+            post_tags: move post_tags,
+            tag_off: move tag_off,
+            tag_posts_u16: move tag_posts_u16,
+            tag_posts_u32: Vec.new(),
+        }
+    } else {
+        let tag_posts_u32: Vec<u32> = Vec.filled(total, 0u32)
+        for i in 0..n {
+            let lo = post_tag_off[i].to_u64()
+            let hi = post_tag_off[i + 1].to_u64()
+            let pid = i.to_u32()
+            for k in lo..hi {
+                let ti = post_tags[k].to_u64()
+                let pos = write_pos[ti].to_u64()
+                tag_posts_u32[pos] = pid
+                write_pos[ti] = write_pos[ti] + 1u32
+            }
+        }
+        InvertedIndex {
+            post_tags: move post_tags,
+            tag_off: move tag_off,
+            tag_posts_u16: Vec.new(),
+            tag_posts_u32: move tag_posts_u32,
+        }
+    }
+}
+
+@inline
+fn insert_top5(mut top_c: [u8; 5], mut top_i: [u32; 5], count: u8, idx: u32) {
+    if count > top_c[3] {
+        top_c[4] = top_c[3]
+        top_i[4] = top_i[3]
+        if count > top_c[2] {
+            top_c[3] = top_c[2]
+            top_i[3] = top_i[2]
+            if count > top_c[1] {
+                top_c[2] = top_c[1]
+                top_i[2] = top_i[1]
+                if count > top_c[0] {
+                    top_c[1] = top_c[0]
+                    top_i[1] = top_i[0]
+                    top_c[0] = count
+                    top_i[0] = idx
+                } else {
+                    top_c[1] = count
+                    top_i[1] = idx
+                }
+            } else {
+                top_c[2] = count
+                top_i[2] = idx
+            }
+        } else {
+            top_c[3] = count
+            top_i[3] = idx
+        }
+    } else {
+        top_c[4] = count
+        top_i[4] = idx
+    }
+}
+
+/// Caveat: `top_i` starts zero-initialized and slots update only when `count > 0`.
+/// If fewer than 5 other posts share a tag with a post, remaining slots stay `0`,
+/// so post 0 can recommend itself (matching upstream; flagged by `verify.py`).
+@inline
+fn scan_top5_and_clear(mut cslice: [u8], padded: u64, mut out_ids: [u32], base: u64) {
+    let zero = std.simd.u8x32.splat(0u8)
+    let top_c: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8]
+    let top_i: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32]
+    let min_tags: u8 = 0u8
+    let vmin = zero
+
+    let j: u64 = 0
+    while j + 64 <= padded {
+        let v0 = std.simd.u8x32.load(cslice, j)
+        let v1 = std.simd.u8x32.load(cslice, j + 32)
+        let mx = std.simd.u8x32.max(v0, v1)
+        if (mx > vmin).any() {
+            let m0 = (v0 > vmin).bitmask()
+            while m0 != 0u32 {
+                let lane = std.u32.trailing_zeros(m0).to_u64()
+                m0 = m0 & (m0 - 1u32)
+                let idx = j + lane
+                let c = cslice[idx]
+                if c > min_tags {
+                    insert_top5(mut top_c, mut top_i, c, idx.to_u32())
+                    min_tags = top_c[4]
+                    vmin = std.simd.u8x32.splat(min_tags)
+                }
+            }
+            let m1 = (v1 > vmin).bitmask()
+            while m1 != 0u32 {
+                let lane = std.u32.trailing_zeros(m1).to_u64()
+                m1 = m1 & (m1 - 1u32)
+                let idx = j + 32 + lane
+                let c = cslice[idx]
+                if c > min_tags {
+                    insert_top5(mut top_c, mut top_i, c, idx.to_u32())
+                    min_tags = top_c[4]
+                    vmin = std.simd.u8x32.splat(min_tags)
+                }
+            }
+        }
+        std.simd.u8x32.store(zero, mut cslice, j)
+        std.simd.u8x32.store(zero, mut cslice, j + 32)
+        j += 64
+    }
+
+    out_ids[base] = top_i[0]
+    out_ids[base + 1] = top_i[1]
+    out_ids[base + 2] = top_i[2]
+    out_ids[base + 3] = top_i[3]
+    out_ids[base + 4] = top_i[4]
+}
+
+/// Safe scatter using a 65536-byte counter array so `u16` post indices are provably in-bounds
+/// without `unsafe`. `max_tags <= 255` (checked by the caller) bounds the pairwise shared-tag
+/// count only when a post's tags are unique; duplicate tags in a post could wrap `u8`
+/// (matching Rust `-O`; pass `--checked` for overflow-checked `u8 += 1`).
+@inline
+fn scatter_u16_wrap(mut counts: [u8; 65536], plist: [u16]) {
+    for pk in 0..plist.len() {
+        let o = plist[pk].to_u64()
+        counts[o] = std.u8.wrapping_add(counts[o], 1u8)
+    }
+}
+
+@inline
+fn scatter_u16_checked(mut counts: [u8; 65536], plist: [u16]) {
+    for pk in 0..plist.len() {
+        let o = plist[pk].to_u64()
+        counts[o] = counts[o] + 1u8
+    }
+}
+
+fn compute_chunk_u16(
+    first_post: u64,
+    mut out_ids: [u32],
+    n: u64,
+    post_tag_off: [u32],
+    post_tags: [u32],
+    tag_off: [u32],
+    tag_posts: [u16],
+    checked_add: bool,
+) {
+    let chunk_posts = out_ids.len() / 5
+    if chunk_posts == 0 || n == 0 {
+        return
+    }
+    let padded = ((n + 63) / 64) * 64
+    let counts: [u8; 65536] = [0u8; 65536]
+
+    for li in 0..chunk_posts {
+        let i = first_post + li
+        let t_lo = post_tag_off[i].to_u64()
+        let t_hi = post_tag_off[i + 1].to_u64()
+
+        for tk in t_lo..t_hi {
+            let tid = post_tags[tk].to_u64()
+            let p_lo = tag_off[tid].to_u64()
+            let p_hi = tag_off[tid + 1].to_u64()
+            let plist = tag_posts[p_lo..p_hi]
+            if checked_add {
+                scatter_u16_checked(mut counts, plist)
+            } else {
+                scatter_u16_wrap(mut counts, plist)
+            }
+        }
+        counts[i] = 0u8
+        scan_top5_and_clear(mut counts, padded, mut out_ids, li * 5)
+    }
+}
+
+@inline
+fn scatter_u32_wrap(mut cslice: [u8], plist: [u32]) {
+    for pk in 0..plist.len() {
+        let o = plist[pk].to_u64()
+        cslice[o] = std.u8.wrapping_add(cslice[o], 1u8)
+    }
+}
+
+fn compute_chunk_u32(
+    first_post: u64,
+    mut out_ids: [u32],
+    n: u64,
+    post_tag_off: [u32],
+    post_tags: [u32],
+    tag_off: [u32],
+    tag_posts: [u32],
+    checked_add: bool,
+) {
+    let chunk_posts = out_ids.len() / 5
+    if chunk_posts == 0 || n == 0 {
+        return
+    }
+    let padded = ((n + 63) / 64) * 64
+    let counts: Vec<u8> = Vec.filled(padded, 0u8)
+    let cslice = counts.view_of_mut()
+
+    for li in 0..chunk_posts {
+        let i = first_post + li
+        let t_lo = post_tag_off[i].to_u64()
+        let t_hi = post_tag_off[i + 1].to_u64()
+
+        for tk in t_lo..t_hi {
+            let tid = post_tags[tk].to_u64()
+            let p_lo = tag_off[tid].to_u64()
+            let p_hi = tag_off[tid + 1].to_u64()
+            let plist = tag_posts[p_lo..p_hi]
+            if checked_add {
+                for pk in 0..plist.len() {
+                    let other = plist[pk].to_u64()
+                    cslice[other] = cslice[other] + 1u8
+                }
+            } else {
+                scatter_u32_wrap(mut cslice, plist)
+            }
+        }
+        cslice[i] = 0u8
+        scan_top5_and_clear(mut cslice, padded, mut out_ids, li * 5)
+    }
+}
+
+@derive(Copy, Eq)
+enum TilePos {
+    Only,
+    First,
+    Middle,
+    Last,
+}
+
+fn tile_pos(index: u64, count: u64) -> TilePos {
+    if count <= 1 {
+        .Only
+    } else if index == 0 {
+        .First
+    } else if index + 1 == count {
+        .Last
+    } else {
+        .Middle
+    }
+}
+
+fn emit_range(posts: [PostMeta], post_json: [u8], top_ids: [u32], lo: u64, hi: u64, pos: TilePos) -> std.bytes.Bytes {
+    let is_first = pos == .Only || pos == .First
+    let is_last = pos == .Only || pos == .Last
+    let total_bytes: u64 = 4
+    for i in lo..hi {
+        let p = posts[i]
+        let base = i * 5
+        total_bytes += 36 + p.id_len.to_u64() + p.tags_len.to_u64()
+        total_bytes += posts[top_ids[base].to_u64()].json_len.to_u64()
+        total_bytes += posts[top_ids[base + 1].to_u64()].json_len.to_u64()
+        total_bytes += posts[top_ids[base + 2].to_u64()].json_len.to_u64()
+        total_bytes += posts[top_ids[base + 3].to_u64()].json_len.to_u64()
+        total_bytes += posts[top_ids[base + 4].to_u64()].json_len.to_u64()
+    }
+
+    let out = std.bytes.Bytes.with_capacity(total_bytes)
+    let _ = out.write_spare(total_bytes, |mut w: std.bytes.SpareWriter| -> () {
+        if is_first {
+            w.push('[')
+        }
+        for i in lo..hi {
+            if !is_first || i > lo {
+                w.push(',')
+            }
+            let p = posts[i]
+            let id_lo = p.id_off.to_u64()
+            let tg_lo = p.tags_off.to_u64()
+            w.push_bytes("{\"_id\":\"")
+            w.push_bytes(post_json[id_lo..id_lo + p.id_len.to_u64()])
+            w.push_bytes("\",\"tags\":")
+            w.push_bytes(post_json[tg_lo..tg_lo + p.tags_len.to_u64()])
+            w.push_bytes(",\"related\":[")
+            let base = i * 5
+            for k in 0..5u64 {
+                if k > 0 {
+                    w.push(',')
+                }
+                let rp = posts[top_ids[base + k].to_u64()]
+                let r_lo = rp.json_off.to_u64()
+                w.push_bytes(post_json[r_lo..r_lo + rp.json_len.to_u64()])
+            }
+            w.push_bytes("]}")
+        }
+        if is_last {
+            w.push(']')
+        }
+    })
+    out
+}
+
+fn format_ms(ns: u64) -> str {
+    let whole = ns / 1000000
+    let frac = (ns % 1000000) / 1000
+    let b = std.bytes.Bytes.with_capacity(24)
+    b.push_u64(whole)
+    b.push_byte('.')
+    if frac < 100 {
+        b.push_byte('0')
+    }
+    if frac < 10 {
+        b.push_byte('0')
+    }
+    b.push_u64(frac)
+    b.push_str("ms")
+    b.to_str() ?? "0ms"
+}
+
+fn run(cfg: RunConfig) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, std.json.Bad } {
+    let t_read = std.time.Timer.start()
+    let raw = std.sys.Fs.read(cfg.in_path)?
+    let ns_read = t_read.elapsed_ns()
+
+    let t_parse = std.time.Timer.start()
+    let parsed = parse_posts(raw.view_of())?
+    let ns_parse = t_parse.elapsed_ns()
+
+    let n = parsed.posts.len()
+    if parsed.max_tags > 255 {
+        std.sys.Stdio.eprintln("error: post exceeds 255 tags")
+        return 1
+    }
+
+    // Caveat: compute-only timer covers index build + top-5 selection and excludes
+    // building/serializing output JSON records in `emit_range` below.
+    let t_comp = std.time.Timer.start()
+    let key_buf = if parsed.tag_keys.is_empty() {
+        parsed.post_json.view_of()
+    } else {
+        parsed.tag_keys.view_of()
+    }
+    let idx = build_index(n, parsed.post_tag_off.view_of(), key_buf, parsed.tag_spans.view_of())
+    let ns_idx = t_comp.elapsed_ns()
+
+    let top_ids: Vec<u32> = Vec.filled(n * 5, 0u32)
+    let pto = parsed.post_tag_off.view_of()
+    let pt = idx.post_tags.view_of()
+    let toff = idx.tag_off.view_of()
+    let checked = cfg.checked_add
+    let workers = std.tasks.Tasks.width()
+    let chunk_posts = if cfg.chunk_posts > 0 {
+        cfg.chunk_posts
+    } else if n > 0 && workers > 1 {
+        let target = n / (workers * 2)
+        let aligned = ((target + 15) / 16) * 16
+        if aligned < 256 { 256u64 } else { aligned }
+    } else {
+        n
+    }
+
+    if n <= 65535 {
+        let tp16 = idx.tag_posts_u16.view_of()
+        if cfg.sequential || n < 512 || workers <= 1 {
+            compute_chunk_u16(0, mut top_ids.view_of_mut(), n, pto, pt, toff, tp16, checked)
+        } else {
+            std.tasks.par_for_chunks_mut<u32>(mut top_ids.view_of_mut(), chunk_posts * 5, |chunk_idx: u64, mut chunk: [u32]| -> () {
+                compute_chunk_u16(chunk_idx * chunk_posts, mut chunk, n, pto, pt, toff, tp16, checked)
+            })
+        }
+    } else {
+        let tp32 = idx.tag_posts_u32.view_of()
+        if cfg.sequential || n < 512 || workers <= 1 {
+            compute_chunk_u32(0, mut top_ids.view_of_mut(), n, pto, pt, toff, tp32, checked)
+        } else {
+            std.tasks.par_for_chunks_mut<u32>(mut top_ids.view_of_mut(), chunk_posts * 5, |chunk_idx: u64, mut chunk: [u32]| -> () {
+                compute_chunk_u32(chunk_idx * chunk_posts, mut chunk, n, pto, pt, toff, tp32, checked)
+            })
+        }
+    }
+    let ns_comp = t_comp.elapsed_ns()
+
+    // Caveat: end-to-end builds up to 8 parallel emit tiles before sequential writes,
+    // vs upstream `rust_con`'s single-threaded `BufWriter`.
+    let t_emit = std.time.Timer.start()
+    let posts_v = parsed.posts.view_of()
+    let pj_v = parsed.post_json.view_of()
+    let top_v = top_ids.view_of()
+    let num_tiles = if cfg.sequential || n < 2048 || workers <= 1 {
+        1u64
+    } else if workers > 8 {
+        8u64
+    } else {
+        workers
+    }
+    let tiles: Vec<EmitTile> = Vec.with_capacity(num_tiles)
+    for _t in 0..num_tiles {
+        tiles.push(EmitTile { bytes: std.bytes.Bytes.new() })
+    }
+    let tile_posts = if num_tiles > 0 { (n + num_tiles - 1) / num_tiles } else { n }
+    if num_tiles == 1 {
+        tiles[0].bytes = emit_range(posts_v, pj_v, top_v, 0, n, .Only)
+    } else {
+        std.tasks.par_for_chunks_mut<EmitTile>(mut tiles.view_of_mut(), 1, |ti: u64, mut slot: [EmitTile]| -> () {
+            let lo = ti * tile_posts
+            let hi = std.num.min<u64>(lo + tile_posts, n)
+            let clo = if lo < n { lo } else { n }
+            slot[0].bytes = emit_range(posts_v, pj_v, top_v, clo, hi, tile_pos(ti, num_tiles))
+        })
+    }
+    let ns_emit = t_emit.elapsed_ns()
+
+    let t_write = std.time.Timer.start()
+    if cfg.to_stdout {
+        for ti in 0..num_tiles {
+            std.sys.Stdio.write_out(tiles[ti].bytes.view_of())?
+        }
+    } else {
+        let fd = std.sys.Fs.open(cfg.out_path, std.sys.OpenHow.Truncate)?
+        let wr: Result<(), std.sys.IoError> = .Ok(())
+        for ti in 0..num_tiles {
+            if wr is .Ok(_) {
+                wr = try std.sys.Fs.write_all(fd, tiles[ti].bytes.view_of())
+            }
+        }
+        let cr = try std.sys.Fs.close(move fd)
+        match move wr {
+            Ok(_) => {},
+            Err(e) => { fail e },
+        }
+        match move cr {
+            Ok(_) => {},
+            Err(e) => { fail e },
+        }
+        let msg = std.bytes.Bytes.with_capacity(64)
+        msg.push_str("Processing time (w/o IO): ")
+        msg.push_str(format_ms(ns_comp))
+        msg.push_byte('\n')
+        std.sys.Stdio.write_out(msg.view_of())?
+    }
+    let ns_write = t_write.elapsed_ns()
+
+    if cfg.show_stages {
+        let s = "stages(w=$workers,c=$chunk_posts): read=${format_ms(ns_read)} parse=${format_ms(ns_parse)} idx=${format_ms(ns_idx)} scan=${format_ms(ns_comp - ns_idx)} emit=${format_ms(ns_emit)} write=${format_ms(ns_write)}"
+        std.sys.Stdio.eprintln(s)
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let .Some(cfg) = parse_args(args.view_of()) else {
+            return 2
+        }
+        run(cfg) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: I/O failure")
+                1
+            },
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("error: invalid JSON input")
+                1
+            },
+        }
+    }
+}

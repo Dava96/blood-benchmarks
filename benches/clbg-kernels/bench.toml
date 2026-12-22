@@ -1,0 +1,123 @@
+[benchmark]
+name = "clbg-kernels"
+title = "CLBG Kernels (5 classic single-thread kernels)"
+category = "micro-kernels"
+tier = "strict-1to1"
+unsafe_allowed = false
+upstream = "https://benchmarksgame-team.pages.debian.net/benchmarksgame/"
+description = "Strict 1:1 naive single-threaded ports of five Computer Language Benchmarks Game (CLBG) kernels (nbody, spectral-norm, fannkuch-redux, mandelbrot, binary-trees) in zero-unsafe Blood 0.0.12 vs clang-23 -O3 C."
+receipt = "results/v0.0.12/clbg-kernels.json"
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions = 0
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+c_compiler = "Ubuntu clang version 23.1.6"
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux 7.0.0-linux-vm x86_64)"
+harness = "bbench 0.1.0"
+pmu_counters = "unavailable during v0.0.12 receipt capture (perf_event_paranoid=4)"
+allocators = "Blood default (std/rt_slab.blood 16 KiB thread-local slab allocator for 32/64 B classes unless BLOOD_RT_NOCACHE=1, over libc.so.6) vs glibc 2.39 malloc (C)"
+
+[fairness_notes]
+smaller_n = "All five kernels use smaller default N values than the official CLBG defaults to keep ABBA benchmark cycles fast (nbody: 5M vs 50M; spectral-norm: 2,500 vs 5,500; fannkuch-redux: 10 vs 12; mandelbrot: 4,000 vs 16,000; binary-trees: 16 vs 21). Pass any N as the first CLI argument; malformed or out-of-range N exits non-zero (status 2)."
+single_threaded_naive = "Every kernel is a naive, single-threaded, strict 1:1 algorithm matched between Blood and C. These are NOT CLBG's fastest leaderboard entries (no hand-written SIMD intrinsics, no multithreading, no custom arena/pool allocators for binary-trees; note that Blood's default runtime still uses std/rt_slab.blood's 16 KiB thread-local slab/free-list allocator for 32/64 B classes unless BLOOD_RT_NOCACHE=1)."
+binary_trees_cell_size = "Blood uses a direct recursive enum (`enum Tree { Empty, Node { left: Tree, right: Tree } }`) allocating 2^(d+1)-1 nodes per tree (exact 1:1 allocation count with C's malloc, matching CLBG's no-leaf-elision rule). In v0.0.17, each Blood node is a 24 B Node cell (8 B CELL_HEADER + two 8 B child pointers) via std/rt_slab.blood vs C's 16 B raw malloc struct (historically 48 B with an atomic RC header in v0.0.12)."
+mandelbrot_fma = "clang-23 -O3 with default FMA contraction flips boundary pixel bits at N=200 and N=4000. C is therefore compiled with -ffp-contract=off so it matches Blood 0.0.12 and the canonical CLBG IEEE-754 formula byte-for-bit."
+nbody_fma = "Primary C rival for nbody is clang-23 -O3 -march=x86-64-v3 -lm (historical pre-hoist v0.0.12: 172.58 ms median, 60 FMA instructions, parity-passing to 9 decimal places). Blood 0.0.12 emitted 0 FMA (190.77 ms thin-LTO, 8x vsqrtpd, 0 %zmm). Under strict -ffp-contract=off, the pre-hoist C SoA rival ran in 403.76 ms (recorded in results/v0.0.12/clbg-nbody.json; C now hoists the seven f64[5] arrays matching main.blood)."
+
+[[kernel]]
+name = "nbody"
+n = 5000000
+clbg_standard_n = 50000000
+tier = "strict-1to1-soa"
+package_dir = "nbody"
+entry = "nbody.main"
+source_blood = "nbody/main.blood"
+source_c = "nbody/c/main.c"
+blood_flags_release = "--release"
+blood_flags_thinlto = "--release --lto=thin"
+c_flags = "-O3 -march=x86-64-v3 -lm"
+c_flags_nofma = "-O3 -march=x86-64-v3 -ffp-contract=off -lm"
+receipt = "results/v0.0.12/clbg-nbody.json"
+stdout_blake3 = "6e2b65d532e877804dd4282afd64de1d186a041720ab66e7aed42ce582431b48"
+stdout_sha256 = "a209785651d3f855b56ffcac6bce1eda49dff67124f34418aedd4ddb91c384c8"
+scrub_n = 1000
+notes = "Matched Structure-of-Arrays (SoA) [f64; 5] layout in both Blood and C. Primary C rival allows default FMA (60 FMA insns, parity-passing); Blood emits 0 FMA; strict -ffp-contract=off C reference is also recorded."
+
+[[kernel]]
+name = "spectral-norm"
+n = 2500
+clbg_standard_n = 5500
+tier = "strict-1to1"
+package_dir = "spectral-norm"
+entry = "spectral_norm.main"
+source_blood = "spectral-norm/main.blood"
+source_c = "spectral-norm/c/main.c"
+blood_flags_release = "--release"
+blood_flags_thinlto = "--release --lto=thin"
+c_flags = "-O3 -march=x86-64-v3 -lm"
+c_flags_nofma = "-O3 -march=x86-64-v3 -ffp-contract=off -lm"
+receipt = "results/v0.0.12/clbg-spectral-norm.json"
+stdout_blake3 = "7d181b0fc3d4f77601ded1d47d2d6011906eabc493f561e24041d3de59af53b5"
+stdout_sha256 = "f9d5b5e3eb7657cf1bbba4cc856651864df9cd9fd9a6be9b9bc5fcbb67150deb"
+scrub_n = 100
+
+[[kernel]]
+name = "fannkuch-redux"
+n = 10
+clbg_standard_n = 12
+tier = "strict-1to1"
+package_dir = "fannkuch-redux"
+entry = "fannkuch_redux.main"
+source_blood = "fannkuch-redux/main.blood"
+source_c = "fannkuch-redux/c/main.c"
+blood_flags_release = "--release"
+blood_flags_thinlto = "--release --lto=thin"
+c_flags = "-O3 -march=x86-64-v3 -lm"
+receipt = "results/v0.0.12/clbg-fannkuch-redux.json"
+stdout_blake3 = "ebe7cc6dd937c76d9bc03ec6a62cceaa62ff546082cf260edf6915bd71f7c19e"
+stdout_sha256 = "26f4debed9b9f8db7609e17f35756a3f72c1d85d40977a4377a1ef34ffc4d4c8"
+scrub_n = 7
+
+[[kernel]]
+name = "mandelbrot"
+n = 4000
+clbg_standard_n = 16000
+tier = "strict-1to1-ieee754"
+package_dir = "mandelbrot"
+entry = "mandelbrot.main"
+source_blood = "mandelbrot/main.blood"
+source_c = "mandelbrot/c/main.c"
+blood_flags_release = "--release"
+blood_flags_thinlto = "--release --lto=thin"
+c_flags = "-O3 -march=x86-64-v3 -ffp-contract=off -lm"
+receipt = "results/v0.0.12/clbg-mandelbrot.json"
+stdout_blake3 = "ca49bd69624f0bb049dd554060b383f82b47b7c7f550f747cc8df97d6894a4cc"
+stdout_sha256 = "d7c903ec07c9bbbb7747b58cd1f174d7ba88b61ad172fb306288bd0fe9140a07"
+scrub_n = 200
+notes = "-ffp-contract=off is required on clang-23 -O3 so boundary pixel bits match Blood 0.0.12 and canonical CLBG output byte-for-bit."
+
+[[kernel]]
+name = "binary-trees"
+n = 16
+clbg_standard_n = 21
+tier = "strict-1to1-per-node-alloc"
+package_dir = "binary-trees"
+entry = "binary_trees.main"
+source_blood = "binary-trees/main.blood"
+source_c = "binary-trees/c/main.c"
+blood_flags_release = "--release"
+blood_flags_thinlto = "--release --lto=thin"
+c_flags = "-O3 -march=x86-64-v3 -lm"
+receipt = "results/v0.0.12/clbg-binary-trees.json"
+stdout_blake3 = "31120cd97c47685b441f0830cb86c19a7af0e6183ebaa97f9a50e88dbc767347"
+stdout_sha256 = "3b9e63e2b3523d282d08c35b889a2343c0ee7a24a2540ce6a41bc58f782cd7ff"
+scrub_n = 10
+notes = "Blood allocates a 24 B Node cell (8 B CELL_HEADER + two 8 B child pointers, via std/rt_slab.blood; historically 48 B in v0.0.12) per node vs C's 16 B raw malloc struct (2^(d+1)-1 allocations per tree in both)."
+
+[bbench]
+flags = ["--hw", "--max-load", "2.0", "--runs", "8", "--warmup", "3", "--verify"]

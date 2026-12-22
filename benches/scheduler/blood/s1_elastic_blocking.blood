@@ -1,0 +1,38 @@
+namespace bench.sched;
+
+fn s1_worker(i: u64) -> u64 needs { std.sys.Clock } {
+    let x = i + 1
+    for _ in 0..8 {
+        x = spin(x, 2048)
+        std.sys.Clock.sleep(std.time.nanos(500_000))
+    }
+    x
+}
+
+fn s1_elastic_blocking(n: u64, threads: u64, arg: str) -> Metrics needs {
+    std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process, CpuClock
+} {
+    let remaining = std.sync.Atomic.new<u64>(n)
+    let done = std.sync.WaitFlag.new()
+    let mark = Mark.begin()
+    let checksum = scope {
+        let jobs: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.with_capacity(n)
+        for i in 0..n {
+            let job: std.tasks.Task<u64, std.tasks.NoError> = fork {
+                let value = s1_worker(i)
+                if remaining.fetch_sub(1, .AcqRel) == 1 { done.notify_all() }
+                value
+            }
+            jobs.push_linear(move job)
+        }
+        if !done.wait_timeout(5_000_000_000) {
+            let m = mark.finish((n - remaining.load(.Acquire)) * 8, 0)
+            emit_result("s1", threads, arg, m, " status=TIMEOUT")
+            std.sys.Process.exit(3)
+        }
+        join_ordered(move jobs, 0)
+    }
+    let m = mark.finish(n * 8, checksum)
+    done.close()
+    m
+}

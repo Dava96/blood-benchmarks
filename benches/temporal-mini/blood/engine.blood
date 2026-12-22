@@ -1,0 +1,667 @@
+/// Deterministic workflow capability (`WorkflowCtx`), replay layer, retry helper, and simulator.
+///
+/// Workflows declare strictly `needs { WorkflowCtx }` — never `std.sys.Fs`, `std.sys.Net`,
+/// `std.sys.Clock`, or `std.sys.Random` — so host OS services (`Fs`, `Net`, `Clock`, `Random`)
+/// are rejected at compile time. Captured interior-mutable state (`Shared<Atomic>` / `Shared<Mutex>`)
+/// is not blocked by the service check (for example, test workflows pass atomic step counters) and
+/// must be avoided in workflow logic for strict replay determinism.
+namespace bflow
+
+/// The sole service a deterministic workflow is permitted to require.
+pub service WorkflowCtx {
+    /// Runs a named single-attempt side effect once, caching its result in history for replay.
+    fn step(key: str, body: || -> str) -> str fails { WorkflowError }
+    /// Runs a numbered attempt of a fallible side effect, caching both `Ok` and `Err` outcomes.
+    fn step_attempt(
+        key: str,
+        attempt: u64,
+        body: || -> Result<str, str>,
+    ) -> Result<str, str> fails { WorkflowError }
+    /// Pauses the workflow on the durable virtual clock for `ms` milliseconds.
+    fn sleep(ms: u64) fails { WorkflowError }
+    /// Returns the workflow's deterministic virtual-clock timestamp in milliseconds.
+    fn now() -> u64
+    /// Draws a deterministic `u64` and records `RandomGenerated` in history.
+    fn random() -> u64 fails { WorkflowError }
+    /// Consumes a pending signal named `name` if delivered (`SignalReceived`), else records `SignalMissed` and returns `.None`.
+    fn signal(name: str) -> Option<str> from {} fails { WorkflowError }
+    /// Consumes a signal named `name`, suspending with `SuspendedForSignal` until delivered.
+    fn wait_signal(name: str) -> str fails { WorkflowError }
+}
+
+/// Retries a fallible step up to `max_attempts` times with exponential virtual-clock backoff.
+pub fn step_retry(
+    key: str,
+    max_attempts: u64,
+    base_backoff_ms: u64,
+    body: |u64| -> Result<str, str>,
+) -> str needs { WorkflowCtx } fails { WorkflowError } {
+    let limit = if max_attempts == 0 { 1 } else { max_attempts }
+    let attempt: u64 = 1
+    let delay: u64 = base_backoff_ms
+    while attempt <= limit {
+        let res = WorkflowCtx.step_attempt(key, attempt, || -> Result<str, str> {
+            body(attempt)
+        })?
+        match res {
+            .Ok(val) => return val
+            .Err(msg) => {
+                if attempt >= limit {
+                    fail step_failed_error(key, attempt, msg)
+                }
+                WorkflowCtx.sleep(delay)?
+                // Cap exponential backoff at 24 hours to prevent overflow.
+                if delay <= 43_200_000 {
+                    delay = delay * 2
+                } else {
+                    delay = 86_400_000
+                }
+                attempt += 1
+            }
+        }
+    }
+    fail step_failed_error(key, limit, "exhausted retries")
+}
+
+/// One external signal queued for delivery to a workflow.
+pub struct SignalMsg {
+    name: str
+    payload: str
+    seq: u64
+}
+
+/// Outcome of a single workflow run or replay pass.
+pub enum RunOutcome {
+    Completed(str)
+    WaitingTimer { timer_seq: u64, fire_at_ms: u64 }
+    WaitingSignal { name: str }
+    Crashed { at_seq: u64 }
+    Failed(WorkflowError)
+}
+
+/// Mutable replay + buffered WAL state for one active workflow execution.
+/// Reusable across workflows via `prepare_fresh` to avoid per-workflow allocations.
+/// Guarded via `Shared<Mutex<Box<ReplayState>>>` so `with_mutex` moves a 24-byte `Box` handle
+/// instead of copying the full 216-byte struct on every lock/unlock.
+pub struct ReplayState {
+    workflow_id: u64
+    workflow_name: str
+    history: History
+    cursor: u64
+    now_ms: u64
+    rng_state: u64
+    next_signal_seq: u64
+    pending_signals: Vec<SignalMsg>
+    auto_advance_timers: bool
+    crash_after_live: Option<u64>
+    live_writes: u64
+    replayed_steps: u64
+    executed_steps: u64
+    record_wal: bool
+    wal_buf: std.bytes.Bytes
+    wal_pending_frames: u64
+    wal_hash: u64
+}
+
+pub fn ReplayState.new(wal_buf_cap: u64, record_wal: bool) -> ReplayState {
+    ReplayState {
+        workflow_id: 0,
+        workflow_name: "",
+        history: History.with_capacity(24),
+        cursor: 0,
+        now_ms: 0,
+        rng_state: 0,
+        next_signal_seq: 1,
+        pending_signals: [],
+        auto_advance_timers: false,
+        crash_after_live: .None,
+        live_writes: 0,
+        replayed_steps: 0,
+        executed_steps: 0,
+        record_wal,
+        wal_buf: std.bytes.Bytes.with_capacity(wal_buf_cap),
+        wal_pending_frames: 0,
+        wal_hash: FNV_OFFSET_BASIS,
+    }
+}
+
+/// Deterministic SplitMix64 step (wrapping arithmetic intentional).
+@overflow(wrap)
+fn splitmix64_next(mut state: u64) -> u64 {
+    state = state + 0x9E3779B97F4A7C15
+    let z = state
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z ^ (z >> 31)
+}
+
+@cold
+fn fail_wal_len(klen: u64) fails { WorkflowError } {
+    if klen > 65535 {
+        fail .WalIo { detail: "key too long" }
+    }
+    fail .WalIo { detail: "payload too long" }
+}
+
+/// Appends one new live event to `s.history` and (when enabled) encodes its WAL frame.
+fn append_live(
+    mut s: ReplayState,
+    kind: EventKind,
+    aux_u64: u64,
+    move key: str,
+    move payload: str,
+) -> u64 fails { WorkflowError } {
+    let seq = s.history.events.len() + 1
+    if s.crash_after_live is .Some(rem) {
+        if rem == 0 {
+            fail .SimulatedCrash { at_seq: seq }
+        }
+        s.crash_after_live = .Some(rem - 1)
+    }
+    if s.record_wal {
+        let klen = key.len()
+        let plen = payload.len()
+        if klen > 65535 || plen > 4_294_967_295 {
+            fail_wal_len(klen)?
+        }
+        let crc = encode_frame_unchecked(
+            mut s.wal_buf,
+            s.workflow_id,
+            seq,
+            kind,
+            s.now_ms,
+            aux_u64,
+            key,
+            payload,
+        )
+        s.wal_pending_frames += 1
+        s.wal_hash = wal_mix_u32(s.wal_hash, crc)
+    }
+    s.history.events.push(Event {
+        workflow_id: s.workflow_id,
+        seq,
+        kind,
+        timestamp_ms: s.now_ms,
+        aux_u64,
+        key: move key,
+        payload: move payload,
+    })
+    s.cursor = seq
+    s.live_writes += 1
+    seq
+}
+
+/// Resets `s` for a fresh workflow while retaining `history` and `wal_buf` capacity.
+pub fn ReplayState.prepare_fresh(
+    mut s: ReplayState,
+    workflow_id: u64,
+    workflow_name: str,
+    seed: u64,
+    start_ms: u64,
+) {
+    s.workflow_id = workflow_id
+    s.workflow_name = workflow_name.clone()
+    s.history.events.clear()
+    s.cursor = 0
+    s.now_ms = start_ms
+    s.rng_state = seed
+    if s.pending_signals.len() > 0 {
+        s.pending_signals.clear()
+    }
+    s.next_signal_seq = 1
+    s.live_writes = 0
+}
+
+/// Rewinds the replay cursor over an existing history (preserving committed events).
+pub fn ReplayState.rewind_for_replay(mut s: ReplayState) {
+    s.cursor = 0
+    s.live_writes = 0
+    if s.history.events.len() > 0 && s.history.events[0].kind is .WorkflowStarted {
+        s.now_ms = s.history.events[0].timestamp_ms
+        s.rng_state = s.history.events[0].aux_u64
+        s.workflow_id = s.history.events[0].workflow_id
+        s.workflow_name = s.history.events[0].key.clone()
+    }
+}
+
+/// Replaces `s.history` with externally recovered events (e.g. from WAL) and rewinds cursor.
+pub fn ReplayState.load_history(mut s: ReplayState, move events: Vec<Event>) {
+    s.history = History { events: move events }
+    s.rewind_for_replay()
+}
+
+/// Appends a `TimerFired` event at `fire_at_ms` (idempotent by `timer_seq`).
+pub fn ReplayState.fire_timer(
+    mut s: ReplayState,
+    timer_seq: u64,
+    fire_at_ms: u64,
+) -> bool fails { WorkflowError } {
+    if s.history.has_completion(.TimerFired, "timer", timer_seq) {
+        return false
+    }
+    if fire_at_ms > s.now_ms {
+        s.now_ms = fire_at_ms
+    }
+    // Timer firing is an external runtime event, not gated by the workflow's crash counter.
+    let saved_crash = s.crash_after_live
+    s.crash_after_live = .None
+    try {
+        let _ = append_live(mut s, .TimerFired, timer_seq, "timer", "")?
+    } catch {
+        err => {
+            s.crash_after_live = saved_crash
+            fail err
+        }
+    }
+    s.crash_after_live = saved_crash
+    true
+}
+
+/// Queues an external signal for the workflow to consume.
+pub fn ReplayState.deliver_signal(mut s: ReplayState, name: str, payload: str) {
+    let seq = s.next_signal_seq
+    s.next_signal_seq += 1
+    s.pending_signals.push(SignalMsg { name: name.clone(), payload: payload.clone(), seq })
+}
+
+/// Replays or emits the leading `WorkflowStarted` event.
+@inline
+pub fn ReplayState.begin(mut s: ReplayState, seed: u64) fails { WorkflowError } {
+    if s.cursor < s.history.events.len() {
+        let ev = s.history.events[s.cursor]
+        check_replay_match(ev, .WorkflowStarted, s.workflow_name, seed, true)?
+        s.now_ms = ev.timestamp_ms
+        s.rng_state = ev.aux_u64
+        s.cursor += 1
+        return
+    }
+    let name = s.workflow_name.clone()
+    let _ = append_live(mut s, .WorkflowStarted, seed, move name, "")?
+}
+
+/// Replays or emits the trailing `WorkflowCompleted` event.
+@inline
+pub fn ReplayState.complete(mut s: ReplayState, output: str) fails { WorkflowError } {
+    if s.cursor < s.history.events.len() {
+        let ev = s.history.events[s.cursor]
+        check_replay_match(ev, .WorkflowCompleted, s.workflow_name, 0, false)?
+        s.cursor += 1
+        return
+    }
+    let name = s.workflow_name.clone()
+    let _ = append_live(mut s, .WorkflowCompleted, 0, move name, output.clone())?
+}
+
+@inline
+fn unwrap_wf<T>(move r: Result<T, WorkflowError>) -> T fails { WorkflowError } {
+    match move r {
+        .Ok(v) => v
+        .Err(e) => fail e
+    }
+}
+
+pub fn st_start_fresh(
+    st: std.sync.Shared<std.sync.Mutex<Box<ReplayState>>>,
+    workflow_id: u64,
+    workflow_name: str,
+    seed: u64,
+    start_ms: u64,
+) fails { WorkflowError } {
+    let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<(), WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<(), WorkflowError> {
+        b.slot[0].prepare_fresh(workflow_id, workflow_name, seed, start_ms)
+        try { b.slot[0].begin(seed)?; .Ok(()) } catch { e => .Err(e) }
+    })
+    unwrap_wf<()>(move r)?
+}
+
+pub fn st_rewind_and_begin(
+    st: std.sync.Shared<std.sync.Mutex<Box<ReplayState>>>,
+    seed: u64,
+) fails { WorkflowError } {
+    let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<(), WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<(), WorkflowError> {
+        b.slot[0].rewind_for_replay()
+        try { b.slot[0].begin(seed)?; .Ok(()) } catch { e => .Err(e) }
+    })
+    unwrap_wf<()>(move r)?
+}
+
+pub fn st_complete_and_rewind(
+    st: std.sync.Shared<std.sync.Mutex<Box<ReplayState>>>,
+    output: str,
+    seed: u64,
+) fails { WorkflowError } {
+    let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<(), WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<(), WorkflowError> {
+        try {
+            b.slot[0].complete(output)?
+            b.slot[0].rewind_for_replay()
+            b.slot[0].begin(seed)?
+            .Ok(())
+        } catch { e => .Err(e) }
+    })
+    unwrap_wf<()>(move r)?
+}
+
+/// Transition performed when closing out one benchmark workflow.
+@derive(Copy, Eq)
+pub enum NextStep {
+    FlushOnly
+    StartNext(u64)
+    FlushAndStartNext(u64)
+}
+
+pub fn st_complete_and_next(
+    st: std.sync.Shared<std.sync.Mutex<Box<ReplayState>>>,
+    output: str,
+    mut sink: WalSink,
+    action: NextStep,
+    next_wf_name: str,
+) needs { std.sys.Fs } fails { WorkflowError } {
+    let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<(), WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<(), WorkflowError> {
+        try {
+            b.slot[0].complete(output)?
+            match action {
+                .FlushOnly => {
+                    flush_state_wal(mut b.slot[0], mut sink) catch {
+                        err => fail .WalIo { detail: wal_error_summary(err) }
+                    }
+                }
+                .StartNext(next_id) => {
+                    b.slot[0].prepare_fresh(next_id, next_wf_name, next_id, 0)
+                    b.slot[0].begin(next_id)?
+                }
+                .FlushAndStartNext(next_id) => {
+                    flush_state_wal(mut b.slot[0], mut sink) catch {
+                        err => fail .WalIo { detail: wal_error_summary(err) }
+                    }
+                    b.slot[0].prepare_fresh(next_id, next_wf_name, next_id, 0)
+                    b.slot[0].begin(next_id)?
+                }
+            }
+            .Ok(())
+        } catch { e => .Err(e) }
+    })
+    unwrap_wf<()>(move r)?
+}
+
+pub fn st_begin(st: std.sync.Shared<std.sync.Mutex<Box<ReplayState>>>, seed: u64) fails { WorkflowError } {
+    let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<(), WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<(), WorkflowError> {
+        try { b.slot[0].begin(seed)?; .Ok(()) } catch { e => .Err(e) }
+    })
+    unwrap_wf<()>(move r)?
+}
+
+pub fn st_complete(st: std.sync.Shared<std.sync.Mutex<Box<ReplayState>>>, output: str) fails { WorkflowError } {
+    let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<(), WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<(), WorkflowError> {
+        try { b.slot[0].complete(output)?; .Ok(()) } catch { e => .Err(e) }
+    })
+    unwrap_wf<()>(move r)?
+}
+
+pub fn st_fire_timer(
+    st: std.sync.Shared<std.sync.Mutex<Box<ReplayState>>>,
+    timer_seq: u64,
+    fire_at_ms: u64,
+) -> bool fails { WorkflowError } {
+    let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<bool, WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<bool, WorkflowError> {
+        try { .Ok(b.slot[0].fire_timer(timer_seq, fire_at_ms)?) } catch { e => .Err(e) }
+    })
+    unwrap_wf<bool>(move r)?
+}
+
+/// Stateful `WorkflowCtx` layer backed by `Shared<Mutex<Box<ReplayState>>>`.
+/// Step closures take no `WorkflowCtx` or `Tasks` capability, so they cannot re-enter `WorkflowCtx`
+/// or spawn tasks; running them inside the single mutex acquisition halves lock traffic per step.
+pub layer WorkflowLayer(move st: std.sync.Shared<std.sync.Mutex<Box<ReplayState>>>): WorkflowCtx {
+    fn step(key: str, body: || -> str) -> str fails { WorkflowError } {
+        let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<str, WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<str, WorkflowError> {
+            try { .Ok(step_locked(mut b.slot[0], key, body)?) } catch { e => .Err(e) }
+        })
+        unwrap_wf<str>(move r)?
+    }
+
+    fn step_attempt(
+        key: str,
+        attempt: u64,
+        body: || -> Result<str, str>,
+    ) -> Result<str, str> fails { WorkflowError } {
+        let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<Result<str, str>, WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<Result<str, str>, WorkflowError> {
+            try { .Ok(step_attempt_locked(mut b.slot[0], key, attempt, body)?) } catch { e => .Err(e) }
+        })
+        unwrap_wf<Result<str, str>>(move r)?
+    }
+
+    fn sleep(ms: u64) fails { WorkflowError } {
+        let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<(), WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<(), WorkflowError> {
+            try { sleep_locked(mut b.slot[0], ms)?; .Ok(()) } catch { e => .Err(e) }
+        })
+        unwrap_wf<()>(move r)?
+    }
+
+    fn now() -> u64 {
+        std.sync.Shared.with_mutex<Box<ReplayState>, u64>(st, |mut b: Box<ReplayState>| -> u64 { b.slot[0].now_ms })
+    }
+
+    fn random() -> u64 fails { WorkflowError } {
+        let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<u64, WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<u64, WorkflowError> {
+            try {
+                if b.slot[0].cursor < b.slot[0].history.events.len() {
+                    let v = {
+                        let ev = b.slot[0].history.events[b.slot[0].cursor]
+                        check_replay_match(ev, .RandomGenerated, "rand", 0, false)?
+                        ev.aux_u64
+                    }
+                    b.slot[0].cursor += 1
+                    .Ok(v)
+                } else {
+                    let v = splitmix64_next(mut b.slot[0].rng_state)
+                    let _ = append_live(mut b.slot[0], .RandomGenerated, v, "rand", "")?
+                    .Ok(v)
+                }
+            } catch { e => .Err(e) }
+        })
+        unwrap_wf<u64>(move r)?
+    }
+
+    fn signal(name: str) -> Option<str> fails { WorkflowError } {
+        let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<Option<str>, WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<Option<str>, WorkflowError> {
+            try { .Ok(signal_locked(mut b.slot[0], name, true)?) } catch { e => .Err(e) }
+        })
+        unwrap_wf<Option<str>>(move r)?
+    }
+
+    fn wait_signal(name: str) -> str fails { WorkflowError } {
+        let r = std.sync.Shared.with_mutex<Box<ReplayState>, Result<Option<str>, WorkflowError>>(st, |mut b: Box<ReplayState>| -> Result<Option<str>, WorkflowError> {
+            try { .Ok(signal_locked(mut b.slot[0], name, false)?) } catch { e => .Err(e) }
+        })
+        match unwrap_wf<Option<str>>(move r)? {
+            .Some(v) => v
+            .None => fail .SuspendedForSignal { name: name.clone() }
+        }
+    }
+}
+
+@cold
+fn fail_expected_step_outcome(done: Event, key: str) fails { WorkflowError } {
+    fail nondet_error(
+        done.seq,
+        done.kind.tag(),
+        EventKind.StepCompleted.tag(),
+        done.key,
+        key,
+        "expected StepCompleted/StepFailed after StepScheduled for '$key'",
+    )
+}
+
+@inline
+fn step_locked(mut s: ReplayState, key: str, body: || -> str) -> str fails { WorkflowError } {
+    let n = s.history.events.len()
+    if s.cursor < n {
+        let sched = s.history.events[s.cursor]
+        check_replay_match(sched, .StepScheduled, key, 1, true)?
+        let next = s.cursor + 1
+        s.cursor = next
+        if next < n {
+            let done = s.history.events[next]
+            let tag = done.kind.tag()
+            if tag == 3 && done.aux_u64 == 1 && done.key == key {
+                s.cursor = next + 1
+                s.replayed_steps += 1
+                return done.payload.clone()
+            }
+            if tag == 4 && done.aux_u64 == 1 && done.key == key {
+                s.cursor = next + 1
+                s.replayed_steps += 1
+                fail step_failed_error(key, 1, done.payload)
+            }
+            fail_expected_step_outcome(done, key)?
+        }
+        // Crashed after StepScheduled before completion persisted: re-execute attempt.
+    } else {
+        let _ = append_live(mut s, .StepScheduled, 1, key.clone(), "")?
+    }
+    let out = body()
+    s.executed_steps += 1
+    let _ = append_live(mut s, .StepCompleted, 1, key.clone(), out.clone())?
+    out
+}
+
+fn step_attempt_locked(
+    mut s: ReplayState,
+    key: str,
+    attempt: u64,
+    body: || -> Result<str, str>,
+) -> Result<str, str> fails { WorkflowError } {
+    let n = s.history.events.len()
+    if s.cursor < n {
+        let sched = s.history.events[s.cursor]
+        check_replay_match(sched, .StepScheduled, key, attempt, true)?
+        let next = s.cursor + 1
+        s.cursor = next
+        if next < n {
+            let done = s.history.events[next]
+            let tag = done.kind.tag()
+            if tag == 3 && done.aux_u64 == attempt && done.key == key {
+                s.cursor = next + 1
+                s.replayed_steps += 1
+                return .Ok(done.payload.clone())
+            }
+            if tag == 4 && done.aux_u64 == attempt && done.key == key {
+                s.cursor = next + 1
+                s.replayed_steps += 1
+                return .Err(done.payload.clone())
+            }
+            fail_expected_step_outcome(done, key)?
+        }
+    } else {
+        let _ = append_live(mut s, .StepScheduled, attempt, key.clone(), "")?
+    }
+    let res = body()
+    match move res {
+        .Ok(val) => {
+            s.executed_steps += 1
+            let _ = append_live(mut s, .StepCompleted, attempt, key.clone(), val.clone())?
+            .Ok(move val)
+        }
+        .Err(msg) => {
+            s.executed_steps += 1
+            let _ = append_live(mut s, .StepFailed, attempt, key.clone(), msg.clone())?
+            .Err(move msg)
+        }
+    }
+}
+
+fn sleep_locked(mut s: ReplayState, ms: u64) fails { WorkflowError } {
+    let fire_at = if std.u64.MAX - s.now_ms < ms {
+        fail .Overflow { detail: "timer fire_at_ms overflow" }
+    } else {
+        s.now_ms + ms
+    }
+    if s.cursor < s.history.events.len() {
+        let started = s.history.events[s.cursor]
+        check_replay_match(started, .TimerStarted, "timer", fire_at, true)?
+        let timer_seq = started.seq
+        s.cursor += 1
+        if s.cursor < s.history.events.len() {
+            let fired = s.history.events[s.cursor]
+            check_replay_match(fired, .TimerFired, "timer", timer_seq, true)?
+            s.now_ms = fired.timestamp_ms
+            s.cursor += 1
+            return
+        }
+        fail .SuspendedForTimer { timer_seq, fire_at_ms: fire_at }
+    }
+    let timer_seq = append_live(mut s, .TimerStarted, fire_at, "timer", "")?
+    if s.auto_advance_timers {
+        s.now_ms = fire_at
+        let _ = append_live(mut s, .TimerFired, timer_seq, "timer", "")?
+        return
+    }
+    fail .SuspendedForTimer { timer_seq, fire_at_ms: fire_at }
+}
+
+fn signal_locked(mut s: ReplayState, name: str, record_miss: bool) -> Option<str> fails { WorkflowError } {
+    if s.cursor < s.history.events.len() {
+        let ev = s.history.events[s.cursor]
+        if ev.kind is .SignalReceived {
+            check_replay_match(ev, .SignalReceived, name, 0, false)?
+            s.cursor += 1
+            return .Some(ev.payload.clone())
+        }
+        if record_miss && ev.kind is .SignalMissed {
+            check_replay_match(ev, .SignalMissed, name, 0, false)?
+            s.cursor += 1
+            return .None
+        }
+        let detail = if record_miss {
+            "expected SignalReceived/SignalMissed during replay"
+        } else {
+            "expected SignalReceived during replay"
+        }
+        fail nondet_error(
+            ev.seq,
+            ev.kind.tag(),
+            EventKind.SignalReceived.tag(),
+            ev.key,
+            name,
+            detail,
+        )
+    }
+    let found: Option<u64> = .None
+    for i in 0..s.pending_signals.len() {
+        if s.pending_signals[i].name == name {
+            found = .Some(i)
+            break
+        }
+    }
+    match found {
+        .Some(idx) => {
+            let msg_seq = s.pending_signals[idx].seq
+            let msg_name = s.pending_signals[idx].name.clone()
+            let msg_payload = s.pending_signals[idx].payload.clone()
+            let _ = append_live(mut s, .SignalReceived, msg_seq, move msg_name, msg_payload.clone())?
+            let _ = s.pending_signals.remove(idx) catch {
+                std.NotFound { .. } => return .Some(move msg_payload)
+            }
+            .Some(move msg_payload)
+        }
+        .None => {
+            if record_miss {
+                let _ = append_live(mut s, .SignalMissed, 0, name.clone(), "")?
+            }
+            .None
+        }
+    }
+}
+
+/// Flushes any WAL frames accumulated inside `s` into `sink` and clears `s.wal_buf`.
+pub fn flush_state_wal(
+    mut s: ReplayState,
+    mut sink: WalSink,
+) needs { std.sys.Fs } fails { WalError } {
+    if s.wal_buf.len() == 0 && s.wal_pending_frames == 0 {
+        return
+    }
+    sink.commit_batch(s.wal_buf, s.wal_pending_frames, s.wal_hash)?
+    s.wal_buf.clear()
+    s.wal_pending_frames = 0
+}

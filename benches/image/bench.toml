@@ -1,0 +1,16 @@
+[benchmark]
+name = "image"
+title = "Image codecs: PNG, JPEG, WebP (VP8 & VP8L), and GIF (pkg/image)"
+category = "image"
+tier = "idiomatic-safe"
+unsafe_allowed_blood = false
+ffi_allowed_blood = false
+blood_repo_dep = true
+blood_repo = "anomalyco/blood"
+blood_package = "pkg/image"
+description = "Zero-unsafe pure-Blood image codecs (pkg/image) vs libpng 1.6.43, libjpeg-turbo 2.1.5, and libwebp 1.3.2 on deterministic 4K synthetic photo and UI images. Lossless modes verify exact byte-for-byte RGBA8 parity (maxd = 0); lossy JPEG/VP8 modes report exact maxd and PSNR."
+
+[fairness_notes]
+encode_input = "Encode workloads read raw .rgba files (8-byte little-endian u32 width, u32 height followed by w*h*4 RGBA8 pixels) so neither driver performs PNG decoding inside the benchmarked process."
+output_sizes = "Compressed byte counts and decoded maxd/PSNR vs the raw RGBA8 reference are recorded and disclosed for every encode mode. Default encoder presets are compared (libpng default filters + zlib L6 vs pkg/image default PNG; libwebp WebPEncodeLosslessRGBA default effort vs pkg/image fast lossless WebP)."
+png_color_type = "pkg/image image.png.encode auto-strips fully opaque alpha (a == 255) to PNG_COLOR_TYPE_RGB (color type 2). benches/image/c/main.c now matches that behavior in enc_png via png_set_filler (use enc_png_rgba for forced RGBA8); the v0.0.17 receipt was captured prior to this fix (libpng wrote RGBA8, color type 6) and will be refreshed in v0.1.0."

@@ -1,0 +1,129 @@
+name = "order-book"
+title = "FIFO Limit-Order-Book Matching Engine"
+tier = "idiomatic-safe"
+status = "UNQUALIFIED / NEEDS_RERUN"
+needs_quiet_rerun = true
+unsafe = false
+unsafe_scope_note = "Zero unsafe applies strictly to the Blood matching core (core/). Every emitted report crosses into a C11 shared library (adapter.c / sink.c), and the 4096-report outbound buffer is implemented in C."
+headline_status_note = "Full-throughput multiplier is UNQUALIFIED / NEEDS_RERUN. Byte-identical binaries (blood vs blood_thin, identical SHA-256) scored 10.1222 vs 13.4661 M/s worst-case (33.0% A/A gap; 1.51x vs 2.01x against lcv3_v3_buf4096). The 1.64x figure pooled both runs to n=20 vs n=10 and compared worst cases from different scenarios (swing-40 vs flash-crash). The receipt also records blood_nobatch_normal at 1.7636 M/s (n=5) vs unmodified per-message lcv3_v3 normal at 3.6294 M/s, and the custom lcv3_v3_buf4096 C++ adapter source is currently absent from this repository. Until rerun, only the narrower isolated matching-core PMU count (~213 vs ~288 insns/msg, exact 212.94 vs 287.52) is noted (and still requires publishing the C++ adapter and micro_driver)."
+upstream_repo = "https://github.com/flash1-dev/matching-engine-benchmark"
+upstream_commit = "424e4e5649652febb5b0c4c80859d74c4654131e"
+canonical_seed = 23
+new_orders_per_run = 1000000
+messages_per_run = 1996097
+scenarios = ["static", "normal", "swing-25", "swing-40", "flash-crash"]
+primary_metric = "worst_case_throughput_mps"
+secondary_metrics = ["instructions_per_run_delta", "cycles_per_run_delta", "branch_misses_per_run_delta", "peak_rss_mib", "stripped_bytes"]
+
+[blood]
+version = "0.0.12"
+cpu = "x86-64-v3"
+overflow_checks = "trap"
+bounds_checks = "trap"
+lto_modes = ["thin", "off"] # --release defaults to --lto=thin (byte-identical)
+workspace = "benches/order-book/workspace.blood"
+core_dir = "benches/order-book/core"
+build_dir = "benches/order-book/blood"
+build_cmd = "./benches/order-book/blood/build.sh <meb_dir> <out_dir>"
+engine_so = "blood_engine.so"
+core_so = "liborder_book.so"
+sink_so = "libob_buf_sink.so"
+transport = "harness_default (boost::lockfree::spsc_queue)"
+delivery = "engine_on_batch (4096-report outbound chunk buffer -> per-report transport->push)"
+shim_note = "Thin C11 adapter and 4096-report outbound chunk buffer forward the harness me_transport_t function pointer behind the `ReportSink` service; 100% of matching, book state, FIFO queues, bitmaps, and report generation live in shared zero-unsafe Blood (`core/`)."
+
+[blood_imm]
+build_dir = "benches/order-book/blood-imm"
+build_cmd = "./benches/order-book/blood-imm/build.sh <meb_dir> <out_dir>"
+engine_so = "blood_imm_engine.so"
+core_so = "liborder_book_imm.so"
+sink_so = "libob_imm_sink.so"
+transport = "harness_default (boost::lockfree::spsc_queue)"
+delivery = "engine_on_batch (zero report buffering; immediate per-report transport->push via ReportSink)"
+
+[conformance]
+upstream_gate = "scripts/conformance_check.py"
+gate_repo = "https://github.com/flash1-dev/matching-engine-benchmark"
+gate_note = "Run `python3 scripts/conformance_check.py <engine_so>` inside a checkout of `upstream_repo` at `upstream_commit`; this script is not vendored in this repository."
+report_cases = 34
+state_gated_cases = 33
+audit_baseline = "liquibook"
+audit_checks_per_scenario = 192
+scrub_env = "BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1"
+
+[rivals.lcv3_v3]
+language = "C++"
+repo = "https://github.com/lc-lukaszczerwinski/public"
+commit = "f956a09190c41f8873438f9e3a0a386777a87647"
+flags = "-std=c++20 -O3 -march=x86-64-v3 -fPIC -shared"
+notes = "Published OSS #1 in upstream README (9.25 M/s on author hardware); unmodified adapter, per-message delivery, 0 report buffering."
+
+[rivals.lcv3_native]
+language = "C++"
+repo = "https://github.com/lc-lukaszczerwinski/public"
+commit = "f956a09190c41f8873438f9e3a0a386777a87647"
+flags = "-std=c++20 -O3 -march=native -fPIC -shared"
+notes = "Unmodified upstream build.sh recipe."
+
+[rivals.lcv3_v3_buf4096]
+language = "C++"
+repo = "https://github.com/lc-lukaszczerwinski/public"
+commit = "f956a09190c41f8873438f9e3a0a386777a87647"
+flags = "-std=c++20 -O3 -march=x86-64-v3 -fPIC -shared"
+adapter_in_repo = false
+notes = "Custom author-written C++ adapter giving lcv3 the same engine_on_batch + 4096-report outbound chunk buffer as blood to isolate matching speed from SPSC cache-line ping-pong. ABSENT FROM REPO: its source is not currently committed under benches/order-book/, so this matched-buffer comparison cannot be reproduced or audited until it is published. Matched null-transport instruction count is 573.9M (573,921,082 insns/run, 287.52 insns/msg), not 556.0M (which belongs to unbuffered lcv3_v3)."
+
+[rivals.llc993]
+language = "Rust"
+repo = "https://github.com/llc-993/matching-core"
+commit = "2cb21c0a67b34b01ad97e2394a649fc77e33aa8b"
+flags = "cargo build --release (RUSTFLAGS=-C target-cpu=native)"
+notes = "Published Rust #1 in upstream README (7.14 M/s on author hardware); unmodified adapter, per-message delivery, 0 report buffering."
+
+[rivals.cpp_orderbook]
+language = "C++"
+repo = "https://github.com/geseq/cpp-orderbook"
+commit = "81e5a29fc6f0f64b75f2e9534ee39ab5e66fe2aa"
+flags = "-std=c++20 -O3 -march=native -fPIC -shared"
+notes = "Unmodified conformance oracle adapter."
+
+[rivals.liquibook]
+language = "C++"
+repo = "https://github.com/ObjectComputing/liquibook"
+commit = "2427613b32f1667abae68a01df6af9ba8270f8e7"
+flags = "-std=c++20 -O3 -march=native -fPIC -shared"
+notes = "Official upstream baseline and --mode audit reference engine."
+
+[isolated_core_pmu]
+source = "results/v0.0.12/order-book.json (bbench_hw_normal.micro_driver_delta_per_run)"
+method = "Synchronous null transport on seed-23 normal (1,996,097 messages/run); delta = (5iter - 1iter) / 4"
+blood_insns_per_run = 425057408
+blood_insns_per_msg = 212.94
+blood_cycles_per_run = 194973536
+blood_thin_insns_per_run = 425057401
+blood_thin_insns_per_msg = 212.94
+blood_thin_cycles_per_run = 181166058
+blood_imm_insns_per_run = 407570007
+blood_imm_insns_per_msg = 204.18
+lcv3_v3_buf4096_insns_per_run = 573921082
+lcv3_v3_buf4096_insns_per_msg = 287.52
+lcv3_v3_buf4096_cycles_per_run = 493783911
+lcv3_v3_unbuffered_insns_per_run = 556019379
+lcv3_v3_unbuffered_insns_per_msg = 278.55
+llc993_insns_per_run = 1480658800
+llc993_insns_per_msg = 741.78
+load_1m_1iter = 0.7783
+load_1m_5iter = 0.8423
+load_1m_full_harness = 0.9204
+note = "Matched rival lcv3_v3_buf4096 is 573.9M insns/run (287.52 insns/msg, ~288) vs blood 425.1M (212.94 insns/msg, ~213; 0.741x / 25.9% fewer). The previously misquoted 556.0M belongs to unbuffered lcv3_v3. Note: micro_driver and lcv3_v3_buf4096 sources are absent from this repo, and bbench --hw ran with --max-load 2.0 at load_1m 0.78-0.92."
+
+[caveats]
+aa_variance = "blood (10.1222 M/s, swing-40) and blood_thin (13.4661 M/s, flash-crash) are byte-identical binaries (SHA-256 ab4c5975... / 10d3def6...) yet differ by 33.0% worst-case."
+pooling_and_scenarios = "The 1.64x figure pooled blood and blood_thin to n=20 vs n=10 for lcv3_v3_buf4096, and compared worst cases from different scenarios (swing-40 vs flash-crash)."
+no_batch_observation = "blood_nobatch_normal recorded 1.7636 M/s (n=5, stdev 0.4364, samples [1.6019, 1.7636, 2.76, 1.9806, 1.5757]) vs unmodified per-message lcv3_v3 normal 3.6294 M/s (~2.06x slower). The other 4 scenarios were not run in no-batch mode and the receipt does not document the exact no-batch harness configuration."
+inbound_batching_asymmetry = "blood_imm uses engine_on_batch to amortize inbound C-ABI crossings, while unmodified lcv3_v3 and llc993 are driven per message. Only outbound report buffering (0) is matched. Distributions are heavily skewed and overlap (blood_imm swing-25 median 4.2485, stdev 3.8020, range 3.8627-12.8896; lcv3_v3 swing-25 up to 8.2439)."
+absent_cpp_adapter = "lcv3_v3_buf4096 source is absent from benches/order-book/ (no C++ files exist in this directory); must be committed before claiming matched-buffer throughput or PMU parity."
+smt_contention = "Default harness pins matcher_core=2 and drainer_core=3, which share L1/L2 instance 1 on the test VM topology (though the harness reports same_physical_core=false). Unmodified lcv3_v3 reaches 3.4211 M/s here vs 9.25 M/s published by its author on different hardware."
+cold_fallbacks_untimed = "Fast-path capacities (2^21 order IDs, 2^18 price ticks) cover the 1M-order benchmark; cold fallbacks are correctness-tested (21 messages) but never timed."
+unrecorded_sweep_load = "Host load_1m was not recorded for the run_challenge.py throughput sweep; bbench --hw runs were captured at load_1m 0.78-0.92 with --max-load 2.0 (above the 0.5 methodology cap)."
+rerun_plan = "For v0.0.13: commit lcv3_v3_buf4096 and micro_driver sources, rerun equal interleaved samples (n >= 30) on isolated physical cores with load <= 0.5, match batching identically in every compared scenario, run and document blood_nobatch across all 5 scenarios, and report confidence intervals."

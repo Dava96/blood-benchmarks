@@ -1,0 +1,222 @@
+[benchmark]
+name = "toml"
+title = "TOML 1.0/1.1 parser, validator, and comment-preserving CST editor (pkg/toml)"
+category = "parsing"
+tier = "idiomatic-safe"
+unsafe_allowed_blood = false
+ffi_allowed_blood = false
+blood_repo_dep = true
+blood_repo = "anomalyco/blood"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_source_v0_0_14 = "fa3b06aaa70883de78210261f31c79247f118a2d"  # v0.0.14 source pin (see results/v0.0.14/toml.json)
+blood_package = "pkg/toml"
+blood_version = "0.0.13"
+cpu_target = "x86-64-v3"
+build_notes = "benches/toml/BUILD.md"
+description = "Zero-unsafe, zero-FFI TOML 1.0/1.1 parser, validator, and comment-preserving CST editor (pkg/toml) in Blood 0.0.13, benchmarked head-to-head against Rust toml 0.8.23, toml 1.2.3+spec-1.1.0, toml_edit 0.25.22+spec-1.1.0, taplo 0.14.0, basic-toml 0.1.10 (subset, no datetimes), and Go BurntSushi/toml v1.6.0 across real Cargo.lock/Cargo.toml corpora and a 3.74 MB rich TOML 1.0 config with exact recursive structural checksum parity (and byte-for-byte output parity on CST edits). DOM-parse and CST-edit tiers are kept strictly separate."
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions_blood = 0
+avx512_zmm_instructions_rust = 0
+avx512_zmm_instructions_go = 485
+go_zmm_note = "All 485 %zmm instructions in gtoml are inside Go 1.27's standard runtime (runtime.asyncPreempt.abi0 and runtime-dispatched internal/runtime/gc/scan.expandAVX512_*); 0 in BurntSushi/toml."
+blood_version = "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_store_vintage = "6d46aeab"
+blood_compiler_sha256 = "a945b9eb93c109ed34b1b42d400f4e12ad163fc620a23a1443b95b2215cd41eb"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 LC_ALL=C"
+c_compiler = "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)"
+rustc_version = "rustc 1.100.1 (20ddd0171 2026-11-25)"
+cargo_version = "cargo 1.100.1 (3acc79c0c 2026-11-05)"
+rustflags = "-C target-cpu=x86-64-v3"
+go_version = "go1.27.4 linux/amd64"
+go_env = "GOAMD64=v3"
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux 6.12.115 x86_64, AVX-512 capable)"
+locale = "C"
+pmu_counters = "available (perf_event_paranoid=1; instructions:u, cycles:u, branch-misses:u, IPC; bbench 0.1.0)"
+pinning = "taskset -c 2"
+allocators = "Blood default zero-RC 24B buffers / 24B str handles (libc.so.6) vs Rust default glibc 2.39 malloc vs Go 1.27 GC runtime (static)"
+
+[build.blood_release]
+package_dir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db build --release tomlbench.main -o out/toml-blood-rel"
+binary = "out/toml-blood-rel"
+flags = "--release"
+
+[build.blood_thinlto]
+package_dir = "blood"
+command = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db build --release --lto=thin tomlbench.main -o out/toml-blood-thin"
+binary = "out/toml-blood-thin"
+flags = "--release --lto=thin"
+
+[rivals.rust_toml_0_8]
+language = "Rust"
+dir = "rust/rtoml08"
+crate = "toml =0.8.23 (parse)"
+build = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release -p rtoml08"
+binary = "out/rtoml08"
+
+[rivals.rust_toml_1_2]
+language = "Rust"
+dir = "rust/rtoml12"
+crate = "toml =1.2.3+spec-1.1.0 (parse)"
+build = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release -p rtoml12"
+binary = "out/rtoml12"
+
+[rivals.rust_toml_1_2_detable]
+language = "Rust"
+dir = "rust/rtoml12-detable"
+crate = "toml =1.2.3+spec-1.1.0 (parse, toml::de::DeTable::parse borrowed Cow<str>)"
+build = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release -p rtoml12-detable"
+binary = "out/rtoml12-detable"
+
+[rivals.rust_toml_edit]
+language = "Rust"
+dir = "rust/rtoml-edit"
+crate = "toml_edit =0.25.22+spec-1.1.0 (parse)"
+build = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release -p rtoml-edit"
+binary = "out/rtoml-edit"
+
+[rivals.rust_basic_toml]
+language = "Rust"
+dir = "rust/rbasic-toml"
+crate = "basic-toml =0.1.10 (direct serde::de::Visitor; subset, no datetimes)"
+build = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release -p rbasic-toml"
+binary = "out/rbasic-toml"
+
+[rivals.rust_taplo]
+language = "Rust"
+dir = "rust/rtaplo"
+crate = "taplo =0.14.0"
+build = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release -p rtaplo"
+binary = "out/rtaplo"
+
+[rivals.go_burntsushi_toml]
+language = "Go"
+dir = "go"
+module = "github.com/BurntSushi/toml v1.6.0"
+build = "GOAMD64=v3 go build -o ../out/gtoml ."
+binary = "out/gtoml"
+
+[corpus]
+checksums = "benches/toml/corpus.sha256"
+generator = "benches/toml/gen_corpus.py"
+runner = "benches/toml/run.sh"
+real_cargo_locks_count = 10
+real_cargo_locks_bytes = 1872290
+real_cargo_manifests_count = 15
+real_cargo_manifests_bytes = 164978
+zed_lock_bytes = 514107
+zed_lock_sha256 = "ff9ac283a385b41e35e33815ddb188c5be6b9fd952c56cf1acd1d47b4c59884d"
+rich_config_bytes = 3741889
+rich_config_sha256 = "284b636e5153ae90acccfedfdba51ff8836aa0f3f65f5066bfdacc43cec71278"
+edit_config_bytes = 445624
+edit_config_sha256 = "c48b1eaf17fb12dc3b10a575a9d7952ed818746775ecd544a21ab0ecc8d9de9a"
+toml_test_version = "v1.6.0"
+toml_test_sha256 = "79ee1f9edef786e28cc54504179672071dbc7bad24d73348e8e7d7e766068abc"
+
+[conformance]
+toml_test_valid_total = 185
+toml_test_invalid_total = 371
+blood_v1_0_valid = 185
+blood_v1_0_invalid_rejected = 371
+rust_toml_0_8_valid = 185
+rust_toml_0_8_invalid_rejected = 371
+rust_toml_1_2_valid = 185
+rust_toml_1_2_invalid_rejected = 362
+rust_toml_edit_valid = 185
+rust_toml_edit_invalid_rejected = 362
+rust_taplo_valid = 181
+rust_taplo_invalid_rejected = 368
+go_burntsushi_toml_valid = 185
+go_burntsushi_toml_invalid_rejected = 349
+rust_basic_toml_valid = 164
+rust_basic_toml_invalid_rejected = 367
+valid_stdout_diffs = 0
+
+[[workload]]
+name = "parse_zed_lock_10x"
+tier = "dom-parse"
+file = "data/locks/zed.Cargo.lock"
+args = ["parse", "data/locks/zed.Cargo.lock", "10"]
+expected_blake3 = "7e521abf48822f9ecbe68015e2e9122ad2c8dd71802e90b6051f54b280aeecbe"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "parse_locks_batch_5x"
+tier = "dom-parse"
+file = "data/locks.list"
+args = ["parse-batch", "data/locks.list", "5"]
+expected_blake3 = "f70af5e7b194e3be30bd262ea728c87be3be1bbe20de80ac49d6ccc83b5bb248"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "parse_manifests_batch_20x"
+tier = "dom-parse"
+file = "data/manifests.list"
+args = ["parse-batch", "data/manifests.list", "20"]
+expected_blake3 = "0d0d250e5e33280a35f8b015752c2d3a153b3694ab1f023e6fbecf3cdb59b2c6"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "parse_rich_config_1x"
+tier = "dom-parse"
+file = "data/rich-config.toml"
+args = ["parse", "data/rich-config.toml", "1"]
+expected_blake3 = "5ebd63e031e588b268841763b00c0845525399f7849b1e8ae8c7069b9c9820e9"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "edit_config_1op_5x"
+tier = "cst-edit"
+file = "data/edit-config.toml"
+args = ["edit", "data/edit-config.toml", "data/edit-1.ops", "5"]
+expected_blake3 = "879b6d8c52ce30986cba4844cbf01f58eb74f4bc80ce553e98451b9bb846519f"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "edit_config_10op_3x"
+tier = "cst-edit"
+file = "data/edit-config.toml"
+args = ["edit", "data/edit-config.toml", "data/edit-10.ops", "3"]
+expected_blake3 = "9d1c5f3af5beacd4f1a9d49d0e1a281f553bd0fbfbce9b27cfa9fba726163cfd"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "edit_zed_lock_1op_5x"
+tier = "cst-edit"
+file = "data/locks/zed.Cargo.lock"
+args = ["edit", "data/locks/zed.Cargo.lock", "data/edit-lock-1.ops", "5"]
+expected_blake3 = "5d0cbe877fd8f18b69f695ddbee0715b08545bed75b05655c01af9e2222e2ce4"
+runs = 10
+warmup = 3
+order = "abba"
+
+[[workload]]
+name = "edit_zed_lock_10op_3x"
+tier = "cst-edit"
+file = "data/locks/zed.Cargo.lock"
+args = ["edit", "data/locks/zed.Cargo.lock", "data/edit-lock-10.ops", "3"]
+expected_blake3 = "a983c116f89750f3021886aea943754ed8b946fcce4deb5d35711065dec63b1a"
+runs = 10
+warmup = 3
+order = "abba"
+
+[bbench]
+receipt = "../../results/v0.0.13/toml.json"
+flags = ["--hw", "--lock", "--order", "abba", "--runs", "10", "--warmup", "3"]
+pin = "taskset -c 2"

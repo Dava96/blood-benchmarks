@@ -1,0 +1,1201 @@
+namespace blood_pt
+
+const PI: f64 = 3.141592653589793
+const INV_PI: f64 = 0.3183098861837907
+const LD: u32 = 24
+const U32_TO_F64: f64 = 2.3283064365386963e-10
+const BIG: f64 = 1.0e300
+const MISS: f64 = 1.0e301
+const EPS_RAY: f64 = 1.0e-7
+
+@derive(Copy)
+pub struct V3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+@inline fn v3(x: f64, y: f64, z: f64) -> V3 { V3 { x, y, z } }
+@inline fn vzero() -> V3 { V3 { x: 0.0, y: 0.0, z: 0.0 } }
+@inline fn vsplat(a: f64) -> V3 { V3 { x: a, y: a, z: a } }
+
+@inline fn fmin(a: f64, b: f64) -> f64 { if b < a { b } else { a } }
+@inline fn fmax(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+@inline fn clamp(x: f64, lo: f64, hi: f64) -> f64 { fmin(fmax(x, lo), hi) }
+@inline fn deg(d: f64) -> f64 { d * PI / 180.0 }
+
+@inline fn vadd(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline fn vsub(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline fn vmul(a: V3, s: f64) -> V3 { V3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+@inline fn vhad(a: V3, b: V3) -> V3 { V3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+@inline fn vneg(a: V3) -> V3 { V3 { x: -a.x, y: -a.y, z: -a.z } }
+@inline fn vdot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline fn vcross(a: V3, b: V3) -> V3 {
+    V3 {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+@inline fn vlen2(a: V3) -> f64 { vdot(a, a) }
+@inline fn vlen(a: V3) -> f64 { std.f64.sqrt(vlen2(a)) }
+@inline fn vnorm(a: V3) -> V3 {
+    let l = vlen(a)
+    if l > 1.0e-300 { vmul(a, 1.0 / l) } else { v3(0.0, 0.0, 1.0) }
+}
+@inline fn vlerp(a: V3, b: V3, t: f64) -> V3 { vadd(a, vmul(vsub(b, a), t)) }
+@inline fn vmin(a: V3, b: V3) -> V3 { v3(fmin(a.x, b.x), fmin(a.y, b.y), fmin(a.z, b.z)) }
+@inline fn vmax(a: V3, b: V3) -> V3 { v3(fmax(a.x, b.x), fmax(a.y, b.y), fmax(a.z, b.z)) }
+@inline fn vaxis(a: V3, k: u64) -> f64 {
+    if k == 0 { a.x } else if k == 1 { a.y } else { a.z }
+}
+@inline fn vmax_comp(a: V3) -> f64 { fmax(a.x, fmax(a.y, a.z)) }
+@inline fn vlum(a: V3) -> f64 { 0.2126 * a.x + 0.7152 * a.y + 0.0722 * a.z }
+
+// Exact match of Bob's Owen-scrambled Sobol (Burley 2020, LD=24) + PCG32.
+@derive(Copy)
+struct Rng {
+    state: u64,
+    inc: u64,
+    key: u32,
+    idx: u32,
+    dim: u32,
+    nxt: u32,
+}
+
+@inline fn rev32(x0: u32) -> u32 {
+    let x1 = ((x0 >> 1) & 0x5555_5555u32) | ((x0 & 0x5555_5555u32) << 1)
+    let x2 = ((x1 >> 2) & 0x3333_3333u32) | ((x1 & 0x3333_3333u32) << 2)
+    let x3 = ((x2 >> 4) & 0x0f0f_0f0fu32) | ((x2 & 0x0f0f_0f0fu32) << 4)
+    let x4 = ((x3 >> 8) & 0x00ff_00ffu32) | ((x3 & 0x00ff_00ffu32) << 8)
+    (x4 >> 16) | (x4 << 16)
+}
+
+@overflow(wrap) @inline fn hash32(x0: u32) -> u32 {
+    let x1 = x0 ^ (x0 >> 16)
+    let x2 = x1 * 0x7feb_352du32
+    let x3 = x2 ^ (x2 >> 15)
+    let x4 = x3 * 0x846c_a68bu32
+    x4 ^ (x4 >> 16)
+}
+
+@overflow(wrap) @inline fn lk(v0: u32, seed: u32) -> u32 {
+    let v1 = v0 + seed
+    let v2 = v1 ^ (v1 * 0x6c50_b47cu32)
+    let v3 = v2 ^ (v2 * 0xb82f_1e52u32)
+    let v4 = v3 ^ (v3 * 0xc7af_e638u32)
+    v4 ^ (v4 * 0x8d22_f6e6u32)
+}
+
+@overflow(wrap) @inline fn pcg_next(mut r: Rng) -> u32 {
+    let old = r.state
+    r.state = old * 6364136223846793005u64 + r.inc
+    let xorshifted = ((((old >> 18) ^ old) >> 27) & 0xffff_ffffu64).to_u32()
+    let rot = (old >> 59).to_u32()
+    if rot == 0 {
+        xorshifted
+    } else {
+        (xorshifted >> rot) | (xorshifted << (32u32 - rot))
+    }
+}
+
+@overflow(wrap) fn rng_new(seed: u64, stream: u64) -> Rng {
+    let key = ((seed ^ (seed >> 32)) & 0xffff_ffffu64).to_u32()
+    let r = Rng { state: 0u64, inc: (stream << 1) | 1u64, key, idx: 0u32, dim: LD, nxt: 0u32 }
+    let _ = pcg_next(mut r)
+    r.state = r.state + seed
+    let _ = pcg_next(mut r)
+    r
+}
+
+@inline fn rng_start(mut r: Rng, i: u32) {
+    r.idx = i
+    r.dim = 0u32
+}
+
+@overflow(wrap) @inline fn rng_f(mut r: Rng) -> f64 {
+    let d = r.dim
+    let u: u32 = if d < LD {
+        r.dim = d + 1u32
+        if (d & 1u32) == 1u32 {
+            r.nxt
+        } else {
+            let ps = hash32(r.key ^ hash32(d))
+            let z = rev32(lk(rev32(r.idx), ps))
+            let y1 = z ^ ((z >> 1) & 0x5555_5555u32)
+            let y2 = y1 ^ ((y1 >> 2) & 0x3333_3333u32)
+            let y3 = y2 ^ ((y2 >> 4) & 0x0f0f_0f0fu32)
+            let y4 = y3 ^ ((y3 >> 8) & 0x00ff_00ffu32)
+            let y5 = y4 ^ (y4 >> 16)
+            r.nxt = rev32(lk(y5, hash32(ps ^ 0x5bd1_e995u32)))
+            rev32(lk(z, hash32(ps)))
+        }
+    } else {
+        pcg_next(mut r)
+    }
+    u.to_f64() * U32_TO_F64
+}
+
+@derive(Copy)
+pub struct Tri {
+    p0: V3,
+    e1: V3,
+    e2: V3,
+}
+
+@derive(Copy)
+pub struct TriAttr {
+    n0: V3,
+    n1: V3,
+    n2: V3,
+    mat: u32,
+}
+
+@derive(Copy)
+pub struct Node {
+    lo: V3,
+    hi: V3,
+    start: u32,
+    count: u32,
+}
+
+@derive(Copy)
+struct StackEntry {
+    node: u32,
+    t: f64,
+}
+
+@derive(Copy)
+struct Hit {
+    ok: bool,
+    t: f64,
+    u: f64,
+    v: f64,
+    tri: u64,
+}
+
+@derive(Copy)
+struct BBox {
+    lo: V3,
+    hi: V3,
+}
+
+@derive(Copy)
+struct BuildTask {
+    ni: u64,
+    s: u64,
+    e: u64,
+}
+
+fn tri_bounds(t: Tri) -> BBox {
+    let p1 = vadd(t.p0, t.e1)
+    let p2 = vadd(t.p0, t.e2)
+    BBox { lo: vmin(vmin(t.p0, p1), p2), hi: vmax(vmax(t.p0, p1), p2) }
+}
+
+@inline fn area_of(lo: V3, hi: V3) -> f64 {
+    let d = vsub(hi, lo)
+    if d.x < 0.0 { return 0.0 }
+    2.0 * (d.x * d.y + d.y * d.z + d.z * d.x)
+}
+
+struct Bvh {
+    nodes: Vec<Node>,
+    tris: Vec<Tri>,
+    attrs: Vec<TriAttr>,
+}
+
+fn build_bvh(move tris: Vec<Tri>, move attrs: Vec<TriAttr>) -> Bvh {
+    let n = tris.len()
+    let boxes: Vec<BBox> = Vec.with_capacity(n)
+    let idx: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n {
+        boxes.push(tri_bounds(tris[i]))
+        idx.push(i)
+    }
+    let nodes: Vec<Node> = Vec.with_capacity(n)
+    nodes.push(Node { lo: vzero(), hi: vzero(), start: 0u32, count: 0u32 })
+    let stack: Vec<BuildTask> = Vec.with_capacity(64)
+    stack.push(BuildTask { ni: 0, s: 0, e: n })
+
+    while stack.len() > 0 {
+        let task = stack[stack.len() - 1]
+        let _ = stack.pop() catch { std.NotFound { .. } => task }
+        let ni = task.ni
+        let s = task.s
+        let e = task.e
+        let lo = vsplat(BIG)
+        let hi = vsplat(-BIG)
+        let clo = vsplat(BIG)
+        let chi = vsplat(-BIG)
+        for k in s..e {
+            let bx = boxes[idx[k]]
+            lo = vmin(lo, bx.lo)
+            hi = vmax(hi, bx.hi)
+            let c = vmul(vadd(bx.lo, bx.hi), 0.5)
+            clo = vmin(clo, c)
+            chi = vmax(chi, c)
+        }
+        nodes[ni].lo = lo
+        nodes[ni].hi = hi
+        let count = e - s
+        if count <= 4 {
+            nodes[ni].start = s.to_u32()
+            nodes[ni].count = count.to_u32()
+            continue
+        }
+        let best_cost: f64 = BIG
+        let best_axis: u64 = 0
+        let best_split: u64 = 0
+        for axis in 0..3u64 {
+            let cl = vaxis(clo, axis)
+            let ch = vaxis(chi, axis)
+            if ch - cl > 1.0e-12 {
+                let bc: [u64; 12] = [0; 12]
+                let bl: [V3; 12] = [vsplat(BIG); 12]
+                let bh: [V3; 12] = [vsplat(-BIG); 12]
+                let scale = 12.0 / (ch - cl)
+                for k in s..e {
+                    let bx = boxes[idx[k]]
+                    let c = vmul(vadd(bx.lo, bx.hi), 0.5)
+                    let bf = (vaxis(c, axis) - cl) * scale
+                    let b: u64 = if bf <= 0.0 { 0 } else if bf >= 11.0 { 11 } else { bf.to_u64() }
+                    bc[b] += 1
+                    bl[b] = vmin(bl[b], bx.lo)
+                    bh[b] = vmax(bh[b], bx.hi)
+                }
+                let slo: [V3; 12] = [vsplat(BIG); 12]
+                let shi: [V3; 12] = [vsplat(-BIG); 12]
+                let sc: [u64; 12] = [0; 12]
+                let a_lo = vsplat(BIG)
+                let a_hi = vsplat(-BIG)
+                let a_c: u64 = 0
+                for j in 0..12u64 {
+                    let b = 11 - j
+                    if bc[b] > 0 {
+                        a_lo = vmin(a_lo, bl[b])
+                        a_hi = vmax(a_hi, bh[b])
+                        a_c += bc[b]
+                    }
+                    slo[b] = a_lo
+                    shi[b] = a_hi
+                    sc[b] = a_c
+                }
+                let l_lo = vsplat(BIG)
+                let l_hi = vsplat(-BIG)
+                let lc: u64 = 0
+                for b in 0..11u64 {
+                    let split = b + 1
+                    if bc[b] > 0 {
+                        l_lo = vmin(l_lo, bl[b])
+                        l_hi = vmax(l_hi, bh[b])
+                        lc += bc[b]
+                    }
+                    let rc = sc[split]
+                    if lc > 0 && rc > 0 {
+                        let cost = area_of(l_lo, l_hi) * lc.to_f64() + area_of(slo[split], shi[split]) * rc.to_f64()
+                        if cost < best_cost {
+                            best_cost = cost
+                            best_axis = axis
+                            best_split = split
+                        }
+                    }
+                }
+            }
+        }
+        let leaf_cost = area_of(lo, hi) * count.to_f64()
+        if (best_cost >= leaf_cost * 1.2 && count <= 16) || best_cost >= 1.0e299 {
+            if best_cost >= 1.0e299 && count > 16 {
+                let mid = (s + e) / 2
+                let l = nodes.len()
+                nodes.push(Node { lo: vzero(), hi: vzero(), start: 0u32, count: 0u32 })
+                nodes.push(Node { lo: vzero(), hi: vzero(), start: 0u32, count: 0u32 })
+                nodes[ni].start = l.to_u32()
+                stack.push(BuildTask { ni: l, s, e: mid })
+                stack.push(BuildTask { ni: l + 1, s: mid, e })
+                continue
+            }
+            nodes[ni].start = s.to_u32()
+            nodes[ni].count = count.to_u32()
+            continue
+        }
+        let cl = vaxis(clo, best_axis)
+        let scale = 12.0 / (vaxis(chi, best_axis) - cl)
+        let a = s
+        let b = e
+        while a < b {
+            let bx = boxes[idx[a]]
+            let c = vmul(vadd(bx.lo, bx.hi), 0.5)
+            let bf = (vaxis(c, best_axis) - cl) * scale
+            let bin: u64 = if bf <= 0.0 { 0 } else if bf >= 11.0 { 11 } else { bf.to_u64() }
+            if bin < best_split {
+                a += 1
+            } else {
+                b -= 1
+                let tmp = idx[a]
+                idx[a] = idx[b]
+                idx[b] = tmp
+            }
+        }
+        let mid = a
+        let l = nodes.len()
+        nodes.push(Node { lo: vzero(), hi: vzero(), start: 0u32, count: 0u32 })
+        nodes.push(Node { lo: vzero(), hi: vzero(), start: 0u32, count: 0u32 })
+        nodes[ni].start = l.to_u32()
+        stack.push(BuildTask { ni: l, s, e: mid })
+        stack.push(BuildTask { ni: l + 1, s: mid, e })
+    }
+
+    let q: Vec<u64> = Vec.with_capacity(n)
+    for _ in 0..n { q.push(0) }
+    for k in 0..n { q[idx[k]] = k }
+    for i in 0..n {
+        while q[i] != i {
+            let j = q[i]
+            let tt = tris[i]; tris[i] = tris[j]; tris[j] = tt
+            let ta = attrs[i]; attrs[i] = attrs[j]; attrs[j] = ta
+            let tq = q[i]; q[i] = q[j]; q[j] = tq
+        }
+    }
+    Bvh { nodes, tris, attrs }
+}
+
+@inline fn slab(lo: V3, hi: V3, o: V3, inv: V3, tmax: f64) -> f64 {
+    let tx0 = (lo.x - o.x) * inv.x
+    let tx1 = (hi.x - o.x) * inv.x
+    let ty0 = (lo.y - o.y) * inv.y
+    let ty1 = (hi.y - o.y) * inv.y
+    let tz0 = (lo.z - o.z) * inv.z
+    let tz1 = (hi.z - o.z) * inv.z
+    let tn = fmax(fmin(tx0, tx1), fmax(fmin(ty0, ty1), fmin(tz0, tz1)))
+    let tf = fmin(fmax(tx0, tx1), fmin(fmax(ty0, ty1), fmax(tz0, tz1)))
+    if !(tn > tf * 1.0000001 + 1.0e-12) && tf > 0.0 && tn < tmax {
+        fmax(tn, 0.0)
+    } else {
+        MISS
+    }
+}
+
+fn traverse(nodes: [Node], tris: [Tri], o: V3, d: V3, tmax: f64, any_hit: bool, mut st: [StackEntry; 64]) -> Hit {
+    let best = Hit { ok: false, t: tmax, u: 0.0, v: 0.0, tri: 0 }
+    let n_tris = tris.len()
+    if n_tris == 0 { return best }
+    let inv = v3(1.0 / d.x, 1.0 / d.y, 1.0 / d.z)
+    let tbest: f64 = tmax
+    let sp: u64 = 0
+    let cur: u32 = 0
+    while true {
+        let node = nodes[cur.to_u64()]
+        if node.count > 0 {
+            let k0 = node.start.to_u64()
+            let end = k0 + node.count.to_u64()
+            if end > n_tris { break }
+            let leaf = tris[k0..end]
+            for li in 0..leaf.len() {
+                let k = k0 + li
+                let t = leaf[li]
+                let pv = vcross(d, t.e2)
+                let det = vdot(t.e1, pv)
+                if std.f64.abs(det) > 1.0e-14 {
+                    let id = 1.0 / det
+                    let tv = vsub(o, t.p0)
+                    let u = vdot(tv, pv) * id
+                    if u >= 0.0 && u <= 1.0 {
+                        let qv = vcross(tv, t.e1)
+                        let v = vdot(d, qv) * id
+                        if v >= 0.0 && u + v <= 1.0 {
+                            let tt = vdot(t.e2, qv) * id
+                            if tt > EPS_RAY && tt < tbest {
+                                if any_hit {
+                                    return Hit { ok: true, t: tt, u, v, tri: k }
+                                }
+                                tbest = tt
+                                best = Hit { ok: true, t: tt, u, v, tri: k }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let l = node.start
+            let r = node.start + 1u32
+            let ln = nodes[l.to_u64()]
+            let rn = nodes[r.to_u64()]
+            let tl = slab(ln.lo, ln.hi, o, inv, tbest)
+            let tr2 = slab(rn.lo, rn.hi, o, inv, tbest)
+            if tl < BIG && tr2 < BIG {
+                if tl <= tr2 {
+                    if sp < 64 { st[sp] = StackEntry { node: r, t: tr2 }; sp += 1 }
+                    cur = l
+                } else {
+                    if sp < 64 { st[sp] = StackEntry { node: l, t: tl }; sp += 1 }
+                    cur = r
+                }
+                continue
+            } else if tl < BIG {
+                cur = l
+                continue
+            } else if tr2 < BIG {
+                cur = r
+                continue
+            }
+        }
+        let found = false
+        while sp > 0 {
+            sp -= 1
+            if st[sp].t < tbest {
+                cur = st[sp].node
+                found = true
+                break
+            }
+        }
+        if !found { break }
+    }
+    best
+}
+
+@derive(Copy)
+pub struct Mat {
+    base: V3,
+    metallic: f64,
+    rough: f64,
+}
+
+@derive(Copy)
+pub struct AreaLight {
+    pos: V3,
+    dir: V3,
+    t: V3,
+    b: V3,
+    size: f64,
+    le: V3,
+    enabled: bool,
+}
+
+@derive(Copy)
+pub struct Cam {
+    pos: V3,
+    fwd: V3,
+    right: V3,
+    up: V3,
+    tan_half: f64,
+}
+
+@derive(Copy)
+pub struct SceneParams {
+    w: u64,
+    h: u64,
+    spp: u64,
+    bounces: u64,
+    seed: u64,
+    aspect: f64,
+    clampv: f64,
+    has_ground: bool,
+    ground_z: f64,
+    ground_mat: u64,
+    world_col: V3,
+    bloom_k: f64,
+    strict_sky: bool,
+    cam: Cam,
+    light: AreaLight,
+}
+
+@derive(Copy)
+struct Surf {
+    ok: bool,
+    t: f64,
+    p: V3,
+    n: V3,
+    ng: V3,
+    mat: u64,
+}
+
+@derive(Copy)
+struct Onb {
+    t: V3,
+    b: V3,
+}
+
+@inline fn onb(n: V3) -> Onb {
+    let sign = if n.z >= 0.0 { 1.0 } else { -1.0 }
+    let a = -1.0 / (sign + n.z)
+    let b = n.x * n.y * a
+    Onb {
+        t: v3(1.0 + sign * n.x * n.x * a, sign * b, -sign * n.x),
+        b: v3(b, sign + n.y * n.y * a, -n.y),
+    }
+}
+
+@inline fn cosine_sample(n: V3, r1: f64, r2: f64) -> V3 {
+    let phi = 2.0 * PI * r1
+    let r = std.f64.sqrt(r2)
+    let ob = onb(n)
+    vnorm(vadd(vadd(vmul(ob.t, r * std.f64.cos(phi)), vmul(ob.b, r * std.f64.sin(phi))), vmul(n, std.f64.sqrt(1.0 - r2))))
+}
+
+@inline fn pow5(x: f64) -> f64 {
+    let x2 = x * x
+    x2 * x2 * x
+}
+
+@inline fn ggx_d(nh: f64, a: f64) -> f64 {
+    let a2 = a * a
+    let d = nh * nh * (a2 - 1.0) + 1.0
+    a2 / (PI * d * d)
+}
+
+@inline fn smith_g1(nv: f64, a: f64) -> f64 {
+    let a2 = a * a
+    2.0 * nv / (nv + std.f64.sqrt(a2 + (1.0 - a2) * nv * nv))
+}
+
+@inline fn schlick(f0: V3, c: f64) -> V3 {
+    let k = pow5(1.0 - clamp(c, 0.0, 1.0))
+    vadd(f0, vmul(vsub(vsplat(1.0), f0), k))
+}
+
+@inline fn eval_opaque(m: Mat, n: V3, wo: V3, wi: V3) -> V3 {
+    let nl = vdot(n, wi)
+    let nv = vdot(n, wo)
+    if nl <= 0.0 || nv <= 0.0 { return vzero() }
+    let h = vnorm(vadd(wo, wi))
+    let nh = fmax(vdot(n, h), 0.0)
+    let vh = fmax(vdot(wo, h), 0.0)
+    let a = m.rough * m.rough
+    let f0 = vlerp(vsplat(0.04), m.base, m.metallic)
+    let f = schlick(f0, vh)
+    let d = ggx_d(nh, a)
+    let g = smith_g1(nl, a) * smith_g1(nv, a)
+    let spec = vmul(f, d * g / (4.0 * nv * nl + 1.0e-12))
+    if m.metallic > 0.0 {
+        let r = m.rough
+        let q0 = 2.297 + nv * (-5.805 + nv * 2.597)
+        let q1 = -4.639 + nv * (16.53 + nv * -8.45)
+        let q2 = 2.77 + nv * (-10.374 + nv * 5.775)
+        let e = clamp(1.0 - r * r * (q0 + r * (q1 + r * q2)), 0.25, 1.0)
+        spec = vhad(spec, vadd(vsplat(1.0), vmul(f0, 1.0 / e - 1.0)))
+    }
+    let kd = vmul(vsub(vsplat(1.0), f), 1.0 - m.metallic)
+    let diff = vmul(vhad(m.base, kd), INV_PI)
+    vmul(vadd(diff, spec), nl)
+}
+
+@derive(Copy)
+struct LobeProbs {
+    pd: f64,
+    ps: f64,
+}
+
+@inline fn lobe_probs(m: Mat, nv: f64) -> LobeProbs {
+    let f0 = vlum(vlerp(vsplat(0.04), m.base, m.metallic))
+    let fw = pow5(1.0 - clamp(nv, 0.0, 1.0))
+    let ws = f0 + (1.0 - f0) * fw
+    let wd = (1.0 - m.metallic) * vlum(m.base)
+    let ps = clamp(ws / (ws + wd + 1.0e-6), 0.1, 0.95)
+    LobeProbs { pd: fmax(1.0 - ps, 0.0), ps }
+}
+
+@inline fn ggx_pdf(n: V3, wo: V3, h: V3, a: f64) -> f64 {
+    let nv = fmax(vdot(n, wo), 1.0e-6)
+    ggx_d(fmax(vdot(n, h), 0.0), a) * smith_g1(nv, a) / (4.0 * nv)
+}
+
+@inline fn ggx_sample_vndf(n: V3, ob: Onb, wo: V3, a: f64, u1: f64, u2: f64) -> V3 {
+    let vh = vnorm(v3(a * vdot(wo, ob.t), a * vdot(wo, ob.b), fmax(vdot(wo, n), 1.0e-6)))
+    let l2 = vh.x * vh.x + vh.y * vh.y
+    let t1 = if l2 > 0.0 { vmul(v3(-vh.y, vh.x, 0.0), 1.0 / std.f64.sqrt(l2)) } else { v3(1.0, 0.0, 0.0) }
+    let t2 = vcross(vh, t1)
+    let r = std.f64.sqrt(u1)
+    let phi = 2.0 * PI * u2
+    let p1 = r * std.f64.cos(phi)
+    let s = 0.5 * (1.0 + vh.z)
+    let p2 = (1.0 - s) * std.f64.sqrt(fmax(1.0 - p1 * p1, 0.0)) + s * r * std.f64.sin(phi)
+    let nh = vadd(vadd(vmul(t1, p1), vmul(t2, p2)), vmul(vh, std.f64.sqrt(fmax(1.0 - p1 * p1 - p2 * p2, 0.0))))
+    let ne = vnorm(v3(a * nh.x, a * nh.y, fmax(nh.z, 0.0)))
+    vnorm(vadd(vadd(vmul(ob.t, ne.x), vmul(ob.b, ne.y)), vmul(n, ne.z)))
+}
+
+@inline fn pdf_opaque(m: Mat, n: V3, wo: V3, wi: V3, lp: LobeProbs) -> f64 {
+    let nl = vdot(n, wi)
+    if nl <= 0.0 { return 0.0 }
+    let h = vnorm(vadd(wo, wi))
+    let a = m.rough * m.rough
+    lp.pd * nl * INV_PI + lp.ps * ggx_pdf(n, wo, h, a)
+}
+
+@inline fn power_heuristic(a: f64, b: f64) -> f64 {
+    let a2 = a * a
+    let b2 = b * b
+    if a2 + b2 <= 0.0 { 1.0 } else { a2 / (a2 + b2) }
+}
+
+@inline fn acc_col(l: V3, v: V3, indirect: bool, clampv: f64) -> V3 {
+    let m = vmax_comp(v)
+    if indirect && clampv > 0.0 && m > clampv {
+        vadd(l, vmul(v, clampv / m))
+    } else {
+        vadd(l, v)
+    }
+}
+
+@derive(Copy)
+struct LightSample {
+    ok: bool,
+    wi: V3,
+    dist: f64,
+    radiance: V3,
+    pdf: f64,
+}
+
+@inline fn sample_area(lt: AreaLight, p: V3, mut rng: Rng) -> LightSample {
+    let s = lt.size
+    let u = rng_f(mut rng)
+    let v = rng_f(mut rng)
+    let q = vadd(vadd(lt.pos, vmul(lt.t, (u - 0.5) * s)), vmul(lt.b, (v - 0.5) * s))
+    let d = vsub(q, p)
+    let dist2 = vlen2(d)
+    let dist = std.f64.sqrt(dist2)
+    if dist < 1.0e-9 { return LightSample { ok: false, wi: vzero(), dist: 0.0, radiance: vzero(), pdf: 0.0 } }
+    let wi = vmul(d, 1.0 / dist)
+    let cos_l = -vdot(wi, lt.dir)
+    if cos_l <= 1.0e-6 { return LightSample { ok: false, wi: vzero(), dist: 0.0, radiance: vzero(), pdf: 0.0 } }
+    let pdf = dist2 / (cos_l * s * s)
+    LightSample { ok: true, wi, dist: dist * (1.0 - 1.0e-6) - 1.0e-6, radiance: vmul(lt.le, 1.0 / pdf), pdf }
+}
+
+@derive(Copy)
+struct LightHit {
+    ok: bool,
+    t: f64,
+    le: V3,
+    pdf: f64,
+}
+
+@inline fn hit_area(lt: AreaLight, o: V3, d: V3, tmax: f64) -> LightHit {
+    let dn = vdot(d, lt.dir)
+    if dn >= -1.0e-9 { return LightHit { ok: false, t: 0.0, le: vzero(), pdf: 0.0 } }
+    let t = vdot(vsub(lt.pos, o), lt.dir) / dn
+    if t <= 1.0e-6 || t >= tmax { return LightHit { ok: false, t: 0.0, le: vzero(), pdf: 0.0 } }
+    let q = vsub(vadd(o, vmul(d, t)), lt.pos)
+    let h = lt.size * 0.5
+    if std.f64.abs(vdot(q, lt.t)) > h || std.f64.abs(vdot(q, lt.b)) > h {
+        return LightHit { ok: false, t: 0.0, le: vzero(), pdf: 0.0 }
+    }
+    let pdf = t * t / (-dn * lt.size * lt.size)
+    LightHit { ok: true, t, le: lt.le, pdf }
+}
+
+fn intersect_scene(nodes: [Node], tris: [Tri], attrs: [TriAttr], sp: SceneParams, o: V3, d: V3, mut st: [StackEntry; 64]) -> Surf {
+    let best_t: f64 = 1.0e30
+    let out = Surf { ok: false, t: best_t, p: vzero(), n: vzero(), ng: vzero(), mat: 0 }
+    let h = traverse(nodes, tris, o, d, best_t, false, mut st)
+    if h.ok {
+        let t = tris[h.tri]
+        let at = attrs[h.tri]
+        let p = vadd(o, vmul(d, h.t))
+        let w = 1.0 - h.u - h.v
+        let ng = vnorm(vcross(t.e1, t.e2))
+        let n = vnorm(vadd(vadd(vmul(at.n0, w), vmul(at.n1, h.u)), vmul(at.n2, h.v)))
+        let front = vdot(ng, d) < 0.0
+        let ngf = if front { ng } else { vneg(ng) }
+        if vdot(n, ngf) < 0.0 { n = vneg(n) }
+        let cv = -vdot(n, d)
+        if cv < 0.02 { n = vnorm(vsub(n, vmul(d, 0.02 - cv))) }
+        best_t = h.t
+        out = Surf { ok: true, t: h.t, p, n, ng: ngf, mat: at.mat.to_u64() }
+    }
+    if sp.has_ground && std.f64.abs(d.z) > 1.0e-12 {
+        let t = (sp.ground_z - o.z) / d.z
+        if t > EPS_RAY && t < best_t {
+            let p = vadd(o, vmul(d, t))
+            let nn = if d.z < 0.0 { v3(0.0, 0.0, 1.0) } else { v3(0.0, 0.0, -1.0) }
+            out = Surf { ok: true, t, p, n: nn, ng: nn, mat: sp.ground_mat }
+        }
+    }
+    out
+}
+
+fn shadow_occluded(nodes: [Node], tris: [Tri], sp: SceneParams, o: V3, d: V3, tmax: f64, mut st: [StackEntry; 64]) -> bool {
+    if sp.has_ground && std.f64.abs(d.z) > 1.0e-12 {
+        let t = (sp.ground_z - o.z) / d.z
+        if t > EPS_RAY && t < tmax { return true }
+    }
+    traverse(nodes, tris, o, d, tmax, true, mut st).ok
+}
+
+fn trace_ray(nodes: [Node], tris: [Tri], attrs: [TriAttr], mats: [Mat], sp: SceneParams, o0: V3, d0: V3, mut rng: Rng, mut st: [StackEntry; 64]) -> V3 {
+    let o = o0
+    let d = d0
+    let l = vzero()
+    let beta = vsplat(1.0)
+    let prev_pdf: f64 = 0.0
+    let after_opaque = false
+    let blur: f64 = 0.0
+    let bounce: u64 = 0
+    while true {
+        let s = intersect_scene(nodes, tris, attrs, sp, o, d, mut st)
+        let tmax = if s.ok { s.t } else { 1.0e30 }
+        if sp.light.enabled && bounce > 0 && !(prev_pdf == 0.0 && after_opaque) {
+            let lh = hit_area(sp.light, o, d, tmax)
+            if lh.ok {
+                let w = if prev_pdf > 0.0 { power_heuristic(prev_pdf, lh.pdf) } else { 1.0 }
+                l = acc_col(l, vmul(vhad(beta, lh.le), w), bounce >= 2, sp.clampv)
+            }
+        }
+        if !s.ok {
+            let sk = if sp.strict_sky {
+                let zz = d.z
+                let gt = std.f64.exp(-fmax(zz, 0.0) / 0.12)
+                let kt = if zz >= 0.0 { std.f64.pow(zz, 0.6) } else { std.f64.pow(-zz, 0.4) }
+                vadd(vlerp(sp.world_col, sp.world_col, kt), vmul(vzero(), gt))
+            } else {
+                sp.world_col
+            }
+            l = acc_col(l, vhad(beta, sk), bounce >= 2, sp.clampv)
+            break
+        }
+        let m = mats[s.mat]
+        if blur > 0.0 { m.rough = fmax(m.rough, blur) }
+        if bounce >= sp.bounces { break }
+        let wo = vneg(d)
+        let lp = lobe_probs(m, vdot(s.n, wo))
+        let eps = 1.0e-5 * (1.0 + vlen(s.p))
+        let po = vadd(s.p, vmul(s.ng, eps))
+        if sp.light.enabled {
+            let ls = sample_area(sp.light, s.p, mut rng)
+            if ls.ok && vdot(ls.wi, s.ng) > 0.0 {
+                let f = eval_opaque(m, s.n, wo, ls.wi)
+                if vmax_comp(f) > 0.0 {
+                    if !shadow_occluded(nodes, tris, sp, po, ls.wi, ls.dist, mut st) {
+                        let w = if ls.pdf > 0.0 { power_heuristic(ls.pdf, pdf_opaque(m, s.n, wo, ls.wi, lp)) } else { 1.0 }
+                        l = acc_col(l, vmul(vhad(vhad(beta, f), ls.radiance), w), bounce >= 1, sp.clampv)
+                    }
+                }
+            }
+        }
+        let r = rng_f(mut rng)
+        let wi = if r < lp.pd {
+            blur = 0.6
+            let u1 = rng_f(mut rng)
+            let u2 = rng_f(mut rng)
+            cosine_sample(s.n, u1, u2)
+        } else {
+            let a = m.rough * m.rough
+            let ob = onb(s.n)
+            let u1 = rng_f(mut rng)
+            let u2 = rng_f(mut rng)
+            let h = ggx_sample_vndf(s.n, ob, wo, a, u1, u2)
+            vnorm(vsub(vmul(h, 2.0 * vdot(wo, h)), wo))
+        }
+        if vdot(wi, s.ng) <= 0.0 { break }
+        let pdf = pdf_opaque(m, s.n, wo, wi, lp)
+        if pdf <= 1.0e-12 { break }
+        let f = eval_opaque(m, s.n, wo, wi)
+        beta = vhad(beta, vmul(f, 1.0 / pdf))
+        prev_pdf = pdf
+        after_opaque = true
+        o = po
+        d = wi
+        bounce += 1
+        if bounce > 3 {
+            let q = clamp(vmax_comp(beta), 0.05, 0.95)
+            if rng_f(mut rng) > q { break }
+            beta = vmul(beta, 1.0 / q)
+        }
+        let bm = vmax_comp(beta)
+        if bm > 20.0 { beta = vmul(beta, 20.0 / bm) }
+    }
+    l
+}
+
+@overflow(wrap) fn pixel_seed(seed: u64, idx: u64) -> u64 {
+    (seed * 0x9E3779B97F4A7C15u64) ^ idx
+}
+
+fn render_row_into(nodes: [Node], tris: [Tri], attrs: [TriAttr], mats: [Mat], sp: SceneParams, y: u64, mut row: [V3]) {
+    let st: [StackEntry; 64] = [StackEntry { node: 0u32, t: 0.0 }; 64]
+    let wf = sp.w.to_f64()
+    let hf = sp.h.to_f64()
+    let inv_spp = 1.0 / sp.spp.to_f64()
+    let cam = sp.cam
+    for x in 0..sp.w {
+        let pidx = y * sp.w + x
+        let rng = rng_new(pixel_seed(sp.seed, pidx), pidx + 1)
+        let acc = vzero()
+        for s in 0..sp.spp {
+            rng_start(mut rng, s.to_u32())
+            let u1 = rng_f(mut rng)
+            let u2 = rng_f(mut rng)
+            let px = (x.to_f64() + u1) / wf * 2.0 - 1.0
+            let py = 1.0 - (y.to_f64() + u2) / hf * 2.0
+            let dir = vnorm(vadd(vadd(cam.fwd, vmul(cam.right, px * cam.tan_half * sp.aspect)), vmul(cam.up, py * cam.tan_half)))
+            let c = trace_ray(nodes, tris, attrs, mats, sp, cam.pos, dir, mut rng, mut st)
+            if std.f64.is_finite(c.x) && std.f64.is_finite(c.y) && std.f64.is_finite(c.z) {
+                acc = vadd(acc, c)
+            }
+        }
+        row[x] = vmul(acc, inv_spp)
+    }
+}
+
+fn apply_bloom(mut color: Vec<V3>, w: u64, h: u64, k: f64) {
+    let n = color.len()
+    let cur: Vec<V3> = Vec.with_capacity(n)
+    for i in 0..n {
+        let v = color[i]
+        let mc = vmax_comp(v)
+        let b = vmul(v, fmax(mc - 1.0, 0.0) / fmax(mc, 1.0e-9))
+        cur.push(b)
+        color[i] = vsub(v, vmul(b, k))
+    }
+    let r = if h / 360 > 1 { h / 360 } else { 1 }
+    let wt = 0.55
+    for p0 in 0..12u64 {
+        let horiz = (p0 % 2) == 0
+        let nl = if horiz { h } else { w }
+        let len = if horiz { w } else { h }
+        let es = if horiz { 1 } else { w }
+        let ls = if horiz { w } else { 1 }
+        let pre: Vec<V3> = Vec.with_capacity(len + 1)
+        for _ in 0..(len + 1) { pre.push(vzero()) }
+        for l in 0..nl {
+            let base = l * ls
+            pre[0] = vzero()
+            for i in 0..len {
+                pre[i + 1] = vadd(pre[i], cur[base + i * es])
+            }
+            for i in 0..len {
+                let a = if i > r { i - r } else { 0 }
+                let b = if i + r + 1 < len { i + r + 1 } else { len }
+                cur[base + i * es] = vmul(vsub(pre[b], pre[a]), 1.0 / (b - a).to_f64())
+            }
+        }
+        let p = p0 + 1
+        if p % 4 == 0 {
+            let kw = k * wt
+            for i in 0..n {
+                color[i] = vadd(color[i], vmul(cur[i], kw))
+            }
+            r = r * 4
+            wt = if p < 8 { 0.3 } else { 0.15 }
+        }
+    }
+}
+
+@inline fn srgb(x: f64) -> f64 {
+    if x <= 0.0031308 { 12.92 * x } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 }
+}
+
+@inline fn to_u8_px(x: f64) -> u8 {
+    let v = clamp(srgb(clamp(x, 0.0, 1.0)), 0.0, 1.0) * 255.0 + 0.5
+    if v <= 0.0 { 0u8 } else if v >= 255.0 { 255u8 } else { v.to_u8() }
+}
+
+fn push_be32(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24) & 255u32).to_u8())
+    out.push(((v >> 16) & 255u32).to_u8())
+    out.push(((v >> 8) & 255u32).to_u8())
+    out.push((v & 255u32).to_u8())
+}
+
+fn push_slice(mut out: Vec<u8>, s: [u8]) {
+    for b in s { out.push(b) }
+}
+
+fn push_chunk(mut out: Vec<u8>, tag: [u8], payload: [u8]) {
+    push_be32(mut out, payload.len().to_u32())
+    let body: Vec<u8> = Vec.with_capacity(4 + payload.len())
+    push_slice(mut body, tag)
+    push_slice(mut body, payload)
+    let c = std.hash.crc32(body.view_of())
+    push_slice(mut out, body.view_of())
+    push_be32(mut out, c)
+}
+
+@overflow(wrap) fn sub_u8(a: u8, b: u8) -> u8 { a - b }
+
+fn encode_png(w: u64, h: u64, rgb: [u8]) -> Vec<u8> {
+    let stride = w * 3
+    let raw: Vec<u8> = Vec.with_capacity((stride + 1) * h)
+    for y in 0..h {
+        raw.push(1u8) // Sub filter, matching Bob
+        let base = y * stride
+        for x in 0..stride {
+            let left = if x >= 3 { rgb[base + x - 3] } else { 0u8 }
+            raw.push(sub_u8(rgb[base + x], left))
+        }
+    }
+    let z = std.compress.deflate.deflate_zlib_level(raw.view_of(), 1u8)
+    let out: Vec<u8> = Vec.with_capacity(z.len() + 64)
+    let sig: [u8; 8] = [137u8, 80, 78, 71, 13, 10, 26, 10]
+    push_slice(mut out, sig)
+    let ihdr: Vec<u8> = Vec.with_capacity(13)
+    push_be32(mut ihdr, w.to_u32())
+    push_be32(mut ihdr, h.to_u32())
+    ihdr.push(8u8)
+    ihdr.push(2u8)
+    ihdr.push(0u8)
+    ihdr.push(0u8)
+    ihdr.push(0u8)
+    push_chunk(mut out, [73u8, 72, 68, 82], ihdr.view_of())
+    push_chunk(mut out, [73u8, 68, 65, 84], z.view_of())
+    let empty: Vec<u8> = Vec.new()
+    push_chunk(mut out, [73u8, 69, 78, 68], empty.view_of())
+    out
+}
+
+@derive(Copy)
+struct TriIdx { a: u32, b: u32, c: u32 }
+
+fn add_sphere(r: f64, segs: u64, rings: u64, center: V3, smooth: bool, mat: u32, mut tris: Vec<Tri>, mut attrs: Vec<TriAttr>) {
+    let vs: Vec<V3> = Vec.new()
+    let ring_start: Vec<i64> = Vec.new()
+    for i in 0..(rings + 1) {
+        let t = -PI * 0.5 + PI * i.to_f64() / rings.to_f64()
+        let rr = if i == 0 || i == rings { 0.0 } else { r * std.f64.cos(t) }
+        let zz = r * std.f64.sin(t)
+        if std.f64.abs(rr) < 1.0e-12 {
+            let id = vs.len().to_i64()
+            vs.push(vadd(v3(0.0, 0.0, zz), center))
+            ring_start.push(-id - 1i64)
+        } else {
+            let base = vs.len().to_i64()
+            for j in 0..segs {
+                let a = 2.0 * PI * j.to_f64() / segs.to_f64()
+                vs.push(vadd(v3(rr * std.f64.cos(a), rr * std.f64.sin(a), zz), center))
+            }
+            ring_start.push(base)
+        }
+    }
+    let ts: Vec<TriIdx> = Vec.new()
+    for i in 0..rings {
+        let a = ring_start[i]
+        let b = ring_start[i + 1]
+        for j in 0..segs {
+            let jn = (j + 1) % segs
+            if a < 0 && b < 0 {
+                break
+            } else if a < 0 {
+                let p = (-a - 1i64).to_u32()
+                ts.push(TriIdx { a: p, b: (b + jn.to_i64()).to_u32(), c: (b + j.to_i64()).to_u32() })
+            } else if b < 0 {
+                let p = (-b - 1i64).to_u32()
+                ts.push(TriIdx { a: (a + j.to_i64()).to_u32(), b: (a + jn.to_i64()).to_u32(), c: p })
+            } else {
+                let v0 = (a + j.to_i64()).to_u32()
+                let v1 = (a + jn.to_i64()).to_u32()
+                let v2 = (b + jn.to_i64()).to_u32()
+                let v3i = (b + j.to_i64()).to_u32()
+                ts.push(TriIdx { a: v0, b: v1, c: v2 })
+                ts.push(TriIdx { a: v0, b: v2, c: v3i })
+            }
+        }
+    }
+    let vnorm_acc: Vec<V3> = Vec.with_capacity(vs.len())
+    for _ in 0..vs.len() { vnorm_acc.push(vzero()) }
+    for ti in 0..ts.len() {
+        let t = ts[ti]
+        let pa = vs[t.a.to_u64()]
+        let pb = vs[t.b.to_u64()]
+        let pc = vs[t.c.to_u64()]
+        let cr = vcross(vsub(pb, pa), vsub(pc, pa))
+        let area = vlen(cr)
+        let fnrm = vnorm(cr)
+        if smooth {
+            let e01 = vsub(pb, pa); let e02 = vsub(pc, pa)
+            let ang0 = std.f64.atan2(vlen(vcross(e01, e02)), vdot(e01, e02))
+            let e12 = vsub(pc, pb); let e10 = vsub(pa, pb)
+            let ang1 = std.f64.atan2(vlen(vcross(e12, e10)), vdot(e12, e10))
+            let e20 = vsub(pa, pc); let e21 = vsub(pb, pc)
+            let ang2 = std.f64.atan2(vlen(vcross(e20, e21)), vdot(e20, e21))
+            vnorm_acc[t.a.to_u64()] = vadd(vnorm_acc[t.a.to_u64()], vmul(fnrm, area * ang0))
+            vnorm_acc[t.b.to_u64()] = vadd(vnorm_acc[t.b.to_u64()], vmul(fnrm, area * ang1))
+            vnorm_acc[t.c.to_u64()] = vadd(vnorm_acc[t.c.to_u64()], vmul(fnrm, area * ang2))
+        }
+    }
+    for i in 0..vnorm_acc.len() {
+        if vlen2(vnorm_acc[i]) > 0.0 { vnorm_acc[i] = vnorm(vnorm_acc[i]) }
+    }
+    for ti in 0..ts.len() {
+        let t = ts[ti]
+        let pa = vs[t.a.to_u64()]
+        let pb = vs[t.b.to_u64()]
+        let pc = vs[t.c.to_u64()]
+        tris.push(Tri { p0: pa, e1: vsub(pb, pa), e2: vsub(pc, pa) })
+        if smooth {
+            attrs.push(TriAttr { n0: vnorm_acc[t.a.to_u64()], n1: vnorm_acc[t.b.to_u64()], n2: vnorm_acc[t.c.to_u64()], mat })
+        } else {
+            let fnrm = vnorm(vcross(vsub(pb, pa), vsub(pc, pa)))
+            attrs.push(TriAttr { n0: fnrm, n1: fnrm, n2: fnrm, mat })
+        }
+    }
+}
+
+fn add_box_rot_z(sx: f64, sy: f64, sz: f64, cx: f64, cy: f64, cz: f64, rot_deg: f64, mat: u32, mut tris: Vec<Tri>, mut attrs: Vec<TriAttr>) {
+    let hx = sx * 0.5; let hy = sy * 0.5; let hz = sz * 0.5
+    let ang = deg(rot_deg)
+    let cs = std.f64.cos(ang); let sn = std.f64.sin(ang)
+    let vs: [V3; 8] = [vzero(); 8]
+    for i in 0..8u64 {
+        let lx = if (i & 1) != 0 { hx } else { -hx }
+        let ly = if (i & 2) != 0 { hy } else { -hy }
+        let lz = if (i & 4) != 0 { hz } else { -hz }
+        let rx = lx * cs - ly * sn + cx
+        let ry = lx * sn + ly * cs + cy
+        vs[i] = v3(rx, ry, lz + cz)
+    }
+    let quads: [[u64; 4]; 6] = [
+        [0, 2, 3, 1],
+        [4, 5, 7, 6],
+        [0, 1, 5, 4],
+        [2, 6, 7, 3],
+        [0, 4, 6, 2],
+        [1, 3, 7, 5],
+    ]
+    for q in quads {
+        let p0 = vs[q[0]]; let p1 = vs[q[1]]; let p2 = vs[q[2]]; let p3 = vs[q[3]]
+        let n0 = vnorm(vcross(vsub(p1, p0), vsub(p2, p0)))
+        tris.push(Tri { p0, e1: vsub(p1, p0), e2: vsub(p2, p0) })
+        attrs.push(TriAttr { n0, n1: n0, n2: n0, mat })
+        tris.push(Tri { p0, e1: vsub(p2, p0), e2: vsub(p3, p0) })
+        attrs.push(TriAttr { n0, n1: n0, n2: n0, mat })
+    }
+}
+
+fn make_cam(pos: V3, target: V3, fov_deg: f64) -> Cam {
+    let fwd = vnorm(vsub(target, pos))
+    let right = vcross(fwd, v3(0.0, 0.0, 1.0))
+    let r = if vlen(right) < 1.0e-6 { v3(1.0, 0.0, 0.0) } else { vnorm(right) }
+    let up = vnorm(vcross(r, fwd))
+    Cam { pos, fwd, right: r, up, tan_half: std.f64.tan(deg(fov_deg * 0.5)) }
+}
+
+fn make_area_light(pos: V3, look: V3, size: f64, power: f64) -> AreaLight {
+    let dir = vnorm(vsub(look, pos))
+    let ob = onb(dir)
+    let le = vsplat(power / (PI * size * size))
+    AreaLight { pos, dir, t: ob.t, b: ob.b, size, le, enabled: true }
+}
+
+fn render_parallel(nodes: [Node], tris: [Tri], attrs: [TriAttr], mats: [Mat], sp: SceneParams, mut color: [V3]) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut color, sp.w, |y, mut row| {
+        render_row_into(nodes, tris, attrs, mats, sp, y, mut row)
+    })
+}
+
+fn render_serial(nodes: [Node], tris: [Tri], attrs: [TriAttr], mats: [Mat], sp: SceneParams, mut color: [V3]) {
+    for y in 0..sp.h {
+        let lo = y * sp.w
+        render_row_into(nodes, tris, attrs, mats, sp, y, mut color[lo..lo + sp.w])
+    }
+}
+
+fn write_stdout(s: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out(s) catch { std.sys.IoError { .. } => () }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let scene = "scene"
+    let spp: u64 = 16
+    let threads: u64 = 1
+    let seed: u64 = 42
+    let bloom_mode = "auto"
+    let strict_sky = false
+    let out_path = "/out/blood.png"
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) {
+        if a == "version" {
+            write_stdout("blood-pt 0.1.0\n")
+            return 0
+        } else if a == "--scene" {
+            if std.sys.Env.arg(i + 1) is .Some(v) { scene = v; i += 2; continue }
+        } else if a == "--spp" {
+            if std.sys.Env.arg(i + 1) is .Some(v) { spp = std.text.parse_u64(v) ?? spp; i += 2; continue }
+        } else if a == "--threads" {
+            if std.sys.Env.arg(i + 1) is .Some(v) { threads = std.text.parse_u64(v) ?? threads; i += 2; continue }
+        } else if a == "--seed" {
+            if std.sys.Env.arg(i + 1) is .Some(v) { seed = std.text.parse_u64(v) ?? seed; i += 2; continue }
+        } else if a == "--bloom" {
+            if std.sys.Env.arg(i + 1) is .Some(v) { bloom_mode = v; i += 2; continue }
+        } else if a == "--strict-sky" {
+            strict_sky = true
+            i += 1; continue
+        } else if a == "--out" {
+            if std.sys.Env.arg(i + 1) is .Some(v) { out_path = v; i += 2; continue }
+        }
+        i += 1
+    }
+
+    let t0 = std.time.Timer.start()
+    let tris: Vec<Tri> = Vec.with_capacity(4096)
+    let attrs: Vec<TriAttr> = Vec.with_capacity(4096)
+    let mats: Vec<Mat> = Vec.new()
+    let sp = if scene == "furnace" {
+        mats.push(Mat { base: v3(1.0, 1.0, 1.0), metallic: 0.0, rough: 1.0 })
+        add_sphere(1.0, 64, 32, vzero(), true, 0u32, mut tris, mut attrs)
+        SceneParams {
+            w: 160, h: 120, spp, bounces: 64, seed, aspect: 160.0 / 120.0, clampv: 10.0,
+            has_ground: false, ground_z: 0.0, ground_mat: 0,
+            world_col: v3(0.5, 0.5, 0.5),
+            bloom_k: 0.0,
+            strict_sky,
+            cam: make_cam(v3(0.0, -5.0, 0.0), vzero(), 40.0),
+            light: AreaLight { pos: vzero(), dir: v3(0.0, 0.0, -1.0), t: v3(1.0, 0.0, 0.0), b: v3(0.0, 1.0, 0.0), size: 1.0, le: vzero(), enabled: false },
+        }
+    } else {
+        mats.push(Mat { base: v3(0.8, 0.2, 0.15), metallic: 0.0, rough: 0.4 })
+        mats.push(Mat { base: v3(0.75, 0.75, 0.75), metallic: 1.0, rough: 0.3 })
+        mats.push(Mat { base: v3(0.5, 0.5, 0.5), metallic: 0.0, rough: 0.8 })
+        add_sphere(0.5, 64, 32, v3(-0.55, 0.0, 0.5), true, 0u32, mut tris, mut attrs)
+        add_box_rot_z(0.8, 0.8, 0.8, 0.6, 0.2, 0.4, 30.0, 1u32, mut tris, mut attrs)
+        let bk = if bloom_mode == "0" || bloom_mode == "off" { 0.0 } else { 0.15 }
+        SceneParams {
+            w: 640, h: 480, spp, bounces: 6, seed, aspect: 640.0 / 480.0, clampv: 10.0,
+            has_ground: true, ground_z: 0.0, ground_mat: 2,
+            world_col: v3(0.1, 0.1, 0.12),
+            bloom_k: bk,
+            strict_sky,
+            cam: make_cam(v3(2.5, -4.0, 2.2), v3(0.0, 0.0, 0.4), 35.0),
+            light: make_area_light(v3(-1.5, -2.0, 3.0), v3(0.0, 0.0, 0.3), 1.5, 300.0),
+        }
+    }
+
+    let t_bvh0 = std.time.Timer.start()
+    let bvh = build_bvh(move tris, move attrs)
+    let bvh_us = t_bvh0.elapsed_ns() / 1000
+
+    let t_tr0 = std.time.Timer.start()
+    let npix = sp.w * sp.h
+    let color: Vec<V3> = Vec.with_capacity(npix)
+    for _ in 0..npix { color.push(vzero()) }
+    if threads <= 1 {
+        render_serial(bvh.nodes.view_of(), bvh.tris.view_of(), bvh.attrs.view_of(), mats.view_of(), sp, mut color[..])
+    } else {
+        provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+            render_parallel(bvh.nodes.view_of(), bvh.tris.view_of(), bvh.attrs.view_of(), mats.view_of(), sp, mut color[..])
+        }
+    }
+    let trace_us = t_tr0.elapsed_ns() / 1000
+
+    if sp.bloom_k > 0.0 {
+        apply_bloom(mut color, sp.w, sp.h, sp.bloom_k)
+    }
+
+    let rgb: Vec<u8> = Vec.with_capacity(npix * 3)
+    for i in 0..npix {
+        let c = color[i]
+        rgb.push(to_u8_px(c.x))
+        rgb.push(to_u8_px(c.y))
+        rgb.push(to_u8_px(c.z))
+    }
+    let png = encode_png(sp.w, sp.h, rgb.view_of())
+    let _ = std.sys.Fs.write_atomic(out_path, png.view_of()) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: write failed")
+            return 1
+        }
+    }
+    let total_us = t0.elapsed_ns() / 1000
+    write_stdout("render ${sp.w}x${sp.h} spp=${sp.spp} bounces=${sp.bounces} tris=${bvh.tris.len()} threads=${threads} bvh=${bvh_us}us trace=${trace_us}us total=${total_us}us\n")
+    0
+}

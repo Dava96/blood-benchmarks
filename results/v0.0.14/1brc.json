@@ -1,0 +1,5329 @@
+{
+  "schema": "blood-benchmarks.1brc.v1",
+  "benchmark": "1brc",
+  "version": "0.0.14",
+  "date": "2026-12-20",
+  "measurement_tier": "publishable",
+  "tier": "idiomatic-safe",
+  "rival_tier": "unchecked",
+  "unsafe_allowed_blood": false,
+  "custom_c_ffi_allowed": false,
+  "receipt": "results/v0.0.14/1brc.json",
+  "source": {
+    "repo": "https://github.com/anomalyco/blood",
+    "subpath": "bench/1brc",
+    "tag": "v0.0.14",
+    "visibility": "private",
+    "external_wrapper": true,
+    "blood_repo_dep": true,
+    "file_sha256": {
+      "blood_1brc.blood": "e8a8f5ea892b229721b7f56ba86f97373122170fe0d61fa0498e02e11817319e",
+      "blood_1brc_tests.blood": "831a0e81cb31a2b6f234c9b517ad8139329bdcb047f06ec454293f448474c50d",
+      "c_1brc.c": "2cae150448e433c49beec6a43cbcb7d3c78b865cf68f828db4623b81becdc808",
+      "expected_1b.out": "136eeb99f5bc39946b2d3a36ca8e4c18e436e7f98567f4724d91f3b1e2503533",
+      "gen_1brc.c": "3de58568d25e13ca42ac13c4060c8c864aca848490309c09e5e020d554204e4b",
+      "package.blood": "6fca49fd37e8031b2554f827175c8d4f69c0f5851ccfaae633526efe2080704e",
+      "rust_1brc.rs": "eab371cb9b5517145c771954c60bfc33aabde13472d19289becac96e7d99cf58"
+    }
+  },
+  "environment": {
+    "blood_version": "blood 0.0.14 (#7dad87aa, store vintage #6b92877f)",
+    "blood_binary_bytes": 40291864,
+    "blood_binary_sha256": "42593fbc4c013b02f67cf43dc614de431d37e77d28ca5681c1cdcb9055c377a8",
+    "blood_binary_zmm_instructions": 0,
+    "blood_env": "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 BLOOD_STD_STORE=0",
+    "clang_version": "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)",
+    "rustc_version": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "bbench_version": "bbench 0.1.0",
+    "cpu_target": "x86-64-v3",
+    "avx512_zmm_instructions": 0,
+    "pinning_1t": "taskset -c 2",
+    "host_cpu": "AMD EPYC 9554P 64-Core Processor",
+    "os": "Linux",
+    "kernel": "6.12.115",
+    "vcpus": 8,
+    "page_cache": "warm (0 major faults)"
+  },
+  "binary_sizes": {
+    "blood_release": {
+      "path": "./bin/blood_1brc",
+      "flags": "--release",
+      "raw_bytes": 319280,
+      "stripped_bytes": 319272,
+      "text_bytes": 266848,
+      "needed_libs": [
+        "libc.so.6"
+      ],
+      "zmm_instructions": 0,
+      "sha256": "cc47d765bdd3f75e31453cbe484e4872b7891beae2a5809fac99c4a53058c589"
+    },
+    "blood_thinlto": {
+      "path": "./bin/blood_1brc_thin",
+      "flags": "--release --lto=thin",
+      "raw_bytes": 371144,
+      "stripped_bytes": 371136,
+      "text_bytes": 323626,
+      "needed_libs": [
+        "libc.so.6"
+      ],
+      "zmm_instructions": 0,
+      "sha256": "1905e6e2760135158d30f4c6f07022a2ce8deab044a9bdc611d93fb72ffd5df4"
+    },
+    "c_release": {
+      "path": "./bin/c_1brc",
+      "flags": "-O3 -march=x86-64-v3 -pthread -lm",
+      "raw_bytes": 21296,
+      "stripped_bytes": 18824,
+      "text_bytes": 6013,
+      "needed_libs": [
+        "libm.so.6",
+        "libc.so.6"
+      ],
+      "zmm_instructions": 0,
+      "sha256": "71a2dc0a3f301ce81b8b15c1394738ceec9b73559761fc0f1ce05d74ecf4c1c9"
+    },
+    "c_thinlto": {
+      "path": "./bin/c_1brc_thin",
+      "flags": "-O3 -march=x86-64-v3 -flto=thin -pthread -lm",
+      "raw_bytes": 21280,
+      "stripped_bytes": 18824,
+      "text_bytes": 5981,
+      "needed_libs": [
+        "libm.so.6",
+        "libc.so.6"
+      ],
+      "zmm_instructions": 0,
+      "sha256": "9ddcf78987c1dd2ce3f0a7ff5ebd79387cd9eeeddfaaf8e7de93c680e8a20dc5"
+    },
+    "rust_release": {
+      "path": "./bin/rust_1brc",
+      "flags": "-O -C target-cpu=x86-64-v3",
+      "raw_bytes": 4591784,
+      "stripped_bytes": 412296,
+      "text_bytes": 296435,
+      "needed_libs": [
+        "libgcc_s.so.1",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ],
+      "zmm_instructions": 0,
+      "sha256": "2f5d0a48e2bd8a0407ef391a6ffb8d3af85a65b308c534369b9f5f6977b7d2d4"
+    },
+    "rust_thinlto": {
+      "path": "./bin/rust_1brc_thin",
+      "flags": "-C opt-level=3 -C lto=thin -C codegen-units=1 -C target-cpu=x86-64-v3 -C panic=abort",
+      "raw_bytes": 2436008,
+      "stripped_bytes": 382104,
+      "text_bytes": 286117,
+      "needed_libs": [
+        "libgcc_s.so.1",
+        "libc.so.6"
+      ],
+      "zmm_instructions": 0,
+      "sha256": "9c0697c2586bfaee2a3f6f803091b0294d559d931093f5db5603bd1b12355671"
+    }
+  },
+  "corpus": {
+    "generator": "bench/1brc/gen_1brc.c (413 stations)",
+    "m10": {
+      "rows": 10000000,
+      "bytes": 137956128,
+      "expected_sha256": "f34fc680bf972cc8a837f2e6ad6b5b8a3942e54f5582cc667e8d68410dffb1c8"
+    },
+    "b1": {
+      "rows": 1000000000,
+      "bytes": 13795314997,
+      "expected_sha256": "136eeb99f5bc39946b2d3a36ca8e4c18e436e7f98567f4724d91f3b1e2503533"
+    }
+  },
+  "parity": {
+    "all_arms_match_10m": true,
+    "all_arms_match_1b_vs_expected": true,
+    "blood_check": "ok",
+    "blood_lint": "0 findings",
+    "blood_unit_tests_scrub_nocache": "3/3 passed",
+    "blood_rt_scrub_nocache_10m": true
+  },
+  "summary": {
+    "1b_mt_all6_abba": {
+      "load_1m": 0.392578125,
+      "runs": 10,
+      "warmup": 1,
+      "order": "ABBA",
+      "max_load": 0.5,
+      "locked": true,
+      "parity_checked": true,
+      "parity_ok": true,
+      "arms": {
+        "c-rel": {
+          "median_s": 2.301493922,
+          "mad_s": 0.342164632,
+          "cv_pct": 35.92862559547603,
+          "gib_per_s": 5.582412431258014,
+          "gb_per_s_si": 5.994069706259254,
+          "m_rows_per_s": 434.50038709248435,
+          "peak_rss_mib": 13166.16796875,
+          "user_median_ms": 13773.262,
+          "sys_median_ms": 1559.237,
+          "instructions_median": 88536562990,
+          "cycles_median": 34551264306,
+          "ipc": 2.562469558447538,
+          "branch_misses_median": 132507662,
+          "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+          "parity_status": "BASELINE",
+          "speedup": null
+        },
+        "c-thin": {
+          "median_s": 2.3733693325,
+          "mad_s": 0.2919378575,
+          "cv_pct": 15.506425228447753,
+          "gib_per_s": 5.413353962530635,
+          "gb_per_s_si": 5.812544557685272,
+          "m_rows_per_s": 421.3419236131467,
+          "peak_rss_mib": 13166.171875,
+          "user_median_ms": 14000.924,
+          "sys_median_ms": 1554.5565,
+          "instructions_median": 88527532780,
+          "cycles_median": 35798344843,
+          "ipc": 2.472950444168668,
+          "branch_misses_median": 130590804,
+          "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0636385409410996,
+              "ci_lo": 0.8142476816458625,
+              "ci_hi": 1.1343296167270824,
+              "reason": "Bimodal"
+            }
+          }
+        },
+        "rust-rel": {
+          "median_s": 2.2346519315,
+          "mad_s": 0.138520873,
+          "cv_pct": 9.02046770486943,
+          "gib_per_s": 5.749391258446892,
+          "gb_per_s_si": 6.17336185673442,
+          "m_rows_per_s": 447.4969841628779,
+          "peak_rss_mib": 13166.265625,
+          "user_median_ms": 13387.8275,
+          "sys_median_ms": 1495.688,
+          "instructions_median": 90503139649,
+          "cycles_median": 35323933862,
+          "ipc": 2.562091187311373,
+          "branch_misses_median": 131993977,
+          "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0584661783174978,
+              "ci_lo": 0.8757940123854204,
+              "ci_hi": 1.202021620585759,
+              "reason": "Bimodal"
+            }
+          }
+        },
+        "rust-thin": {
+          "median_s": 2.074661865,
+          "mad_s": 0.142370023,
+          "cv_pct": 10.9780159012051,
+          "gib_per_s": 6.19276253995133,
+          "gb_per_s_si": 6.649428145246214,
+          "m_rows_per_s": 482.00625695696203,
+          "peak_rss_mib": 13166.22265625,
+          "user_median_ms": 12318.643,
+          "sys_median_ms": 1325.523,
+          "instructions_median": 90548453367,
+          "cycles_median": 35111126846,
+          "ipc": 2.57891049080117,
+          "branch_misses_median": 130697072,
+          "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0901086185893654,
+              "ci_lo": 0.9225528599131836,
+              "ci_hi": 1.3692723131094189,
+              "reason": "Bimodal"
+            }
+          }
+        },
+        "blood-rel": {
+          "median_s": 2.2341157995,
+          "mad_s": 0.2801442515,
+          "cv_pct": 16.49989439361278,
+          "gib_per_s": 5.750770968771157,
+          "gb_per_s_si": 6.174843309414589,
+          "m_rows_per_s": 447.60437226387376,
+          "peak_rss_mib": 18.515625,
+          "user_median_ms": 13272.3835,
+          "sys_median_ms": 4360.642,
+          "instructions_median": 94634227086,
+          "cycles_median": 37091270400,
+          "ipc": 2.5513881316397296,
+          "branch_misses_median": 127993398,
+          "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.9816881964352071,
+              "ci_lo": 0.7713739554850663,
+              "ci_hi": 1.4180306390993305,
+              "reason": "Bimodal"
+            }
+          }
+        },
+        "blood-thin": {
+          "median_s": 1.9415381335,
+          "mad_s": 0.1349170635,
+          "cv_pct": 15.61089756798813,
+          "gib_per_s": 6.617376222982933,
+          "gb_per_s_si": 7.105353615759925,
+          "m_rows_per_s": 515.0555545346439,
+          "peak_rss_mib": 18.650390625,
+          "user_median_ms": 11424.392,
+          "sys_median_ms": 3905.8535,
+          "instructions_median": 96404603587,
+          "cycles_median": 35458061092,
+          "ipc": 2.718834606801179,
+          "branch_misses_median": 129773268,
+          "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.193305636456321,
+              "ci_lo": 0.9398754213706343,
+              "ci_hi": 1.4357293901016794,
+              "reason": "Bimodal"
+            }
+          }
+        }
+      }
+    },
+    "10m_mt_all6_abba": {
+      "load_1m": 0.421875,
+      "runs": 10,
+      "warmup": 3,
+      "order": "ABBA",
+      "max_load": 0.5,
+      "locked": true,
+      "parity_checked": true,
+      "parity_ok": true,
+      "arms": {
+        "c-rel": {
+          "median_s": 0.062928189,
+          "mad_s": 0.010522842,
+          "cv_pct": 51.35968050611594,
+          "gib_per_s": 2.0417186376195016,
+          "gb_per_s_si": 2.192278694052359,
+          "m_rows_per_s": 158.9112949047366,
+          "peak_rss_mib": 141.5390625,
+          "user_median_ms": 225.917,
+          "sys_median_ms": 104.564,
+          "instructions_median": 886971633,
+          "cycles_median": 371899696,
+          "ipc": 2.3849754182106135,
+          "branch_misses_median": 1423052,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "BASELINE",
+          "speedup": null
+        },
+        "c-thin": {
+          "median_s": 0.068958202,
+          "mad_s": 0.0203484285,
+          "cv_pct": 56.094985410106716,
+          "gib_per_s": 1.8631816460780475,
+          "gb_per_s_si": 2.0005760591031656,
+          "m_rows_per_s": 145.01538192657634,
+          "peak_rss_mib": 141.611328125,
+          "user_median_ms": 233.4975,
+          "sys_median_ms": 75.5745,
+          "instructions_median": 887002472,
+          "cycles_median": 377090944,
+          "ipc": 2.3522242740467405,
+          "branch_misses_median": 1411082,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.9361387682646284,
+              "ci_lo": 0.8237098202123772,
+              "ci_hi": 1.0923369173015431,
+              "reason": "Bimodal"
+            }
+          }
+        },
+        "rust-rel": {
+          "median_s": 0.058310674,
+          "mad_s": 0.00946779,
+          "cv_pct": 60.04425277290403,
+          "gib_per_s": 2.203398580385857,
+          "gb_per_s_si": 2.365881210702521,
+          "m_rows_per_s": 171.49518799937042,
+          "peak_rss_mib": 141.78125,
+          "user_median_ms": 188.498,
+          "sys_median_ms": 83.863,
+          "instructions_median": 907089761,
+          "cycles_median": 376247469,
+          "ipc": 2.4108860144917013,
+          "branch_misses_median": 1448125,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0688885397888832,
+              "ci_lo": 0.8532770414860229,
+              "ci_hi": 1.3549259583618705,
+              "reason": "Bimodal"
+            }
+          }
+        },
+        "rust-thin": {
+          "median_s": 0.0644667645,
+          "mad_s": 0.014611076,
+          "cv_pct": 55.61267252736259,
+          "gib_per_s": 1.9929906101141854,
+          "gb_per_s_si": 2.1399573729188783,
+          "m_rows_per_s": 155.1186891037474,
+          "peak_rss_mib": 141.68359375,
+          "user_median_ms": 253.5655,
+          "sys_median_ms": 74.768,
+          "instructions_median": 907422638,
+          "cycles_median": 386289357,
+          "ipc": 2.349074913808718,
+          "branch_misses_median": 1432524,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.098997150076635,
+              "ci_lo": 0.7941300258570512,
+              "ci_hi": 1.5703641404033388,
+              "reason": "Bimodal"
+            }
+          }
+        },
+        "blood-rel": {
+          "median_s": 0.084895693,
+          "mad_s": 0.0159405305,
+          "cv_pct": 28.18628710802194,
+          "gib_per_s": 1.5134060606931203,
+          "gb_per_s_si": 1.625007384061286,
+          "m_rows_per_s": 117.79160575319175,
+          "peak_rss_mib": 18.466796875,
+          "user_median_ms": 248.423,
+          "sys_median_ms": 182.062,
+          "instructions_median": 948951676,
+          "cycles_median": 385451362,
+          "ipc": 2.461923265950219,
+          "branch_misses_median": 1382940,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.8702963222500819,
+              "ci_lo": 0.58812278350668,
+              "ci_hi": 1.2449065818066554,
+              "reason": "Bimodal"
+            }
+          }
+        },
+        "blood-thin": {
+          "median_s": 0.079502716,
+          "mad_s": 0.0164568675,
+          "cv_pct": 27.592999420375826,
+          "gib_per_s": 1.616066252540888,
+          "gb_per_s_si": 1.7352379257080979,
+          "m_rows_per_s": 125.78186637045205,
+          "peak_rss_mib": 18.5703125,
+          "user_median_ms": 244.47,
+          "sys_median_ms": 193.682,
+          "instructions_median": 966292186,
+          "cycles_median": 387326872,
+          "ipc": 2.4947718731996473,
+          "branch_misses_median": 1396066,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.822245734019948,
+              "ci_lo": 0.5293179979358603,
+              "ci_hi": 1.4132080559192262,
+              "reason": "Bimodal"
+            }
+          }
+        }
+      }
+    },
+    "10m_1t_abba": {
+      "load_1m": 0.41162109375,
+      "runs": 10,
+      "warmup": 3,
+      "order": "ABBA",
+      "max_load": 0.5,
+      "locked": true,
+      "parity_checked": true,
+      "parity_ok": true,
+      "arms": {
+        "rust-rel": {
+          "median_s": 0.1268750255,
+          "mad_s": 0.0068576725,
+          "cv_pct": 13.779774356482118,
+          "gib_per_s": 1.0126630974583923,
+          "gb_per_s_si": 1.0873387213624641,
+          "m_rows_per_s": 78.81771814895124,
+          "peak_rss_mib": 134.67578125,
+          "user_median_ms": 101.7215,
+          "sys_median_ms": 25.7485,
+          "instructions_median": 905740107,
+          "cycles_median": 348346784,
+          "ipc": 2.600110431907992,
+          "branch_misses_median": 1330371,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "BASELINE",
+          "speedup": null
+        },
+        "rust-thin": {
+          "median_s": 0.125846277,
+          "mad_s": 0.005281907,
+          "cv_pct": 7.708959293255149,
+          "gib_per_s": 1.0209412576658305,
+          "gb_per_s_si": 1.096227328202963,
+          "m_rows_per_s": 79.46202492744382,
+          "peak_rss_mib": 134.611328125,
+          "user_median_ms": 101.244,
+          "sys_median_ms": 27.2435,
+          "instructions_median": 906076193,
+          "cycles_median": 350835927,
+          "ipc": 2.582620887056416,
+          "branch_misses_median": 1321492,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0030350876599894,
+              "ci_lo": 0.9835711074365125,
+              "ci_hi": 1.0335016843574474,
+              "reason": "OverlappingCi"
+            }
+          }
+        },
+        "blood-rel": {
+          "median_s": 0.147948126,
+          "mad_s": 0.003339511,
+          "cv_pct": 9.628151658435906,
+          "gib_per_s": 0.8684236819122838,
+          "gb_per_s_si": 0.9324628282212916,
+          "m_rows_per_s": 67.59125830360297,
+          "peak_rss_mib": 3.734375,
+          "user_median_ms": 100.974,
+          "sys_median_ms": 51.1385,
+          "instructions_median": 947299268,
+          "cycles_median": 349853885,
+          "ipc": 2.707699724414951,
+          "branch_misses_median": 1294590,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "PASS",
+          "speedup": {
+            "Slower": {
+              "ratio": 0.8413604428768313,
+              "ci_lo": 0.8184493970751825,
+              "ci_hi": 0.922239517386163
+            }
+          }
+        },
+        "blood-thin": {
+          "median_s": 0.1472675795,
+          "mad_s": 0.004519453,
+          "cv_pct": 5.246958883356786,
+          "gib_per_s": 0.8724368034645569,
+          "gb_per_s_si": 0.9367718846767629,
+          "m_rows_per_s": 67.90360807145608,
+          "peak_rss_mib": 3.76953125,
+          "user_median_ms": 97.597,
+          "sys_median_ms": 50.3965,
+          "instructions_median": 964913227,
+          "cycles_median": 347497141,
+          "ipc": 2.7767515560653204,
+          "branch_misses_median": 1311942,
+          "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+          "parity_status": "PASS",
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.8436016041920857,
+              "ci_lo": 0.8091383245944606,
+              "ci_hi": 0.951669985252014,
+              "reason": "Noisy"
+            }
+          }
+        }
+      }
+    }
+  },
+  "caveats": [
+    "Cross-tier comparison: Blood is idiomatic-safe (0 unsafe, strict per-row validation, @overflow(wrap) hot math) vs unchecked C11 and Rust (mmap + AVX2/BMI2, no malformed-row validation).",
+    "I/O model differs: Blood uses reusable 1 MiB + 256 B per-worker pread64 buffers (~18.5 MiB peak RSS on 1B), whereas C and Rust mmap the entire 12.85 GiB file (~12.86 GiB peak RSS).",
+    "c_1brc is excluded from strict 1T (10m_1t_abba) because sysconf(_SC_NPROCESSORS_ONLN) ignores taskset -c 2.",
+    "MT runs have 6 arms in ABBA order on a shared-host KVM VM; high-CV MT paired ratios are flagged Inconclusive (bimodal pairs) and should not be counted as wins."
+  ],
+  "runs": {
+    "1b_mt_all6_abba": {
+      "schema": "bbench.v1",
+      "version": "bbench 0.1.0",
+      "host": {
+        "os": "Linux",
+        "kernel": "6.12.115",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9554P 64-Core Processor",
+        "cores": 8,
+        "load_1m": 0.392578125
+      },
+      "config": {
+        "warmup": 1,
+        "runs": 10,
+        "order": "ABBA",
+        "seed": null,
+        "shell": "none",
+        "verify": true,
+        "verify_sort": false,
+        "ignore_failure": false,
+        "cwd": null,
+        "stdin_file": null,
+        "hw": true,
+        "max_load": 0.5,
+        "locked": true
+      },
+      "parity_checked": true,
+      "parity_ok": true,
+      "results": [
+        {
+          "index": 0,
+          "name": "c-rel",
+          "command": "./bin/c_1brc ./data/measurements_1b.txt",
+          "is_baseline": true,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "BASELINE",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10664,
+            "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/c_1brc",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 21296,
+            "stripped_bytes": 18847,
+            "text_bytes": 6413,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libm.so.6",
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 2.301493922,
+            "mad_s": 0.342164632,
+            "ci95_low_s": 1.9498218765,
+            "ci95_high_s": 2.738584064,
+            "mean_s": 2.5339037886,
+            "stddev_s": 0.9103968051556763,
+            "min_s": 1.731637893,
+            "max_s": 4.892786062,
+            "iqr_s": 0.62502191675,
+            "p25_s": 2.06609939225,
+            "p75_s": 2.691121309,
+            "p95_s": 3.9820019627499974,
+            "cv_pct": 35.92862559547603,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 13805727744,
+            "peak_rss_kib": 13482156.0,
+            "peak_rss_mib": 13166.16796875,
+            "peak_rss_min_bytes": 13805477888,
+            "peak_rss_max_bytes": 13805858816,
+            "max_rss_kb": 13482284.0,
+            "user_median_ms": 13773.262,
+            "sys_median_ms": 1559.237,
+            "minor_faults_median": 212828,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 4,
+            "involuntary_csw_median": 66,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 88536562990,
+            "cycles_median": 34551264306,
+            "branch_misses_median": 132507662,
+            "ipc": 2.562469558447538,
+            "instructions_ratio": null
+          },
+          "speedup": null,
+          "welch": null,
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs",
+            "NOISY: 1 run(s) beyond Q3 + 3\u00d7IQR (35.9% CV); results may not be reproducible"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 0,
+              "wall_ns": 2096866082,
+              "peak_rss_bytes": 13805780992,
+              "user_ns": 12433881000,
+              "sys_ns": 1536661000,
+              "minor_faults": 212870,
+              "major_faults": 0,
+              "voluntary_csw": 3,
+              "involuntary_csw": 51,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88541475365,
+                "cycles": 33621084251,
+                "branch_misses": 132522884,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 11,
+              "wall_ns": 2868821397,
+              "peak_rss_bytes": 13805813760,
+              "user_ns": 18613965000,
+              "sys_ns": 1814521000,
+              "minor_faults": 212805,
+              "major_faults": 0,
+              "voluntary_csw": 3,
+              "involuntary_csw": 76,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88532859057,
+                "cycles": 38806015595,
+                "branch_misses": 131648300,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 12,
+              "wall_ns": 2433864308,
+              "peak_rss_bytes": 13805666304,
+              "user_ns": 14540455000,
+              "sys_ns": 1591806000,
+              "minor_faults": 212842,
+              "major_faults": 0,
+              "voluntary_csw": 5,
+              "involuntary_csw": 61,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88551306835,
+                "cycles": 36564006671,
+                "branch_misses": 132492441,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 23,
+              "wall_ns": 4892786062,
+              "peak_rss_bytes": 13805858816,
+              "user_ns": 32320719000,
+              "sys_ns": 4199502000,
+              "minor_faults": 212771,
+              "major_faults": 0,
+              "voluntary_csw": 3,
+              "involuntary_csw": 125,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527700045,
+                "cycles": 37317446606,
+                "branch_misses": 135168045,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 24,
+              "wall_ns": 2169123536,
+              "peak_rss_bytes": 13805477888,
+              "user_ns": 13006069000,
+              "sys_ns": 1581404000,
+              "minor_faults": 212833,
+              "major_faults": 0,
+              "voluntary_csw": 7,
+              "involuntary_csw": 69,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527408809,
+                "cycles": 33738978607,
+                "branch_misses": 132473667,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 35,
+              "wall_ns": 1802777671,
+              "peak_rss_bytes": 13805764608,
+              "user_ns": 10660312000,
+              "sys_ns": 1302502000,
+              "minor_faults": 212818,
+              "major_faults": 0,
+              "voluntary_csw": 10,
+              "involuntary_csw": 75,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88541683299,
+                "cycles": 33067058359,
+                "branch_misses": 132795949,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 36,
+              "wall_ns": 2738584064,
+              "peak_rss_bytes": 13805543424,
+              "user_ns": 17446339000,
+              "sys_ns": 1957492000,
+              "minor_faults": 212783,
+              "major_faults": 0,
+              "voluntary_csw": 4,
+              "involuntary_csw": 63,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88542980319,
+                "cycles": 33716950788,
+                "branch_misses": 133079489,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 47,
+              "wall_ns": 2055843829,
+              "peak_rss_bytes": 13805477888,
+              "user_ns": 12692910000,
+              "sys_ns": 1328864000,
+              "minor_faults": 212889,
+              "major_faults": 0,
+              "voluntary_csw": 7,
+              "involuntary_csw": 63,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527022544,
+                "cycles": 35363550006,
+                "branch_misses": 132543092,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 48,
+              "wall_ns": 2548733044,
+              "peak_rss_bytes": 13805690880,
+              "user_ns": 15031721000,
+              "sys_ns": 1537070000,
+              "minor_faults": 212823,
+              "major_faults": 0,
+              "voluntary_csw": 2,
+              "involuntary_csw": 84,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527757624,
+                "cycles": 35698501701,
+                "branch_misses": 131726107,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 59,
+              "wall_ns": 1731637893,
+              "peak_rss_bytes": 13805785088,
+              "user_ns": 9990897000,
+              "sys_ns": 1234498000,
+              "minor_faults": 212910,
+              "major_faults": 0,
+              "voluntary_csw": 6,
+              "involuntary_csw": 52,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88540266924,
+                "cycles": 32742080861,
+                "branch_misses": 131711929,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            2.096866082,
+            2.868821397,
+            2.433864308,
+            4.892786062,
+            2.169123536,
+            1.802777671,
+            2.738584064,
+            2.055843829,
+            2.548733044,
+            1.731637893
+          ]
+        },
+        {
+          "index": 1,
+          "name": "c-thin",
+          "command": "./bin/c_1brc_thin ./data/measurements_1b.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10664,
+            "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/c_1brc_thin",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 21280,
+            "stripped_bytes": 18840,
+            "text_bytes": 6381,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libm.so.6",
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 2.3733693325,
+            "mad_s": 0.2919378575,
+            "ci95_low_s": 2.0710803205,
+            "ci95_high_s": 2.710547896,
+            "mean_s": 2.388281227,
+            "stddev_s": 0.3703370427098096,
+            "min_s": 1.852441447,
+            "max_s": 2.993217578,
+            "iqr_s": 0.52897608375,
+            "p25_s": 2.14970606375,
+            "p75_s": 2.6786821475,
+            "p95_s": 2.8738466998999996,
+            "cv_pct": 15.506425228447753,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 13805731840,
+            "peak_rss_kib": 13482160.0,
+            "peak_rss_mib": 13166.171875,
+            "peak_rss_min_bytes": 13805535232,
+            "peak_rss_max_bytes": 13805895680,
+            "max_rss_kb": 13482320.0,
+            "user_median_ms": 14000.924,
+            "sys_median_ms": 1554.5565,
+            "minor_faults_median": 212811,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 4,
+            "involuntary_csw_median": 65,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 88527532780,
+            "cycles_median": 35798344843,
+            "branch_misses_median": 130590804,
+            "ipc": 2.472950444168668,
+            "instructions_ratio": 1.0001020045370794
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0636385409410996,
+              "ci_lo": 0.8142476816458625,
+              "ci_hi": 1.1343296167270824,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": 0.4685397343607828,
+            "df": 11.89916809325759,
+            "p_value": 0.6478653868788145,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "NOISY: coefficient of variation is 15.5% (> 10%); rerun on a quieter host or add --runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 1,
+              "wall_ns": 1852441447,
+              "peak_rss_bytes": 13805895680,
+              "user_ns": 10986079000,
+              "sys_ns": 1223195000,
+              "minor_faults": 212844,
+              "major_faults": 0,
+              "voluntary_csw": 3,
+              "involuntary_csw": 61,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527482904,
+                "cycles": 34520281560,
+                "branch_misses": 129785200,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 10,
+              "wall_ns": 2710547896,
+              "peak_rss_bytes": 13805862912,
+              "user_ns": 16852932000,
+              "sys_ns": 2081699000,
+              "minor_faults": 212803,
+              "major_faults": 0,
+              "voluntary_csw": 4,
+              "involuntary_csw": 101,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527305113,
+                "cycles": 36210247561,
+                "branch_misses": 130618132,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 13,
+              "wall_ns": 2583084902,
+              "peak_rss_bytes": 13805629440,
+              "user_ns": 15785168000,
+              "sys_ns": 1772245000,
+              "minor_faults": 212811,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 72,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527336512,
+                "cycles": 35894575767,
+                "branch_misses": 130865745,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 22,
+              "wall_ns": 2993217578,
+              "peak_rss_bytes": 13805621248,
+              "user_ns": 16459279000,
+              "sys_ns": 1930228000,
+              "minor_faults": 212777,
+              "major_faults": 0,
+              "voluntary_csw": 9,
+              "involuntary_csw": 108,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88534309980,
+                "cycles": 35919978116,
+                "branch_misses": 131720173,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 25,
+              "wall_ns": 2727948960,
+              "peak_rss_bytes": 13805711360,
+              "user_ns": 17531832000,
+              "sys_ns": 1937434000,
+              "minor_faults": 212762,
+              "major_faults": 0,
+              "voluntary_csw": 5,
+              "involuntary_csw": 65,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527275919,
+                "cycles": 35526665230,
+                "branch_misses": 131304814,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 34,
+              "wall_ns": 2301496511,
+              "peak_rss_bytes": 13805735936,
+              "user_ns": 14218197000,
+              "sys_ns": 1513031000,
+              "minor_faults": 212808,
+              "major_faults": 0,
+              "voluntary_csw": 4,
+              "involuntary_csw": 97,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527676372,
+                "cycles": 33157439102,
+                "branch_misses": 131469368,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 37,
+              "wall_ns": 2445242154,
+              "peak_rss_bytes": 13805797376,
+              "user_ns": 13783651000,
+              "sys_ns": 1484447000,
+              "minor_faults": 212832,
+              "major_faults": 0,
+              "voluntary_csw": 6,
+              "involuntary_csw": 65,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88538120050,
+                "cycles": 35782277984,
+                "branch_misses": 130535163,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 46,
+              "wall_ns": 1923352929,
+              "peak_rss_bytes": 13805727744,
+              "user_ns": 11469073000,
+              "sys_ns": 1239821000,
+              "minor_faults": 212812,
+              "major_faults": 0,
+              "voluntary_csw": 12,
+              "involuntary_csw": 57,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527448069,
+                "cycles": 37033882326,
+                "branch_misses": 129835911,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 49,
+              "wall_ns": 2218807712,
+              "peak_rss_bytes": 13805535232,
+              "user_ns": 13323988000,
+              "sys_ns": 1596082000,
+              "minor_faults": 212853,
+              "major_faults": 0,
+              "voluntary_csw": 2,
+              "involuntary_csw": 58,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527583616,
+                "cycles": 33946299705,
+                "branch_misses": 130563477,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 58,
+              "wall_ns": 2126672181,
+              "peak_rss_bytes": 13805735936,
+              "user_ns": 13020679000,
+              "sys_ns": 1419081000,
+              "minor_faults": 212870,
+              "major_faults": 0,
+              "voluntary_csw": 10,
+              "involuntary_csw": 53,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 88527582656,
+                "cycles": 35814411702,
+                "branch_misses": 130290431,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            1.852441447,
+            2.710547896,
+            2.583084902,
+            2.993217578,
+            2.72794896,
+            2.301496511,
+            2.445242154,
+            1.923352929,
+            2.218807712,
+            2.126672181
+          ]
+        },
+        {
+          "index": 2,
+          "name": "rust-rel",
+          "command": "./bin/rust_1brc ./data/measurements_1b.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10664,
+            "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/rust_1brc",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 4591784,
+            "stripped_bytes": 412732,
+            "text_bytes": 296523,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libgcc_s.so.1",
+              "libc.so.6",
+              "ld-linux-x86-64.so.2"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 2.2346519315,
+            "mad_s": 0.138520873,
+            "ci95_low_s": 2.085297298,
+            "ci95_high_s": 2.366907979,
+            "mean_s": 2.254852137,
+            "stddev_s": 0.2033982088106432,
+            "min_s": 2.04982059,
+            "max_s": 2.709679984,
+            "iqr_s": 0.2624517025,
+            "p25_s": 2.09183122025,
+            "p75_s": 2.35428292275,
+            "p95_s": 2.5610709246999996,
+            "cv_pct": 9.02046770486943,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 13805830144,
+            "peak_rss_kib": 13482256.0,
+            "peak_rss_mib": 13166.265625,
+            "peak_rss_min_bytes": 13805604864,
+            "peak_rss_max_bytes": 13806034944,
+            "max_rss_kb": 13482456.0,
+            "user_median_ms": 13387.8275,
+            "sys_median_ms": 1495.688,
+            "minor_faults_median": 212830,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 18,
+            "involuntary_csw_median": 67,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 90503139649,
+            "cycles_median": 35323933862,
+            "branch_misses_median": 131993977,
+            "ipc": 2.562091187311373,
+            "instructions_ratio": 0.9782706250122701
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0584661783174978,
+              "ci_lo": 0.8757940123854204,
+              "ci_hi": 1.202021620585759,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": 0.9459686875950365,
+            "df": 9.896240556415641,
+            "p_value": 0.36668877466224525,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 2,
+              "wall_ns": 2379437630,
+              "peak_rss_bytes": 13805735936,
+              "user_ns": 14722050000,
+              "sys_ns": 1613533000,
+              "minor_faults": 212821,
+              "major_faults": 0,
+              "voluntary_csw": 16,
+              "involuntary_csw": 74,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90497179914,
+                "cycles": 37071280879,
+                "branch_misses": 133262728,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 9,
+              "wall_ns": 2709679984,
+              "peak_rss_bytes": 13805830144,
+              "user_ns": 15811926000,
+              "sys_ns": 1908812000,
+              "minor_faults": 212832,
+              "major_faults": 0,
+              "voluntary_csw": 18,
+              "involuntary_csw": 153,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90497020798,
+                "cycles": 34340605746,
+                "branch_misses": 133661296,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 14,
+              "wall_ns": 2190988717,
+              "peak_rss_bytes": 13805953024,
+              "user_ns": 12725196000,
+              "sys_ns": 1558062000,
+              "minor_faults": 212824,
+              "major_faults": 0,
+              "voluntary_csw": 28,
+              "involuntary_csw": 62,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90497296225,
+                "cycles": 33307779988,
+                "branch_misses": 133653476,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 21,
+              "wall_ns": 2062376637,
+              "peak_rss_bytes": 13806034944,
+              "user_ns": 12185745000,
+              "sys_ns": 1449854000,
+              "minor_faults": 212885,
+              "major_faults": 0,
+              "voluntary_csw": 25,
+              "involuntary_csw": 62,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90533073351,
+                "cycles": 33377153379,
+                "branch_misses": 131827195,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 26,
+              "wall_ns": 2049820590,
+              "peak_rss_bytes": 13805604864,
+              "user_ns": 12715529000,
+              "sys_ns": 1316446000,
+              "minor_faults": 212847,
+              "major_faults": 0,
+              "voluntary_csw": 35,
+              "involuntary_csw": 58,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90497163363,
+                "cycles": 36218569372,
+                "branch_misses": 131184391,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 33,
+              "wall_ns": 2086368974,
+              "peak_rss_bytes": 13805797376,
+              "user_ns": 12721257000,
+              "sys_ns": 1410938000,
+              "minor_faults": 212833,
+              "major_faults": 0,
+              "voluntary_csw": 9,
+              "involuntary_csw": 60,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90515374852,
+                "cycles": 35531425855,
+                "branch_misses": 131985497,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 38,
+              "wall_ns": 2278315146,
+              "peak_rss_bytes": 13805830144,
+              "user_ns": 14054847000,
+              "sys_ns": 1454333000,
+              "minor_faults": 212829,
+              "major_faults": 0,
+              "voluntary_csw": 15,
+              "involuntary_csw": 72,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90497032789,
+                "cycles": 36395546479,
+                "branch_misses": 130835085,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 45,
+              "wall_ns": 2316407754,
+              "peak_rss_bytes": 13805879296,
+              "user_ns": 14597141000,
+              "sys_ns": 1537043000,
+              "minor_faults": 212821,
+              "major_faults": 0,
+              "voluntary_csw": 18,
+              "involuntary_csw": 82,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90521852192,
+                "cycles": 36301962273,
+                "branch_misses": 131904490,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 50,
+              "wall_ns": 2108217959,
+              "peak_rss_bytes": 13806010368,
+              "user_ns": 12422530000,
+              "sys_ns": 1420221000,
+              "minor_faults": 212847,
+              "major_faults": 0,
+              "voluntary_csw": 26,
+              "involuntary_csw": 57,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90517809560,
+                "cycles": 35116441870,
+                "branch_misses": 132650521,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 57,
+              "wall_ns": 2366907979,
+              "peak_rss_bytes": 13805752320,
+              "user_ns": 14050459000,
+              "sys_ns": 1552855000,
+              "minor_faults": 212827,
+              "major_faults": 0,
+              "voluntary_csw": 15,
+              "involuntary_csw": 98,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90508983073,
+                "cycles": 34779331732,
+                "branch_misses": 132002457,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            2.37943763,
+            2.709679984,
+            2.190988717,
+            2.062376637,
+            2.04982059,
+            2.086368974,
+            2.278315146,
+            2.316407754,
+            2.108217959,
+            2.366907979
+          ]
+        },
+        {
+          "index": 3,
+          "name": "rust-thin",
+          "command": "./bin/rust_1brc_thin ./data/measurements_1b.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10664,
+            "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/rust_1brc_thin",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 2436008,
+            "stripped_bytes": 382538,
+            "text_bytes": 286205,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libgcc_s.so.1",
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 2.074661865,
+            "mad_s": 0.142370023,
+            "ci95_low_s": 1.955249372,
+            "ci95_high_s": 2.3275783795,
+            "mean_s": 2.1110132576,
+            "stddev_s": 0.2317473710958758,
+            "min_s": 1.736309438,
+            "max_s": 2.464474447,
+            "iqr_s": 0.256097271,
+            "p25_s": 1.9664442295,
+            "p75_s": 2.2225415005,
+            "p95_s": 2.4573960378999997,
+            "cv_pct": 10.9780159012051,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 13805785088,
+            "peak_rss_kib": 13482212.0,
+            "peak_rss_mib": 13166.22265625,
+            "peak_rss_min_bytes": 13805658112,
+            "peak_rss_max_bytes": 13805969408,
+            "max_rss_kb": 13482392.0,
+            "user_median_ms": 12318.643,
+            "sys_median_ms": 1325.523,
+            "minor_faults_median": 212864,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 19,
+            "involuntary_csw_median": 63,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 90548453367,
+            "cycles_median": 35111126846,
+            "branch_misses_median": 130697072,
+            "ipc": 2.57891049080117,
+            "instructions_ratio": 0.9777810630420638
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0901086185893654,
+              "ci_lo": 0.9225528599131836,
+              "ci_hi": 1.3692723131094189,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": 1.423519505320519,
+            "df": 10.161504623467849,
+            "p_value": 0.18455736850215732,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "NOISY: coefficient of variation is 11.0% (> 10%); rerun on a quieter host or add --runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 3,
+              "wall_ns": 2227917964,
+              "peak_rss_bytes": 13805756416,
+              "user_ns": 13032876000,
+              "sys_ns": 1709593000,
+              "minor_faults": 212829,
+              "major_faults": 0,
+              "voluntary_csw": 23,
+              "involuntary_csw": 60,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90552562721,
+                "cycles": 34917782007,
+                "branch_misses": 131883954,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 8,
+              "wall_ns": 2448744649,
+              "peak_rss_bytes": 13805744128,
+              "user_ns": 11843744000,
+              "sys_ns": 1410179000,
+              "minor_faults": 212848,
+              "major_faults": 0,
+              "voluntary_csw": 20,
+              "involuntary_csw": 50,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90565766574,
+                "cycles": 35304471685,
+                "branch_misses": 130487618,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 15,
+              "wall_ns": 2464474447,
+              "peak_rss_bytes": 13805821952,
+              "user_ns": 15577062000,
+              "sys_ns": 1547288000,
+              "minor_faults": 212786,
+              "major_faults": 0,
+              "voluntary_csw": 7,
+              "involuntary_csw": 67,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90573262838,
+                "cycles": 37707878308,
+                "branch_misses": 130579815,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 20,
+              "wall_ns": 2129982813,
+              "peak_rss_bytes": 13805772800,
+              "user_ns": 12566716000,
+              "sys_ns": 1476428000,
+              "minor_faults": 212862,
+              "major_faults": 0,
+              "voluntary_csw": 21,
+              "involuntary_csw": 67,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90531296606,
+                "cycles": 33876460571,
+                "branch_misses": 131014028,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 27,
+              "wall_ns": 1921672064,
+              "peak_rss_bytes": 13805731840,
+              "user_ns": 11606182000,
+              "sys_ns": 1347590000,
+              "minor_faults": 212866,
+              "major_faults": 0,
+              "voluntary_csw": 12,
+              "involuntary_csw": 46,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90530961360,
+                "cycles": 34912464665,
+                "branch_misses": 131865349,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 32,
+              "wall_ns": 2206412110,
+              "peak_rss_bytes": 13805969408,
+              "user_ns": 12682131000,
+              "sys_ns": 1228328000,
+              "minor_faults": 212812,
+              "major_faults": 0,
+              "voluntary_csw": 18,
+              "involuntary_csw": 64,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90531580578,
+                "cycles": 38020576352,
+                "branch_misses": 130390704,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 39,
+              "wall_ns": 2000028802,
+              "peak_rss_bytes": 13805658112,
+              "user_ns": 12441421000,
+              "sys_ns": 1235983000,
+              "minor_faults": 212980,
+              "major_faults": 0,
+              "voluntary_csw": 15,
+              "involuntary_csw": 70,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90548816796,
+                "cycles": 36025680396,
+                "branch_misses": 130814330,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 44,
+              "wall_ns": 1955249372,
+              "peak_rss_bytes": 13805797376,
+              "user_ns": 11632351000,
+              "sys_ns": 1303456000,
+              "minor_faults": 212900,
+              "major_faults": 0,
+              "voluntary_csw": 21,
+              "involuntary_csw": 63,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90548089939,
+                "cycles": 33025717948,
+                "branch_misses": 131703080,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 51,
+              "wall_ns": 1736309438,
+              "peak_rss_bytes": 13805821952,
+              "user_ns": 9992555000,
+              "sys_ns": 1062158000,
+              "minor_faults": 212914,
+              "major_faults": 0,
+              "voluntary_csw": 26,
+              "involuntary_csw": 53,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90531151451,
+                "cycles": 33114891500,
+                "branch_misses": 130504985,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 56,
+              "wall_ns": 2019340917,
+              "peak_rss_bytes": 13805895680,
+              "user_ns": 12195865000,
+              "sys_ns": 1261135000,
+              "minor_faults": 213072,
+              "major_faults": 0,
+              "voluntary_csw": 17,
+              "involuntary_csw": 67,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 90553671511,
+                "cycles": 37806708675,
+                "branch_misses": 129509330,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            2.227917964,
+            2.448744649,
+            2.464474447,
+            2.129982813,
+            1.921672064,
+            2.20641211,
+            2.000028802,
+            1.955249372,
+            1.736309438,
+            2.019340917
+          ]
+        },
+        {
+          "index": 4,
+          "name": "blood-rel",
+          "command": "./bin/blood_1brc ./data/measurements_1b.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10664,
+            "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/blood_1brc",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 319280,
+            "stripped_bytes": 319208,
+            "text_bytes": 267832,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 2.2341157995,
+            "mad_s": 0.2801442515,
+            "ci95_low_s": 1.967529178,
+            "ci95_high_s": 2.697941134,
+            "mean_s": 2.3142950422,
+            "stddev_s": 0.3818562379196163,
+            "min_s": 1.797375158,
+            "max_s": 2.858302993,
+            "iqr_s": 0.65385288825,
+            "p25_s": 1.998181973,
+            "p75_s": 2.65203486125,
+            "p95_s": 2.8298555346999996,
+            "cv_pct": 16.49989439361278,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 19415040,
+            "peak_rss_kib": 18960.0,
+            "peak_rss_mib": 18.515625,
+            "peak_rss_min_bytes": 19320832,
+            "peak_rss_max_bytes": 19619840,
+            "max_rss_kb": 19160.0,
+            "user_median_ms": 13272.3835,
+            "sys_median_ms": 4360.642,
+            "minor_faults_median": 4420,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 71,
+            "involuntary_csw_median": 79,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 94634227086,
+            "cycles_median": 37091270400,
+            "branch_misses_median": 127993398,
+            "ipc": 2.5513881316397296,
+            "instructions_ratio": 0.9355659756119878
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.9816881964352071,
+              "ci_lo": 0.7713739554850663,
+              "ci_hi": 1.4180306390993305,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": 0.7034419928731478,
+            "df": 12.071657230955466,
+            "p_value": 0.49512480926264013,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "NOISY: coefficient of variation is 16.5% (> 10%); rerun on a quieter host or add --runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 4,
+              "wall_ns": 2858302993,
+              "peak_rss_bytes": 19320832,
+              "user_ns": 16736680000,
+              "sys_ns": 5256272000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 77,
+              "involuntary_csw": 86,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94633952532,
+                "cycles": 38437565455,
+                "branch_misses": 128784006,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 7,
+              "wall_ns": 1954027540,
+              "peak_rss_bytes": 19415040,
+              "user_ns": 11752714000,
+              "sys_ns": 3684729000,
+              "minor_faults": 4420,
+              "major_faults": 0,
+              "voluntary_csw": 70,
+              "involuntary_csw": 84,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94634449476,
+                "cycles": 37286924072,
+                "branch_misses": 127350012,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 16,
+              "wall_ns": 1967529178,
+              "peak_rss_bytes": 19410944,
+              "user_ns": 12075164000,
+              "sys_ns": 3579328000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 112,
+              "involuntary_csw": 73,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94634666660,
+                "cycles": 36895616729,
+                "branch_misses": 127909494,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 19,
+              "wall_ns": 2328141876,
+              "peak_rss_bytes": 19611648,
+              "user_ns": 14038369000,
+              "sys_ns": 4381782000,
+              "minor_faults": 4421,
+              "major_faults": 0,
+              "voluntary_csw": 73,
+              "involuntary_csw": 81,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94634845204,
+                "cycles": 34950603400,
+                "branch_misses": 128005874,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 28,
+              "wall_ns": 2697941134,
+              "peak_rss_bytes": 19415040,
+              "user_ns": 16397691000,
+              "sys_ns": 4935600000,
+              "minor_faults": 4420,
+              "major_faults": 0,
+              "voluntary_csw": 67,
+              "involuntary_csw": 75,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94633766797,
+                "cycles": 37933733572,
+                "branch_misses": 129254989,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 31,
+              "wall_ns": 2514316043,
+              "peak_rss_bytes": 19562496,
+              "user_ns": 15436480000,
+              "sys_ns": 4522450000,
+              "minor_faults": 4420,
+              "major_faults": 0,
+              "voluntary_csw": 118,
+              "involuntary_csw": 107,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94634154153,
+                "cycles": 37677092480,
+                "branch_misses": 128803526,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 40,
+              "wall_ns": 2795086419,
+              "peak_rss_bytes": 19415040,
+              "user_ns": 17147834000,
+              "sys_ns": 5002798000,
+              "minor_faults": 4420,
+              "major_faults": 0,
+              "voluntary_csw": 62,
+              "involuntary_csw": 98,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94633864540,
+                "cycles": 37672994959,
+                "branch_misses": 127980923,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 43,
+              "wall_ns": 2090140358,
+              "peak_rss_bytes": 19431424,
+              "user_ns": 12176670000,
+              "sys_ns": 4045833000,
+              "minor_faults": 4421,
+              "major_faults": 0,
+              "voluntary_csw": 75,
+              "involuntary_csw": 75,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94634300019,
+                "cycles": 34016968988,
+                "branch_misses": 128077039,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 52,
+              "wall_ns": 1797375158,
+              "peak_rss_bytes": 19320832,
+              "user_ns": 10948181000,
+              "sys_ns": 3215885000,
+              "minor_faults": 4416,
+              "major_faults": 0,
+              "voluntary_csw": 70,
+              "involuntary_csw": 57,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94633837774,
+                "cycles": 35618477949,
+                "branch_misses": 126899471,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 55,
+              "wall_ns": 2140089723,
+              "peak_rss_bytes": 19619840,
+              "user_ns": 12506398000,
+              "sys_ns": 4339502000,
+              "minor_faults": 4419,
+              "major_faults": 0,
+              "voluntary_csw": 57,
+              "involuntary_csw": 77,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 94634404183,
+                "cycles": 33840120571,
+                "branch_misses": 127609607,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            2.858302993,
+            1.95402754,
+            1.967529178,
+            2.328141876,
+            2.697941134,
+            2.514316043,
+            2.795086419,
+            2.090140358,
+            1.797375158,
+            2.140089723
+          ]
+        },
+        {
+          "index": 5,
+          "name": "blood-thin",
+          "command": "./bin/blood_1brc_thin ./data/measurements_1b.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10664,
+            "stdout_blake3": "fc2034cc47a4aba59f77e1e3ad4c54ef713d3ba7b38be5569a5b8711fb2eeff2",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/blood_1brc_thin",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 371144,
+            "stripped_bytes": 371072,
+            "text_bytes": 324610,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 1.9415381335,
+            "mad_s": 0.1349170635,
+            "ci95_low_s": 1.8565445265,
+            "ci95_high_s": 2.350823284,
+            "mean_s": 2.1014348904,
+            "stddev_s": 0.32805284819830766,
+            "min_s": 1.770829993,
+            "max_s": 2.744224536,
+            "iqr_s": 0.45071892775,
+            "p25_s": 1.86300659225,
+            "p75_s": 2.31372552,
+            "p95_s": 2.6207526135,
+            "cv_pct": 15.61089756798813,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 19556352,
+            "peak_rss_kib": 19098.0,
+            "peak_rss_mib": 18.650390625,
+            "peak_rss_min_bytes": 19300352,
+            "peak_rss_max_bytes": 19611648,
+            "max_rss_kb": 19152.0,
+            "user_median_ms": 11424.392,
+            "sys_median_ms": 3905.8535,
+            "minor_faults_median": 4419,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 79,
+            "involuntary_csw_median": 86,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 96404603587,
+            "cycles_median": 35458061092,
+            "branch_misses_median": 129773268,
+            "ipc": 2.718834606801179,
+            "instructions_ratio": 0.9183852191259776
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.193305636456321,
+              "ci_lo": 0.9398754213706343,
+              "ci_hi": 1.4357293901016794,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": 1.4132359175407598,
+            "df": 11.29846345605053,
+            "p_value": 0.18453949934465042,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "NOISY: coefficient of variation is 15.6% (> 10%); rerun on a quieter host or add --runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 5,
+              "wall_ns": 1884913231,
+              "peak_rss_bytes": 19468288,
+              "user_ns": 11308315000,
+              "sys_ns": 3561496000,
+              "minor_faults": 4420,
+              "major_faults": 0,
+              "voluntary_csw": 65,
+              "involuntary_csw": 133,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96404380357,
+                "cycles": 35471786306,
+                "branch_misses": 130749075,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 6,
+              "wall_ns": 1998163036,
+              "peak_rss_bytes": 19611648,
+              "user_ns": 11540469000,
+              "sys_ns": 4250211000,
+              "minor_faults": 4421,
+              "major_faults": 0,
+              "voluntary_csw": 86,
+              "involuntary_csw": 82,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96404810440,
+                "cycles": 34953047058,
+                "branch_misses": 130896313,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 17,
+              "wall_ns": 1860449821,
+              "peak_rss_bytes": 19546112,
+              "user_ns": 11254705000,
+              "sys_ns": 3542845000,
+              "minor_faults": 4419,
+              "major_faults": 0,
+              "voluntary_csw": 96,
+              "involuntary_csw": 78,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96404400052,
+                "cycles": 35511592773,
+                "branch_misses": 129364812,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 18,
+              "wall_ns": 2341032666,
+              "peak_rss_bytes": 19300352,
+              "user_ns": 14228021000,
+              "sys_ns": 4330311000,
+              "minor_faults": 4419,
+              "major_faults": 0,
+              "voluntary_csw": 125,
+              "involuntary_csw": 143,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96404547720,
+                "cycles": 35444335879,
+                "branch_misses": 129200324,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 29,
+              "wall_ns": 1870676906,
+              "peak_rss_bytes": 19570688,
+              "user_ns": 11306886000,
+              "sys_ns": 3454953000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 65,
+              "involuntary_csw": 60,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96403560553,
+                "cycles": 36394585787,
+                "branch_misses": 130544161,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 30,
+              "wall_ns": 2744224536,
+              "peak_rss_bytes": 19607552,
+              "user_ns": 16450597000,
+              "sys_ns": 5099648000,
+              "minor_faults": 4419,
+              "major_faults": 0,
+              "voluntary_csw": 68,
+              "involuntary_csw": 161,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96404756447,
+                "cycles": 36602347226,
+                "branch_misses": 130659421,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 41,
+              "wall_ns": 2231804082,
+              "peak_rss_bytes": 19554304,
+              "user_ns": 13114272000,
+              "sys_ns": 4329202000,
+              "minor_faults": 4421,
+              "major_faults": 0,
+              "voluntary_csw": 73,
+              "involuntary_csw": 75,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96405076181,
+                "cycles": 34623403258,
+                "branch_misses": 129788948,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 42,
+              "wall_ns": 2469842486,
+              "peak_rss_bytes": 19558400,
+              "user_ns": 14937181000,
+              "sys_ns": 4729055000,
+              "minor_faults": 4419,
+              "major_faults": 0,
+              "voluntary_csw": 48,
+              "involuntary_csw": 129,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96404567824,
+                "cycles": 35555654358,
+                "branch_misses": 129610175,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 53,
+              "wall_ns": 1770829993,
+              "peak_rss_bytes": 19599360,
+              "user_ns": 10825015000,
+              "sys_ns": 3211970000,
+              "minor_faults": 4419,
+              "major_faults": 0,
+              "voluntary_csw": 89,
+              "involuntary_csw": 74,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96404759574,
+                "cycles": 32765220754,
+                "branch_misses": 129757589,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 54,
+              "wall_ns": 1842412147,
+              "peak_rss_bytes": 19439616,
+              "user_ns": 10793803000,
+              "sys_ns": 3509211000,
+              "minor_faults": 4420,
+              "major_faults": 0,
+              "voluntary_csw": 91,
+              "involuntary_csw": 90,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 96404639350,
+                "cycles": 33333711209,
+                "branch_misses": 129351760,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            1.884913231,
+            1.998163036,
+            1.860449821,
+            2.341032666,
+            1.870676906,
+            2.744224536,
+            2.231804082,
+            2.469842486,
+            1.770829993,
+            1.842412147
+          ]
+        }
+      ],
+      "comparison": null,
+      "notes": []
+    },
+    "10m_mt_all6_abba": {
+      "schema": "bbench.v1",
+      "version": "bbench 0.1.0",
+      "host": {
+        "os": "Linux",
+        "kernel": "6.12.115",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9554P 64-Core Processor",
+        "cores": 8,
+        "load_1m": 0.421875
+      },
+      "config": {
+        "warmup": 3,
+        "runs": 10,
+        "order": "ABBA",
+        "seed": null,
+        "shell": "none",
+        "verify": true,
+        "verify_sort": false,
+        "ignore_failure": false,
+        "cwd": null,
+        "stdin_file": null,
+        "hw": true,
+        "max_load": 0.5,
+        "locked": true
+      },
+      "parity_checked": true,
+      "parity_ok": true,
+      "results": [
+        {
+          "index": 0,
+          "name": "c-rel",
+          "command": "./bin/c_1brc ./data/measurements_10m.txt",
+          "is_baseline": true,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "BASELINE",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/c_1brc",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 21296,
+            "stripped_bytes": 18847,
+            "text_bytes": 6413,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libm.so.6",
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.062928189,
+            "mad_s": 0.010522842,
+            "ci95_low_s": 0.054568285,
+            "ci95_high_s": 0.083984134,
+            "mean_s": 0.0747469265,
+            "stddev_s": 0.038389782638541314,
+            "min_s": 0.032293404,
+            "max_s": 0.172684123,
+            "iqr_s": 0.021443318,
+            "p25_s": 0.05916753225,
+            "p75_s": 0.08061085025,
+            "p95_s": 0.13729008219999994,
+            "cv_pct": 51.35968050611594,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 148414464,
+            "peak_rss_kib": 144936.0,
+            "peak_rss_mib": 141.5390625,
+            "peak_rss_min_bytes": 148307968,
+            "peak_rss_max_bytes": 148578304,
+            "max_rss_kb": 145096.0,
+            "user_median_ms": 225.917,
+            "sys_median_ms": 104.564,
+            "minor_faults_median": 4283,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 5,
+            "involuntary_csw_median": 13,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 886971633,
+            "cycles_median": 371899696,
+            "branch_misses_median": 1423052,
+            "ipc": 2.3849754182106135,
+            "instructions_ratio": null
+          },
+          "speedup": null,
+          "welch": null,
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs",
+            "NOISY: 1 run(s) beyond Q3 + 3\u00d7IQR (51.4% CV); results may not be reproducible"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 0,
+              "wall_ns": 94030699,
+              "peak_rss_bytes": 148398080,
+              "user_ns": 360344000,
+              "sys_ns": 247115000,
+              "minor_faults": 4282,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 14,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886974725,
+                "cycles": 382797297,
+                "branch_misses": 1445753,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 11,
+              "wall_ns": 83984134,
+              "peak_rss_bytes": 148484096,
+              "user_ns": 272061000,
+              "sys_ns": 150024000,
+              "minor_faults": 4283,
+              "major_faults": 0,
+              "voluntary_csw": 6,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886955490,
+                "cycles": 368196113,
+                "branch_misses": 1423074,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 12,
+              "wall_ns": 62552396,
+              "peak_rss_bytes": 148418560,
+              "user_ns": 230088000,
+              "sys_ns": 93239000,
+              "minor_faults": 4283,
+              "major_faults": 0,
+              "voluntary_csw": 10,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886968541,
+                "cycles": 354620100,
+                "branch_misses": 1441332,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 23,
+              "wall_ns": 172684123,
+              "peak_rss_bytes": 148320256,
+              "user_ns": 559829000,
+              "sys_ns": 317252000,
+              "minor_faults": 4281,
+              "major_faults": 0,
+              "voluntary_csw": 8,
+              "involuntary_csw": 18,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886967275,
+                "cycles": 393869661,
+                "branch_misses": 1458278,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 24,
+              "wall_ns": 70490999,
+              "peak_rss_bytes": 148320256,
+              "user_ns": 243614000,
+              "sys_ns": 115112000,
+              "minor_faults": 4282,
+              "major_faults": 0,
+              "voluntary_csw": 5,
+              "involuntary_csw": 22,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886979560,
+                "cycles": 375603279,
+                "branch_misses": 1429129,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 35,
+              "wall_ns": 59691255,
+              "peak_rss_bytes": 148574208,
+              "user_ns": 221746000,
+              "sys_ns": 123840000,
+              "minor_faults": 4282,
+              "major_faults": 0,
+              "voluntary_csw": 5,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886987335,
+                "cycles": 395091221,
+                "branch_misses": 1422736,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 36,
+              "wall_ns": 49445315,
+              "peak_rss_bytes": 148307968,
+              "user_ns": 194969000,
+              "sys_ns": 91950000,
+              "minor_faults": 4285,
+              "major_faults": 0,
+              "voluntary_csw": 6,
+              "involuntary_csw": 18,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886982317,
+                "cycles": 396482393,
+                "branch_misses": 1423031,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 47,
+              "wall_ns": 63303982,
+              "peak_rss_bytes": 148410368,
+              "user_ns": 210655000,
+              "sys_ns": 94016000,
+              "minor_faults": 4286,
+              "major_faults": 0,
+              "voluntary_csw": 5,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886963724,
+                "cycles": 353630954,
+                "branch_misses": 1419116,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 48,
+              "wall_ns": 58992958,
+              "peak_rss_bytes": 148549632,
+              "user_ns": 200938000,
+              "sys_ns": 93341000,
+              "minor_faults": 4284,
+              "major_faults": 0,
+              "voluntary_csw": 6,
+              "involuntary_csw": 12,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 887014789,
+                "cycles": 363637579,
+                "branch_misses": 1417459,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 59,
+              "wall_ns": 32293404,
+              "peak_rss_bytes": 148578304,
+              "user_ns": 111009000,
+              "sys_ns": 44154000,
+              "minor_faults": 4286,
+              "major_faults": 0,
+              "voluntary_csw": 3,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886950861,
+                "cycles": 349559775,
+                "branch_misses": 1412636,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.094030699,
+            0.083984134,
+            0.062552396,
+            0.172684123,
+            0.070490999,
+            0.059691255,
+            0.049445315,
+            0.063303982,
+            0.058992958,
+            0.032293404
+          ]
+        },
+        {
+          "index": 1,
+          "name": "c-thin",
+          "command": "./bin/c_1brc_thin ./data/measurements_10m.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/c_1brc_thin",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 21280,
+            "stripped_bytes": 18840,
+            "text_bytes": 6381,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libm.so.6",
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.068958202,
+            "mad_s": 0.0203484285,
+            "ci95_low_s": 0.0512144325,
+            "ci95_high_s": 0.109532467,
+            "mean_s": 0.0825381055,
+            "stddev_s": 0.046299738238003485,
+            "min_s": 0.033181433,
+            "max_s": 0.192076051,
+            "iqr_s": 0.0500618525,
+            "p25_s": 0.0536829515,
+            "p75_s": 0.103744804,
+            "p95_s": 0.1556824521999999,
+            "cv_pct": 56.094985410106716,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 148490240,
+            "peak_rss_kib": 145010.0,
+            "peak_rss_mib": 141.611328125,
+            "peak_rss_min_bytes": 148336640,
+            "peak_rss_max_bytes": 148590592,
+            "max_rss_kb": 145108.0,
+            "user_median_ms": 233.4975,
+            "sys_median_ms": 75.5745,
+            "minor_faults_median": 4284,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 5,
+            "involuntary_csw_median": 10,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 887002472,
+            "cycles_median": 377090944,
+            "branch_misses_median": 1411082,
+            "ipc": 2.3522242740467405,
+            "instructions_ratio": 0.9999652323404122
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.9361387682646284,
+              "ci_lo": 0.8237098202123772,
+              "ci_hi": 1.0923369173015431,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": -0.409640081287151,
+            "df": 17.403193641848492,
+            "p_value": 0.6870679953224194,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs",
+            "NOISY: coefficient of variation is 56.1% (> 10%); rerun on a quieter host or add --runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 1,
+              "wall_ns": 86381815,
+              "peak_rss_bytes": 148418560,
+              "user_ns": 223477000,
+              "sys_ns": 35439000,
+              "minor_faults": 4284,
+              "major_faults": 0,
+              "voluntary_csw": 2,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 887014092,
+                "cycles": 368556125,
+                "branch_misses": 1409658,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 10,
+              "wall_ns": 111201387,
+              "peak_rss_bytes": 148570112,
+              "user_ns": 248908000,
+              "sys_ns": 91844000,
+              "minor_faults": 4284,
+              "major_faults": 0,
+              "voluntary_csw": 8,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886923140,
+                "cycles": 402710772,
+                "branch_misses": 1389571,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 13,
+              "wall_ns": 56743907,
+              "peak_rss_bytes": 148353024,
+              "user_ns": 225489000,
+              "sys_ns": 66367000,
+              "minor_faults": 4284,
+              "major_faults": 0,
+              "voluntary_csw": 15,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 887036016,
+                "cycles": 394090478,
+                "branch_misses": 1425626,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 22,
+              "wall_ns": 192076051,
+              "peak_rss_bytes": 148566016,
+              "user_ns": 777768000,
+              "sys_ns": 361795000,
+              "minor_faults": 4284,
+              "major_faults": 0,
+              "voluntary_csw": 4,
+              "involuntary_csw": 17,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 887052355,
+                "cycles": 391828891,
+                "branch_misses": 1444541,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 25,
+              "wall_ns": 109532467,
+              "peak_rss_bytes": 148533248,
+              "user_ns": 303749000,
+              "sys_ns": 295844000,
+              "minor_faults": 4285,
+              "major_faults": 0,
+              "voluntary_csw": 4,
+              "involuntary_csw": 20,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886983399,
+                "cycles": 411112755,
+                "branch_misses": 1431935,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 34,
+              "wall_ns": 66905242,
+              "peak_rss_bytes": 148336640,
+              "user_ns": 242506000,
+              "sys_ns": 116417000,
+              "minor_faults": 4283,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 887042958,
+                "cycles": 360588691,
+                "branch_misses": 1402820,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 37,
+              "wall_ns": 45684958,
+              "peak_rss_bytes": 148475904,
+              "user_ns": 175011000,
+              "sys_ns": 80421000,
+              "minor_faults": 4285,
+              "major_faults": 0,
+              "voluntary_csw": 5,
+              "involuntary_csw": 18,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886982805,
+                "cycles": 368596104,
+                "branch_misses": 1412507,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 46,
+              "wall_ns": 52662633,
+              "peak_rss_bytes": 148504576,
+              "user_ns": 182806000,
+              "sys_ns": 61602000,
+              "minor_faults": 4282,
+              "major_faults": 0,
+              "voluntary_csw": 11,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 887311458,
+                "cycles": 312799388,
+                "branch_misses": 1393923,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 49,
+              "wall_ns": 71011162,
+              "peak_rss_bytes": 148590592,
+              "user_ns": 241506000,
+              "sys_ns": 70728000,
+              "minor_faults": 4285,
+              "major_faults": 0,
+              "voluntary_csw": 6,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886990852,
+                "cycles": 361546183,
+                "branch_misses": 1407660,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 58,
+              "wall_ns": 33181433,
+              "peak_rss_bytes": 148410368,
+              "user_ns": 113579000,
+              "sys_ns": 25279000,
+              "minor_faults": 4287,
+              "major_faults": 0,
+              "voluntary_csw": 12,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 886983224,
+                "cycles": 385585784,
+                "branch_misses": 1424269,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.086381815,
+            0.111201387,
+            0.056743907,
+            0.192076051,
+            0.109532467,
+            0.066905242,
+            0.045684958,
+            0.052662633,
+            0.071011162,
+            0.033181433
+          ]
+        },
+        {
+          "index": 2,
+          "name": "rust-rel",
+          "command": "./bin/rust_1brc ./data/measurements_10m.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/rust_1brc",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 4591784,
+            "stripped_bytes": 412732,
+            "text_bytes": 296523,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libgcc_s.so.1",
+              "libc.so.6",
+              "ld-linux-x86-64.so.2"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.058310674,
+            "mad_s": 0.00946779,
+            "ci95_low_s": 0.0510633175,
+            "ci95_high_s": 0.082765263,
+            "mean_s": 0.07561193209999999,
+            "stddev_s": 0.04540061963660055,
+            "min_s": 0.046745954,
+            "max_s": 0.198785438,
+            "iqr_s": 0.0292764855,
+            "p25_s": 0.051124568,
+            "p75_s": 0.0804010535,
+            "p95_s": 0.14743008934999988,
+            "cv_pct": 60.04425277290403,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 148668416,
+            "peak_rss_kib": 145184.0,
+            "peak_rss_mib": 141.78125,
+            "peak_rss_min_bytes": 148402176,
+            "peak_rss_max_bytes": 148762624,
+            "max_rss_kb": 145276.0,
+            "user_median_ms": 188.498,
+            "sys_median_ms": 83.863,
+            "minor_faults_median": 4295,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 17,
+            "involuntary_csw_median": 14,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 907089761,
+            "cycles_median": 376247469,
+            "branch_misses_median": 1448125,
+            "ipc": 2.4108860144917013,
+            "instructions_ratio": 0.9778212379138518
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0688885397888832,
+              "ci_lo": 0.8532770414860229,
+              "ci_hi": 1.3549259583618705,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": -0.04600708543507677,
+            "df": 17.5162807210578,
+            "p_value": 0.9638250639853949,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs",
+            "NOISY: 1 run(s) beyond Q3 + 3\u00d7IQR (60.0% CV); results may not be reproducible"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 2,
+              "wall_ns": 59532740,
+              "peak_rss_bytes": 148684800,
+              "user_ns": 183365000,
+              "sys_ns": 78080000,
+              "minor_faults": 4294,
+              "major_faults": 0,
+              "voluntary_csw": 31,
+              "involuntary_csw": 12,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907082595,
+                "cycles": 365778621,
+                "branch_misses": 1443581,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 9,
+              "wall_ns": 57088608,
+              "peak_rss_bytes": 148742144,
+              "user_ns": 193631000,
+              "sys_ns": 63365000,
+              "minor_faults": 4295,
+              "major_faults": 0,
+              "voluntary_csw": 13,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907073718,
+                "cycles": 413464151,
+                "branch_misses": 1452401,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 14,
+              "wall_ns": 73308425,
+              "peak_rss_bytes": 148553728,
+              "user_ns": 349383000,
+              "sys_ns": 98514000,
+              "minor_faults": 4296,
+              "major_faults": 0,
+              "voluntary_csw": 11,
+              "involuntary_csw": 18,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907048587,
+                "cycles": 418953162,
+                "branch_misses": 1444612,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 21,
+              "wall_ns": 198785438,
+              "peak_rss_bytes": 148402176,
+              "user_ns": 853923000,
+              "sys_ns": 230638000,
+              "minor_faults": 4296,
+              "major_faults": 0,
+              "voluntary_csw": 10,
+              "involuntary_csw": 15,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907299420,
+                "cycles": 365226308,
+                "branch_misses": 1461620,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 26,
+              "wall_ns": 82765263,
+              "peak_rss_bytes": 148762624,
+              "user_ns": 387066000,
+              "sys_ns": 110987000,
+              "minor_faults": 4295,
+              "major_faults": 0,
+              "voluntary_csw": 13,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907081833,
+                "cycles": 404960599,
+                "branch_misses": 1452748,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 33,
+              "wall_ns": 50939814,
+              "peak_rss_bytes": 148676608,
+              "user_ns": 161330000,
+              "sys_ns": 62015000,
+              "minor_faults": 4295,
+              "major_faults": 0,
+              "voluntary_csw": 19,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907055927,
+                "cycles": 353771136,
+                "branch_misses": 1438090,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 38,
+              "wall_ns": 51186821,
+              "peak_rss_bytes": 148660224,
+              "user_ns": 137226000,
+              "sys_ns": 101037000,
+              "minor_faults": 4294,
+              "major_faults": 0,
+              "voluntary_csw": 27,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907096928,
+                "cycles": 377655738,
+                "branch_misses": 1452998,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 45,
+              "wall_ns": 51103817,
+              "peak_rss_bytes": 148647936,
+              "user_ns": 154764000,
+              "sys_ns": 71787000,
+              "minor_faults": 4297,
+              "major_faults": 0,
+              "voluntary_csw": 18,
+              "involuntary_csw": 15,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907202800,
+                "cycles": 330147064,
+                "branch_misses": 1425115,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 50,
+              "wall_ns": 46745954,
+              "peak_rss_bytes": 148738048,
+              "user_ns": 169992000,
+              "sys_ns": 56387000,
+              "minor_faults": 4294,
+              "major_faults": 0,
+              "voluntary_csw": 18,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907171390,
+                "cycles": 379195073,
+                "branch_misses": 1431067,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 57,
+              "wall_ns": 84662441,
+              "peak_rss_bytes": 148656128,
+              "user_ns": 318484000,
+              "sys_ns": 89646000,
+              "minor_faults": 4296,
+              "major_faults": 0,
+              "voluntary_csw": 16,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907111301,
+                "cycles": 374839201,
+                "branch_misses": 1451639,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.05953274,
+            0.057088608,
+            0.073308425,
+            0.198785438,
+            0.082765263,
+            0.050939814,
+            0.051186821,
+            0.051103817,
+            0.046745954,
+            0.084662441
+          ]
+        },
+        {
+          "index": 3,
+          "name": "rust-thin",
+          "command": "./bin/rust_1brc_thin ./data/measurements_10m.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/rust_1brc_thin",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 2436008,
+            "stripped_bytes": 382538,
+            "text_bytes": 286205,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libgcc_s.so.1",
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.0644667645,
+            "mad_s": 0.014611076,
+            "ci95_low_s": 0.049546304,
+            "ci95_high_s": 0.08593043,
+            "mean_s": 0.0756159524,
+            "stddev_s": 0.04205205198665838,
+            "min_s": 0.036942851,
+            "max_s": 0.183592418,
+            "iqr_s": 0.02410452925,
+            "p25_s": 0.05271455075,
+            "p75_s": 0.07681908,
+            "p95_s": 0.14637628849999992,
+            "cv_pct": 55.61267252736259,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 148566016,
+            "peak_rss_kib": 145084.0,
+            "peak_rss_mib": 141.68359375,
+            "peak_rss_min_bytes": 148373504,
+            "peak_rss_max_bytes": 148729856,
+            "max_rss_kb": 145244.0,
+            "user_median_ms": 253.5655,
+            "sys_median_ms": 74.768,
+            "minor_faults_median": 4294,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 16,
+            "involuntary_csw_median": 12,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 907422638,
+            "cycles_median": 386289357,
+            "branch_misses_median": 1432524,
+            "ipc": 2.349074913808718,
+            "instructions_ratio": 0.9774625360404553
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.098997150076635,
+              "ci_lo": 0.7941300258570512,
+              "ci_hi": 1.5703641404033388,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": -0.04826320244001908,
+            "df": 17.852599276039,
+            "p_value": 0.9620423178931191,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs",
+            "NOISY: 1 run(s) beyond Q3 + 3\u00d7IQR (55.6% CV); results may not be reproducible"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 3,
+              "wall_ns": 62219291,
+              "peak_rss_bytes": 148574208,
+              "user_ns": 231318000,
+              "sys_ns": 78264000,
+              "minor_faults": 4295,
+              "major_faults": 0,
+              "voluntary_csw": 8,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907604773,
+                "cycles": 365261854,
+                "branch_misses": 1436566,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 8,
+              "wall_ns": 36942851,
+              "peak_rss_bytes": 148709376,
+              "user_ns": 125678000,
+              "sys_ns": 57785000,
+              "minor_faults": 4292,
+              "major_faults": 0,
+              "voluntary_csw": 15,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907382694,
+                "cycles": 346117564,
+                "branch_misses": 1398336,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 15,
+              "wall_ns": 78768456,
+              "peak_rss_bytes": 148701184,
+              "user_ns": 310895000,
+              "sys_ns": 151916000,
+              "minor_faults": 4294,
+              "major_faults": 0,
+              "voluntary_csw": 7,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907392360,
+                "cycles": 406962143,
+                "branch_misses": 1417006,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 20,
+              "wall_ns": 100889908,
+              "peak_rss_bytes": 148729856,
+              "user_ns": 437159000,
+              "sys_ns": 144621000,
+              "minor_faults": 4293,
+              "major_faults": 0,
+              "voluntary_csw": 2,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907679057,
+                "cycles": 382441203,
+                "branch_misses": 1441688,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 27,
+              "wall_ns": 70970952,
+              "peak_rss_bytes": 148541440,
+              "user_ns": 214509000,
+              "sys_ns": 160639000,
+              "minor_faults": 4295,
+              "major_faults": 0,
+              "voluntary_csw": 27,
+              "involuntary_csw": 17,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907869120,
+                "cycles": 390032276,
+                "branch_misses": 1446136,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 32,
+              "wall_ns": 49546304,
+              "peak_rss_bytes": 148373504,
+              "user_ns": 188025000,
+              "sys_ns": 37110000,
+              "minor_faults": 4296,
+              "major_faults": 0,
+              "voluntary_csw": 19,
+              "involuntary_csw": 25,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907422563,
+                "cycles": 408032929,
+                "branch_misses": 1403672,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 39,
+              "wall_ns": 65442920,
+              "peak_rss_bytes": 148672512,
+              "user_ns": 283595000,
+              "sys_ns": 66268000,
+              "minor_faults": 4292,
+              "major_faults": 0,
+              "voluntary_csw": 21,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907467876,
+                "cycles": 404698653,
+                "branch_misses": 1433918,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 44,
+              "wall_ns": 44295815,
+              "peak_rss_bytes": 148512768,
+              "user_ns": 142213000,
+              "sys_ns": 63523000,
+              "minor_faults": 4296,
+              "major_faults": 0,
+              "voluntary_csw": 22,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907409911,
+                "cycles": 346076700,
+                "branch_misses": 1409159,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 51,
+              "wall_ns": 63490609,
+              "peak_rss_bytes": 148529152,
+              "user_ns": 275813000,
+              "sys_ns": 71272000,
+              "minor_faults": 4295,
+              "major_faults": 0,
+              "voluntary_csw": 17,
+              "involuntary_csw": 14,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907395304,
+                "cycles": 382546439,
+                "branch_misses": 1431131,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 56,
+              "wall_ns": 183592418,
+              "peak_rss_bytes": 148557824,
+              "user_ns": 880853000,
+              "sys_ns": 287670000,
+              "minor_faults": 4293,
+              "major_faults": 0,
+              "voluntary_csw": 4,
+              "involuntary_csw": 34,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 907422713,
+                "cycles": 427633191,
+                "branch_misses": 1449191,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.062219291,
+            0.036942851,
+            0.078768456,
+            0.100889908,
+            0.070970952,
+            0.049546304,
+            0.06544292,
+            0.044295815,
+            0.063490609,
+            0.183592418
+          ]
+        },
+        {
+          "index": 4,
+          "name": "blood-rel",
+          "command": "./bin/blood_1brc ./data/measurements_10m.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/blood_1brc",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 319280,
+            "stripped_bytes": 319208,
+            "text_bytes": 267832,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.084895693,
+            "mad_s": 0.0159405305,
+            "ci95_low_s": 0.0641533735,
+            "ci95_high_s": 0.101176634,
+            "mean_s": 0.0829684687,
+            "stddev_s": 0.02338573079691132,
+            "min_s": 0.046526778,
+            "max_s": 0.12397993,
+            "iqr_s": 0.02698345025,
+            "p25_s": 0.070879809,
+            "p75_s": 0.09786325925,
+            "p95_s": 0.11439698829999999,
+            "cv_pct": 28.18628710802194,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 19363840,
+            "peak_rss_kib": 18910.0,
+            "peak_rss_mib": 18.466796875,
+            "peak_rss_min_bytes": 19255296,
+            "peak_rss_max_bytes": 19619840,
+            "max_rss_kb": 19160.0,
+            "user_median_ms": 248.423,
+            "sys_median_ms": 182.062,
+            "minor_faults_median": 4417,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 58,
+            "involuntary_csw_median": 22,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 948951676,
+            "cycles_median": 385451362,
+            "branch_misses_median": 1382940,
+            "ipc": 2.461923265950219,
+            "instructions_ratio": 0.9346857752954746
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.8702963222500819,
+              "ci_lo": 0.58812278350668,
+              "ci_hi": 1.2449065818066554,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": -0.5783700933416628,
+            "df": 14.871032135350436,
+            "p_value": 0.5716700128714979,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "NOISY: coefficient of variation is 28.2% (> 10%); rerun on a quieter host or add --runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 4,
+              "wall_ns": 85718270,
+              "peak_rss_bytes": 19337216,
+              "user_ns": 314330000,
+              "sys_ns": 211830000,
+              "minor_faults": 4416,
+              "major_faults": 0,
+              "voluntary_csw": 58,
+              "involuntary_csw": 26,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 949019866,
+                "cycles": 381342183,
+                "branch_misses": 1382788,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 7,
+              "wall_ns": 46526778,
+              "peak_rss_bytes": 19386368,
+              "user_ns": 136696000,
+              "sys_ns": 111431000,
+              "minor_faults": 4416,
+              "major_faults": 0,
+              "voluntary_csw": 84,
+              "involuntary_csw": 23,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948982644,
+                "cycles": 381396116,
+                "branch_misses": 1383093,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 16,
+              "wall_ns": 75632517,
+              "peak_rss_bytes": 19562496,
+              "user_ns": 230766000,
+              "sys_ns": 183006000,
+              "minor_faults": 4418,
+              "major_faults": 0,
+              "voluntary_csw": 59,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948870086,
+                "cycles": 369209365,
+                "branch_misses": 1386515,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 19,
+              "wall_ns": 123979930,
+              "peak_rss_bytes": 19341312,
+              "user_ns": 357964000,
+              "sys_ns": 226679000,
+              "minor_faults": 4421,
+              "major_faults": 0,
+              "voluntary_csw": 38,
+              "involuntary_csw": 21,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948953304,
+                "cycles": 373630755,
+                "branch_misses": 1399695,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 28,
+              "wall_ns": 101176634,
+              "peak_rss_bytes": 19501056,
+              "user_ns": 422542000,
+              "sys_ns": 198315000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 69,
+              "involuntary_csw": 28,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948872793,
+                "cycles": 398498232,
+                "branch_misses": 1370495,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 31,
+              "wall_ns": 52674230,
+              "peak_rss_bytes": 19308544,
+              "user_ns": 156157000,
+              "sys_ns": 76238000,
+              "minor_faults": 4416,
+              "major_faults": 0,
+              "voluntary_csw": 56,
+              "involuntary_csw": 26,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948947647,
+                "cycles": 392723045,
+                "branch_misses": 1382013,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 40,
+              "wall_ns": 84073116,
+              "peak_rss_bytes": 19619840,
+              "user_ns": 236733000,
+              "sys_ns": 274024000,
+              "minor_faults": 4418,
+              "major_faults": 0,
+              "voluntary_csw": 87,
+              "involuntary_csw": 34,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948965935,
+                "cycles": 431203316,
+                "branch_misses": 1377109,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 43,
+              "wall_ns": 69295573,
+              "peak_rss_bytes": 19517440,
+              "user_ns": 294140000,
+              "sys_ns": 150837000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 22,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948962323,
+                "cycles": 408905551,
+                "branch_misses": 1385775,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 52,
+              "wall_ns": 102684504,
+              "peak_rss_bytes": 19279872,
+              "user_ns": 228500000,
+              "sys_ns": 181118000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 34,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948950048,
+                "cycles": 376477487,
+                "branch_misses": 1363418,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 55,
+              "wall_ns": 87923135,
+              "peak_rss_bytes": 19255296,
+              "user_ns": 260113000,
+              "sys_ns": 165331000,
+              "minor_faults": 4416,
+              "major_faults": 0,
+              "voluntary_csw": 63,
+              "involuntary_csw": 15,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 948911450,
+                "cycles": 389506609,
+                "branch_misses": 1394248,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.08571827,
+            0.046526778,
+            0.075632517,
+            0.12397993,
+            0.101176634,
+            0.05267423,
+            0.084073116,
+            0.069295573,
+            0.102684504,
+            0.087923135
+          ]
+        },
+        {
+          "index": 5,
+          "name": "blood-thin",
+          "command": "./bin/blood_1brc_thin ./data/measurements_10m.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/blood_1brc_thin",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 371144,
+            "stripped_bytes": 371072,
+            "text_bytes": 324610,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.079502716,
+            "mad_s": 0.0164568675,
+            "ci95_low_s": 0.0662835735,
+            "ci95_high_s": 0.111396046,
+            "mean_s": 0.08668603659999999,
+            "stddev_s": 0.023919277576584772,
+            "min_s": 0.059428004,
+            "max_s": 0.12151544,
+            "iqr_s": 0.037588733,
+            "p25_s": 0.06931161425,
+            "p75_s": 0.10690034725,
+            "p95_s": 0.12134743880000001,
+            "cv_pct": 27.592999420375826,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 19472384,
+            "peak_rss_kib": 19016.0,
+            "peak_rss_mib": 18.5703125,
+            "peak_rss_min_bytes": 16203776,
+            "peak_rss_max_bytes": 19611648,
+            "max_rss_kb": 19152.0,
+            "user_median_ms": 244.47,
+            "sys_median_ms": 193.682,
+            "minor_faults_median": 4417,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 49,
+            "involuntary_csw_median": 19,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 966292186,
+            "cycles_median": 387326872,
+            "branch_misses_median": 1396066,
+            "ipc": 2.4947718731996473,
+            "instructions_ratio": 0.9179124553119381
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.822245734019948,
+              "ci_lo": 0.5293179979358603,
+              "ci_hi": 1.4132080559192262,
+              "reason": "Bimodal"
+            }
+          },
+          "welch": {
+            "t_stat": -0.8346972572274935,
+            "df": 15.072577403490776,
+            "p_value": 0.4169223781960678,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "NOISY: coefficient of variation is 27.6% (> 10%); rerun on a quieter host or add --runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 5,
+              "wall_ns": 60499516,
+              "peak_rss_bytes": 19480576,
+              "user_ns": 249596000,
+              "sys_ns": 101988000,
+              "minor_faults": 4418,
+              "major_faults": 0,
+              "voluntary_csw": 35,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966271790,
+                "cycles": 379857989,
+                "branch_misses": 1391813,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 6,
+              "wall_ns": 59428004,
+              "peak_rss_bytes": 19566592,
+              "user_ns": 176254000,
+              "sys_ns": 163843000,
+              "minor_faults": 4418,
+              "major_faults": 0,
+              "voluntary_csw": 58,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966351547,
+                "cycles": 385082264,
+                "branch_misses": 1416606,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 17,
+              "wall_ns": 121142104,
+              "peak_rss_bytes": 19505152,
+              "user_ns": 424206000,
+              "sys_ns": 336397000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 46,
+              "involuntary_csw": 28,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966300369,
+                "cycles": 393071061,
+                "branch_misses": 1422498,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 18,
+              "wall_ns": 111396046,
+              "peak_rss_bytes": 19611648,
+              "user_ns": 463430000,
+              "sys_ns": 274077000,
+              "minor_faults": 4419,
+              "major_faults": 0,
+              "voluntary_csw": 21,
+              "involuntary_csw": 15,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966313695,
+                "cycles": 388360392,
+                "branch_misses": 1395400,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 29,
+              "wall_ns": 72067631,
+              "peak_rss_bytes": 19456000,
+              "user_ns": 200582000,
+              "sys_ns": 150084000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 65,
+              "involuntary_csw": 25,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966309579,
+                "cycles": 396560944,
+                "branch_misses": 1400480,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 30,
+              "wall_ns": 68392942,
+              "peak_rss_bytes": 19607552,
+              "user_ns": 251161000,
+              "sys_ns": 181546000,
+              "minor_faults": 4419,
+              "major_faults": 0,
+              "voluntary_csw": 44,
+              "involuntary_csw": 28,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966301222,
+                "cycles": 383735557,
+                "branch_misses": 1394864,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 41,
+              "wall_ns": 93413251,
+              "peak_rss_bytes": 19374080,
+              "user_ns": 239344000,
+              "sys_ns": 205818000,
+              "minor_faults": 4414,
+              "major_faults": 0,
+              "voluntary_csw": 73,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966248333,
+                "cycles": 421441372,
+                "branch_misses": 1396732,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 42,
+              "wall_ns": 82029490,
+              "peak_rss_bytes": 16203776,
+              "user_ns": 238819000,
+              "sys_ns": 163785000,
+              "minor_faults": 3905,
+              "major_faults": 0,
+              "voluntary_csw": 52,
+              "involuntary_csw": 12,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966100834,
+                "cycles": 386293353,
+                "branch_misses": 1378195,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 53,
+              "wall_ns": 76975942,
+              "peak_rss_bytes": 19464192,
+              "user_ns": 190801000,
+              "sys_ns": 223432000,
+              "minor_faults": 4417,
+              "major_faults": 0,
+              "voluntary_csw": 56,
+              "involuntary_csw": 30,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966284003,
+                "cycles": 404286511,
+                "branch_misses": 1387939,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 54,
+              "wall_ns": 121515440,
+              "peak_rss_bytes": 19456000,
+              "user_ns": 373886000,
+              "sys_ns": 368137000,
+              "minor_faults": 4415,
+              "major_faults": 0,
+              "voluntary_csw": 30,
+              "involuntary_csw": 22,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 966248650,
+                "cycles": 359329528,
+                "branch_misses": 1396736,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.060499516,
+            0.059428004,
+            0.121142104,
+            0.111396046,
+            0.072067631,
+            0.068392942,
+            0.093413251,
+            0.08202949,
+            0.076975942,
+            0.12151544
+          ]
+        }
+      ],
+      "comparison": null,
+      "notes": []
+    },
+    "10m_1t_abba": {
+      "schema": "bbench.v1",
+      "version": "bbench 0.1.0",
+      "host": {
+        "os": "Linux",
+        "kernel": "6.12.115",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9554P 64-Core Processor",
+        "cores": 1,
+        "load_1m": 0.41162109375
+      },
+      "config": {
+        "warmup": 3,
+        "runs": 10,
+        "order": "ABBA",
+        "seed": null,
+        "shell": "none",
+        "verify": true,
+        "verify_sort": false,
+        "ignore_failure": false,
+        "cwd": null,
+        "stdin_file": null,
+        "hw": true,
+        "max_load": 0.5,
+        "locked": true
+      },
+      "parity_checked": true,
+      "parity_ok": true,
+      "results": [
+        {
+          "index": 0,
+          "name": "rust-rel",
+          "command": "./bin/rust_1brc ./data/measurements_10m.txt",
+          "is_baseline": true,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "BASELINE",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/rust_1brc",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 4591784,
+            "stripped_bytes": 412732,
+            "text_bytes": 296523,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libgcc_s.so.1",
+              "libc.so.6",
+              "ld-linux-x86-64.so.2"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.1268750255,
+            "mad_s": 0.0068576725,
+            "ci95_low_s": 0.120118684,
+            "ci95_high_s": 0.144179487,
+            "mean_s": 0.1334495563,
+            "stddev_s": 0.01838904773786657,
+            "min_s": 0.118922066,
+            "max_s": 0.178932145,
+            "iqr_s": 0.0188837625,
+            "p25_s": 0.12147422,
+            "p75_s": 0.1403579825,
+            "p95_s": 0.16332194469999997,
+            "cv_pct": 13.779774356482118,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 141217792,
+            "peak_rss_kib": 137908.0,
+            "peak_rss_mib": 134.67578125,
+            "peak_rss_min_bytes": 141135872,
+            "peak_rss_max_bytes": 141307904,
+            "max_rss_kb": 137996.0,
+            "user_median_ms": 101.7215,
+            "sys_median_ms": 25.7485,
+            "minor_faults_median": 2452,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 1,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 905740107,
+            "cycles_median": 348346784,
+            "branch_misses_median": 1330371,
+            "ipc": 2.600110431907992,
+            "instructions_ratio": null
+          },
+          "speedup": null,
+          "welch": null,
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs",
+            "NOISY: coefficient of variation is 13.8% (> 10%); rerun on a quieter host or add --runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 0,
+              "wall_ns": 120118684,
+              "peak_rss_bytes": 141295616,
+              "user_ns": 103896000,
+              "sys_ns": 15952000,
+              "minor_faults": 2454,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905740162,
+                "cycles": 347534330,
+                "branch_misses": 1323419,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 7,
+              "wall_ns": 119916022,
+              "peak_rss_bytes": 141307904,
+              "user_ns": 95658000,
+              "sys_ns": 23880000,
+              "minor_faults": 2452,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905739722,
+                "cycles": 343017022,
+                "branch_misses": 1318195,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 8,
+              "wall_ns": 118922066,
+              "peak_rss_bytes": 141242368,
+              "user_ns": 102166000,
+              "sys_ns": 16356000,
+              "minor_faults": 2452,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905740122,
+                "cycles": 341497440,
+                "branch_misses": 1309236,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 15,
+              "wall_ns": 128893469,
+              "peak_rss_bytes": 141213696,
+              "user_ns": 99392000,
+              "sys_ns": 29183000,
+              "minor_faults": 2452,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905740401,
+                "cycles": 352941844,
+                "branch_misses": 1328885,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 16,
+              "wall_ns": 126023395,
+              "peak_rss_bytes": 141135872,
+              "user_ns": 101277000,
+              "sys_ns": 24487000,
+              "minor_faults": 2450,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905740450,
+                "cycles": 362465296,
+                "branch_misses": 1331857,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 23,
+              "wall_ns": 178932145,
+              "peak_rss_bytes": 141197312,
+              "user_ns": 152155000,
+              "sys_ns": 26470000,
+              "minor_faults": 2453,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905740021,
+                "cycles": 355210849,
+                "branch_misses": 1344036,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 24,
+              "wall_ns": 144179487,
+              "peak_rss_bytes": 141201408,
+              "user_ns": 112408000,
+              "sys_ns": 31467000,
+              "minor_faults": 2451,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905740900,
+                "cycles": 367553963,
+                "branch_misses": 1366037,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 31,
+              "wall_ns": 125540828,
+              "peak_rss_bytes": 141221888,
+              "user_ns": 100196000,
+              "sys_ns": 25027000,
+              "minor_faults": 2452,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905739750,
+                "cycles": 343021349,
+                "branch_misses": 1332062,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 32,
+              "wall_ns": 127726656,
+              "peak_rss_bytes": 141168640,
+              "user_ns": 98828000,
+              "sys_ns": 28634000,
+              "minor_faults": 2453,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905739913,
+                "cycles": 342323634,
+                "branch_misses": 1327146,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 39,
+              "wall_ns": 144242811,
+              "peak_rss_bytes": 141307904,
+              "user_ns": 117305000,
+              "sys_ns": 26685000,
+              "minor_faults": 2453,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 905740092,
+                "cycles": 349159238,
+                "branch_misses": 1393141,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.120118684,
+            0.119916022,
+            0.118922066,
+            0.128893469,
+            0.126023395,
+            0.178932145,
+            0.144179487,
+            0.125540828,
+            0.127726656,
+            0.144242811
+          ]
+        },
+        {
+          "index": 1,
+          "name": "rust-thin",
+          "command": "./bin/rust_1brc_thin ./data/measurements_10m.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/rust_1brc_thin",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 2436008,
+            "stripped_bytes": 382538,
+            "text_bytes": 286205,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libgcc_s.so.1",
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.125846277,
+            "mad_s": 0.005281907,
+            "ci95_low_s": 0.120851842,
+            "ci95_high_s": 0.1398182185,
+            "mean_s": 0.1303295291,
+            "stddev_s": 0.010047050345410124,
+            "min_s": 0.12030545,
+            "max_s": 0.147929308,
+            "iqr_s": 0.0157449105,
+            "p25_s": 0.1217669365,
+            "p75_s": 0.137511847,
+            "p95_s": 0.14536084794999998,
+            "cv_pct": 7.708959293255149,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 141150208,
+            "peak_rss_kib": 137842.0,
+            "peak_rss_mib": 134.611328125,
+            "peak_rss_min_bytes": 141041664,
+            "peak_rss_max_bytes": 141258752,
+            "max_rss_kb": 137948.0,
+            "user_median_ms": 101.244,
+            "sys_median_ms": 27.2435,
+            "minor_faults_median": 2449,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 2,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 906076193,
+            "cycles_median": 350835927,
+            "branch_misses_median": 1321492,
+            "ipc": 2.582620887056416,
+            "instructions_ratio": 0.9996290753442189
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0030350876599894,
+              "ci_lo": 0.9835711074365125,
+              "ci_hi": 1.0335016843574474,
+              "reason": "OverlappingCi"
+            }
+          },
+          "welch": {
+            "t_stat": 0.47084342974966814,
+            "df": 13.933557335689999,
+            "p_value": 0.6450388480311191,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 1,
+              "wall_ns": 120851842,
+              "peak_rss_bytes": 141099008,
+              "user_ns": 92410000,
+              "sys_ns": 28119000,
+              "minor_faults": 2448,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906076457,
+                "cycles": 350745914,
+                "branch_misses": 1310503,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 6,
+              "wall_ns": 120823290,
+              "peak_rss_bytes": 141090816,
+              "user_ns": 97190000,
+              "sys_ns": 23290000,
+              "minor_faults": 2449,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906076003,
+                "cycles": 347804174,
+                "branch_misses": 1311690,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 9,
+              "wall_ns": 120305450,
+              "peak_rss_bytes": 141213696,
+              "user_ns": 88059000,
+              "sys_ns": 31990000,
+              "minor_faults": 2452,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906076141,
+                "cycles": 344618646,
+                "branch_misses": 1298606,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 14,
+              "wall_ns": 126261509,
+              "peak_rss_bytes": 141258752,
+              "user_ns": 98440000,
+              "sys_ns": 27571000,
+              "minor_faults": 2449,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906076393,
+                "cycles": 368888088,
+                "branch_misses": 1309490,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 17,
+              "wall_ns": 124512220,
+              "peak_rss_bytes": 141090816,
+              "user_ns": 104048000,
+              "sys_ns": 20207000,
+              "minor_faults": 2449,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906076245,
+                "cycles": 359041604,
+                "branch_misses": 1323448,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 22,
+              "wall_ns": 142221619,
+              "peak_rss_bytes": 141209600,
+              "user_ns": 114705000,
+              "sys_ns": 26758000,
+              "minor_faults": 2451,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906075803,
+                "cycles": 356486671,
+                "branch_misses": 1319537,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 25,
+              "wall_ns": 147929308,
+              "peak_rss_bytes": 141172736,
+              "user_ns": 125966000,
+              "sys_ns": 21632000,
+              "minor_faults": 2448,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906076403,
+                "cycles": 361704756,
+                "branch_misses": 1331383,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 30,
+              "wall_ns": 137414818,
+              "peak_rss_bytes": 141041664,
+              "user_ns": 104907000,
+              "sys_ns": 32186000,
+              "minor_faults": 2448,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906075805,
+                "cycles": 344192780,
+                "branch_misses": 1326439,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 33,
+              "wall_ns": 125431045,
+              "peak_rss_bytes": 141135872,
+              "user_ns": 98271000,
+              "sys_ns": 26916000,
+              "minor_faults": 2449,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906075861,
+                "cycles": 337821477,
+                "branch_misses": 1350041,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 38,
+              "wall_ns": 137544190,
+              "peak_rss_bytes": 141164544,
+              "user_ns": 108275000,
+              "sys_ns": 28895000,
+              "minor_faults": 2449,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 906076590,
+                "cycles": 350925940,
+                "branch_misses": 1387093,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.120851842,
+            0.12082329,
+            0.12030545,
+            0.126261509,
+            0.12451222,
+            0.142221619,
+            0.147929308,
+            0.137414818,
+            0.125431045,
+            0.13754419
+          ]
+        },
+        {
+          "index": 2,
+          "name": "blood-rel",
+          "command": "./bin/blood_1brc ./data/measurements_10m.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/blood_1brc",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 319280,
+            "stripped_bytes": 319208,
+            "text_bytes": 267832,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.147948126,
+            "mad_s": 0.003339511,
+            "ci95_low_s": 0.144650868,
+            "ci95_high_s": 0.155447502,
+            "mean_s": 0.15292909940000002,
+            "stddev_s": 0.014724245620112196,
+            "min_s": 0.142657306,
+            "max_s": 0.192246183,
+            "iqr_s": 0.0065335535,
+            "p25_s": 0.14507704075,
+            "p75_s": 0.15161059425,
+            "p95_s": 0.17797075379999996,
+            "cv_pct": 9.628151658435906,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 3915776,
+            "peak_rss_kib": 3824.0,
+            "peak_rss_mib": 3.734375,
+            "peak_rss_min_bytes": 3915776,
+            "peak_rss_max_bytes": 3915776,
+            "max_rss_kb": 3824.0,
+            "user_median_ms": 100.974,
+            "sys_median_ms": 51.1385,
+            "minor_faults_median": 620,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 1,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 947299268,
+            "cycles_median": 349853885,
+            "branch_misses_median": 1294590,
+            "ipc": 2.707699724414951,
+            "instructions_ratio": 0.9561287943484402
+          },
+          "speedup": {
+            "Slower": {
+              "ratio": 0.8413604428768313,
+              "ci_lo": 0.8184493970751825,
+              "ci_hi": 0.922239517386163
+            }
+          },
+          "welch": {
+            "t_stat": -2.6148557471854907,
+            "df": 17.178573360372578,
+            "p_value": 0.018006909923018028,
+            "significant": true,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs",
+            "NOISY: 1 run(s) beyond Q3 + 3\u00d7IQR (9.6% CV); results may not be reproducible"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 2,
+              "wall_ns": 144650868,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 84385000,
+              "sys_ns": 60013000,
+              "minor_faults": 620,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299240,
+                "cycles": 348250902,
+                "branch_misses": 1320014,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 5,
+              "wall_ns": 149283299,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 99147000,
+              "sys_ns": 49726000,
+              "minor_faults": 620,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299243,
+                "cycles": 345715945,
+                "branch_misses": 1303487,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 10,
+              "wall_ns": 142657306,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 102801000,
+              "sys_ns": 39497000,
+              "minor_faults": 619,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299231,
+                "cycles": 342153264,
+                "branch_misses": 1322814,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 13,
+              "wall_ns": 152023460,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 107074000,
+              "sys_ns": 44569000,
+              "minor_faults": 619,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299359,
+                "cycles": 351456868,
+                "branch_misses": 1282939,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 18,
+              "wall_ns": 146355559,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 94880000,
+              "sys_ns": 51232000,
+              "minor_faults": 620,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299303,
+                "cycles": 355277394,
+                "branch_misses": 1286159,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 21,
+              "wall_ns": 160523007,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 105623000,
+              "sys_ns": 51045000,
+              "minor_faults": 620,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299312,
+                "cycles": 364661309,
+                "branch_misses": 1292852,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 26,
+              "wall_ns": 146612953,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 109925000,
+              "sys_ns": 36438000,
+              "minor_faults": 619,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299248,
+                "cycles": 358212830,
+                "branch_misses": 1280163,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 29,
+              "wall_ns": 150371997,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 84395000,
+              "sys_ns": 65638000,
+              "minor_faults": 619,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299289,
+                "cycles": 347666766,
+                "branch_misses": 1292695,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 34,
+              "wall_ns": 144566362,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 88041000,
+              "sys_ns": 56278000,
+              "minor_faults": 623,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299247,
+                "cycles": 344518991,
+                "branch_misses": 1296328,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 37,
+              "wall_ns": 192246183,
+              "peak_rss_bytes": 3915776,
+              "user_ns": 116721000,
+              "sys_ns": 75269000,
+              "minor_faults": 622,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 947299687,
+                "cycles": 351986950,
+                "branch_misses": 1334803,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.144650868,
+            0.149283299,
+            0.142657306,
+            0.15202346,
+            0.146355559,
+            0.160523007,
+            0.146612953,
+            0.150371997,
+            0.144566362,
+            0.192246183
+          ]
+        },
+        {
+          "index": 3,
+          "name": "blood-thin",
+          "command": "./bin/blood_1brc_thin ./data/measurements_10m.txt",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 10645,
+            "stdout_blake3": "35e2caf75cd84740de0fe10cceba7f6bc3907246ef1deaced544494301f71bf1",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./bin/blood_1brc_thin",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 371144,
+            "stripped_bytes": 371072,
+            "text_bytes": 324610,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.1472675795,
+            "mad_s": 0.004519453,
+            "ci95_low_s": 0.143387201,
+            "ci95_high_s": 0.153595304,
+            "mean_s": 0.1488948141,
+            "stddev_s": 0.007812449675277523,
+            "min_s": 0.138582724,
+            "max_s": 0.16525121,
+            "iqr_s": 0.00892696775,
+            "p25_s": 0.14381998125,
+            "p75_s": 0.152746949,
+            "p95_s": 0.16116344375,
+            "cv_pct": 5.246958883356786,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 3952640,
+            "peak_rss_kib": 3860.0,
+            "peak_rss_mib": 3.76953125,
+            "peak_rss_min_bytes": 3952640,
+            "peak_rss_max_bytes": 3952640,
+            "max_rss_kb": 3860.0,
+            "user_median_ms": 97.597,
+            "sys_median_ms": 50.3965,
+            "minor_faults_median": 620,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 1,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 964913227,
+            "cycles_median": 347497141,
+            "branch_misses_median": 1311942,
+            "ipc": 2.7767515560653204,
+            "instructions_ratio": 0.9386751903236166
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 0.8436016041920857,
+              "ci_lo": 0.8091383245944606,
+              "ci_hi": 0.951669985252014,
+              "reason": "Noisy"
+            }
+          },
+          "welch": {
+            "t_stat": -2.4445816530590836,
+            "df": 12.14634263457689,
+            "p_value": 0.030679696348847787,
+            "significant": true,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 3,
+              "wall_ns": 148452595,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 90934000,
+              "sys_ns": 57264000,
+              "minor_faults": 620,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913261,
+                "cycles": 347258712,
+                "branch_misses": 1305022,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 4,
+              "wall_ns": 143387201,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 91493000,
+              "sys_ns": 51648000,
+              "minor_faults": 621,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913219,
+                "cycles": 347785133,
+                "branch_misses": 1340056,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 11,
+              "wall_ns": 142109052,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 90705000,
+              "sys_ns": 51156000,
+              "minor_faults": 618,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913214,
+                "cycles": 343190594,
+                "branch_misses": 1323840,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 12,
+              "wall_ns": 165251210,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 115365000,
+              "sys_ns": 49637000,
+              "minor_faults": 618,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913341,
+                "cycles": 347735571,
+                "branch_misses": 1317869,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 19,
+              "wall_ns": 138582724,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 94782000,
+              "sys_ns": 43556000,
+              "minor_faults": 619,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913211,
+                "cycles": 332214563,
+                "branch_misses": 1292739,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 20,
+              "wall_ns": 146082564,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 105267000,
+              "sys_ns": 40569000,
+              "minor_faults": 622,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913227,
+                "cycles": 355693058,
+                "branch_misses": 1319700,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 27,
+              "wall_ns": 153595304,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 106837000,
+              "sys_ns": 46468000,
+              "minor_faults": 620,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913231,
+                "cycles": 345227059,
+                "branch_misses": 1336768,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 28,
+              "wall_ns": 156167285,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 100412000,
+              "sys_ns": 55364000,
+              "minor_faults": 621,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913244,
+                "cycles": 343895105,
+                "branch_misses": 1306016,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 35,
+              "wall_ns": 150201884,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 103067000,
+              "sys_ns": 46637000,
+              "minor_faults": 621,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913227,
+                "cycles": 359467604,
+                "branch_misses": 1297306,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 36,
+              "wall_ns": 145118322,
+              "peak_rss_bytes": 3952640,
+              "user_ns": 86135000,
+              "sys_ns": 58554000,
+              "minor_faults": 620,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 964913220,
+                "cycles": 356412379,
+                "branch_misses": 1303151,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.148452595,
+            0.143387201,
+            0.142109052,
+            0.16525121,
+            0.138582724,
+            0.146082564,
+            0.153595304,
+            0.156167285,
+            0.150201884,
+            0.145118322
+          ]
+        }
+      ],
+      "comparison": null,
+      "notes": []
+    }
+  }
+}

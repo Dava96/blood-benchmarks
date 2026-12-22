@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package bench.telemetry;
+
+option go_package = "proto-bench/pb";
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_DEBUG = 1;
+  SEVERITY_INFO = 2;
+  SEVERITY_WARN = 3;
+  SEVERITY_ERROR = 4;
+  SEVERITY_FATAL = 5;
+}
+
+message Source {
+  string service = 1;
+  string host = 2;
+  int32 pid = 3;
+  uint32 port = 4;
+  string region = 5;
+}
+
+message KeyValue {
+  string key = 1;
+  string value = 2;
+  int64 num_value = 3;
+  bool is_sensitive = 4;
+}
+
+message LogRecord {
+  uint64 seq_id = 1;
+  uint64 timestamp_ns = 2;
+  sint64 clock_delta_ns = 3;
+  fixed64 trace_id_hi = 4;
+  fixed64 trace_id_lo = 5;
+  fixed32 flags = 6;
+  Severity severity = 7;
+  int32 status_code = 8;
+  bool sampled = 9;
+  string logger = 10;
+  string message = 11;
+  bytes payload = 12;
+  repeated int32 buckets = 13;
+  repeated double metrics = 14;
+  Source source = 15;
+  repeated KeyValue attrs = 16;
+  repeated string tags = 17;
+}
+
+message LogBatch {
+  uint64 batch_id = 1;
+  string collector = 2;
+  repeated LogRecord records = 3;
+}

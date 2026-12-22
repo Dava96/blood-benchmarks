@@ -1,0 +1,508 @@
+/// Content stream text extractor (`BT`/`ET`, `Tj`/`TJ`/`'`/`"`, `Td`/`TD`/`T*`/`Tm`).
+///
+/// Emits content-stream-order text with `\n` line breaks and `\x0c` (form-feed) page
+/// terminators, matching `pdftotext -raw` for 7-bit ASCII single-byte fonts.
+/// Bytes `>= 0x80` are emitted verbatim (not transcoded to UTF-8), and Form XObject
+/// (`Do`) text is not extracted.
+namespace bpdf
+
+@derive(Copy, Eq, Show)
+enum StrKind {
+    LitRaw,
+    LitEsc,
+    Hex,
+}
+
+@derive(Copy, Eq, Show)
+enum ContentOp {
+    Num(f64),
+    Str { kind: StrKind, start: u64, end: u64 },
+    Array { start: u64, len: u64 },
+    Other,
+}
+
+@derive(Copy, Eq, Show)
+enum TjItem {
+    Str { kind: StrKind, start: u64, end: u64 },
+    Kern(f64),
+}
+
+@derive(Copy)
+struct TextState {
+    in_text: bool,
+    has_on_line: bool,
+    has_tm: bool,
+    tm_y: f64,
+}
+
+fn resolve_obj_with_num(data: [u8], mut doc: PdfDoc, id: ObjId) -> (u32, ObjId) fails { PdfError } {
+    let cur = id
+    let last_num: u32 = 0
+    for _ in 0..MAX_DEPTH {
+        match arena_get(doc.arena, cur) {
+            .Ref { num, .. } => {
+                last_num = num
+                cur = get_obj(data, mut doc, num)?
+            },
+            _ => return (last_num, cur),
+        }
+    }
+    fail .DepthLimitExceeded
+}
+
+fn ensure_zeroed_u64(mut v: Vec<u64>, want: u64) {
+    if v.len() >= want { return }
+    v.reserve(want - v.len())
+    while v.len() < want {
+        v.push(0)
+    }
+}
+
+fn ensure_zeroed_u32(mut v: Vec<u32>, want: u64) {
+    if v.len() >= want { return }
+    v.reserve(want - v.len())
+    while v.len() < want {
+        v.push(0)
+    }
+}
+
+@inline
+fn check_out_budget(out_len: u64, add: u64, max_out: u64) fails { PdfError } {
+    if add > max_out || out_len > max_out - add {
+        fail .LimitExceeded { what: "extracted text size" }
+    }
+}
+
+pub fn extract_all_text(
+    data: [u8],
+    mut doc: PdfDoc,
+    pages: [PageInfo],
+    mut out: std.bytes.Bytes,
+) fails { PdfError } {
+    extract_all_text_with_limits(data, mut doc, pages, mut out, MAX_DOC_TEXT_DECODE, MAX_DOC_TEXT_OUTPUT)?
+}
+
+pub fn extract_all_text_with_limits(
+    data: [u8],
+    mut doc: PdfDoc,
+    pages: [PageInfo],
+    mut out: std.bytes.Bytes,
+    max_decode: u64,
+    max_out: u64,
+) fails { PdfError } {
+    check_out_budget(out.len(), 0, max_out)?
+    let remaining = max_decode
+    let ops: Vec<ContentOp> = Vec.with_capacity(16)
+    let tj: Vec<TjItem> = Vec.with_capacity(32)
+    let combined = std.bytes.Bytes.new()
+    let last_obj: u32 = 0
+    let last_decoded: Vec<u8> = []
+    let decoded_lens: Vec<u64> = []
+    let arr_counts: Vec<u32> = []
+    let arr_items: Vec<(u32, ObjId)> = []
+
+    for i in 0..pages.len() {
+        let p = pages[i]
+        let pid = get_obj(data, mut doc, p.obj_num)?
+        let os = doc.objstm_pool.view_of()
+        if dict_get(data, doc.arena, os, pid, "Contents") is .Some(cid) {
+            let (cnum, resolved) = resolve_obj_with_num(data, mut doc, cid)?
+            match arena_get(doc.arena, resolved) {
+                .Stream { dict, data_src: .Main, data_start, data_len } => {
+                    if cnum != 0 && cnum == last_obj {
+                        let slen = last_decoded.len()
+                        if slen > remaining {
+                            fail .LimitExceeded { what: "cumulative decoded text stream size" }
+                        }
+                        remaining -= slen
+                        extract_stream_text(last_decoded.view_of(), mut out, mut ops, mut tj, max_out)?
+                    } else {
+                        let cidx = cnum.to_u64()
+                        if cnum != 0 && cidx < decoded_lens.len() && decoded_lens[cidx] != 0 {
+                            let known = decoded_lens[cidx] - 1
+                            if known > remaining {
+                                fail .LimitExceeded { what: "cumulative decoded text stream size" }
+                            }
+                        }
+                        let stream_lim = std.num.min<u64>(MAX_STREAM_DECODE, remaining)
+                        let raw = data[data_start..(data_start + data_len)]
+                        let decoded = decode_stream_with_dict(data, doc.arena, doc.objstm_pool.view_of(), dict, raw, stream_lim)?
+                        let slen = decoded.len()
+                        if slen > remaining {
+                            fail .LimitExceeded { what: "cumulative decoded text stream size" }
+                        }
+                        remaining -= slen
+                        if cnum != 0 && cidx < decoded_lens.len() {
+                            decoded_lens[cidx] = slen + 1
+                        }
+                        extract_stream_text(decoded.view_of(), mut out, mut ops, mut tj, max_out)?
+                        if cnum != 0 {
+                            last_obj = cnum
+                            last_decoded = decoded
+                        }
+                    }
+                },
+                .Array { start, len } => {
+                    let s = start.to_u64()
+                    let n = len.to_u64()
+                    if n > 0 {
+                        let multi = n > 1
+                        if multi {
+                            let n_xref = doc.xref.len()
+                            ensure_zeroed_u64(mut decoded_lens, n_xref)
+                            ensure_zeroed_u32(mut arr_counts, n_xref)
+                        }
+                        arr_items.clear()
+                        for k in 0..n {
+                            let item = doc.arena.items[s + k]
+                            let (rnum, ri) = resolve_obj_with_num(data, mut doc, item)?
+                            if arena_get(doc.arena, ri) is .Stream { data_src: .Main, .. } {
+                                arr_items.push((rnum, ri))
+                                if multi && rnum != 0 {
+                                    let ridx = rnum.to_u64()
+                                    if ridx < arr_counts.len() {
+                                        arr_counts[ridx] += 1
+                                    }
+                                }
+                            }
+                        }
+                        let m = arr_items.len()
+                        if m > 1 {
+                            let seps = m - 1
+                            if seps > remaining {
+                                fail .LimitExceeded { what: "cumulative decoded text stream size" }
+                            }
+                            remaining -= seps
+                        }
+                        combined.clear()
+                        for k in 0..m {
+                            let (rnum, ri) = arr_items[k]
+                            let .Stream { dict, data_src: .Main, data_start, data_len } = arena_get(doc.arena, ri) else {
+                                continue
+                            }
+                            let ridx = rnum.to_u64()
+                            let tracked = multi && rnum != 0 && ridx < arr_counts.len()
+                            let cnt: u64 = if tracked { arr_counts[ridx].to_u64() } else { 1 }
+                            if rnum != 0 && rnum == last_obj {
+                                let slen = last_decoded.len()
+                                if cnt > 0 {
+                                    if slen > remaining / cnt {
+                                        fail .LimitExceeded { what: "cumulative decoded text stream size" }
+                                    }
+                                    remaining -= slen * cnt
+                                    if tracked { arr_counts[ridx] = 0 }
+                                }
+                                combined.push_bytes(last_decoded.view_of())
+                            } else {
+                                let has_known = rnum != 0 && ridx < decoded_lens.len() && decoded_lens[ridx] != 0
+                                let per_lim: u64 = if cnt > 0 {
+                                    let budget_each = remaining / cnt
+                                    if has_known && decoded_lens[ridx] - 1 > budget_each {
+                                        fail .LimitExceeded { what: "cumulative decoded text stream size" }
+                                    }
+                                    std.num.min<u64>(MAX_STREAM_DECODE, budget_each)
+                                } else if has_known {
+                                    std.num.min<u64>(MAX_STREAM_DECODE, decoded_lens[ridx] - 1)
+                                } else {
+                                    MAX_STREAM_DECODE
+                                }
+                                let raw = data[data_start..(data_start + data_len)]
+                                let decoded = decode_stream_with_dict(data, doc.arena, doc.objstm_pool.view_of(), dict, raw, per_lim)?
+                                let slen = decoded.len()
+                                if rnum != 0 && ridx < decoded_lens.len() {
+                                    decoded_lens[ridx] = slen + 1
+                                }
+                                if cnt > 0 {
+                                    if slen > remaining / cnt {
+                                        fail .LimitExceeded { what: "cumulative decoded text stream size" }
+                                    }
+                                    remaining -= slen * cnt
+                                    if tracked { arr_counts[ridx] = 0 }
+                                }
+                                combined.push_bytes(decoded.view_of())
+                                if rnum != 0 {
+                                    last_obj = rnum
+                                    last_decoded = decoded
+                                }
+                            }
+                            if k + 1 < m {
+                                combined.push_byte(' ')
+                            }
+                        }
+                        if !combined.is_empty() {
+                            extract_stream_text(combined.view_of(), mut out, mut ops, mut tj, max_out)?
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        check_out_budget(out.len(), 1, max_out)?
+        out.push_byte(12)
+    }
+}
+
+pub fn extract_stream_text(
+    stream: [u8],
+    mut out: std.bytes.Bytes,
+    mut ops: Vec<ContentOp>,
+    mut tj: Vec<TjItem>,
+    max_out: u64,
+) fails { PdfError } {
+    ops.clear()
+    tj.clear()
+    let lex = Lexer.new(0, stream.len())
+    let st = TextState { in_text: false, has_on_line: false, has_tm: false, tm_y: 0.0 }
+    let arr_depth: u64 = 0
+    let arr_start: u64 = 0
+    let dict_depth: u64 = 0
+    while true {
+        let tok = next_token(stream, mut lex)?
+        match tok.kind {
+            .Eof => break,
+            .LDict => {
+                dict_depth += 1
+                if dict_depth > MAX_DEPTH { fail .DepthLimitExceeded }
+            },
+            .RDict => {
+                if dict_depth > 0 { dict_depth -= 1 }
+            },
+            .LBracket => {
+                arr_depth += 1
+                if arr_depth > MAX_DEPTH { fail .DepthLimitExceeded }
+                if dict_depth == 0 && arr_depth == 1 {
+                    arr_start = tj.len()
+                }
+            },
+            .RBracket => {
+                if arr_depth == 0 {
+                    fail .Syntax { at: tok.tok_start, msg: "unmatched ']' in content stream" }
+                }
+                if dict_depth == 0 && arr_depth == 1 && st.in_text {
+                    ops.push(.Array { start: arr_start, len: tj.len() - arr_start })
+                }
+                arr_depth -= 1
+            },
+            .Int(v) => {
+                if dict_depth == 0 && st.in_text {
+                    if arr_depth == 1 {
+                        tj.push(.Kern(v.to_f64()))
+                    } else if arr_depth == 0 {
+                        ops.push(.Num(v.to_f64()))
+                    }
+                }
+            },
+            .Real => {
+                if dict_depth == 0 && st.in_text {
+                    if arr_depth == 1 {
+                        tj.push(.Kern(parse_pdf_real(stream, tok.start, tok.end)))
+                    } else if arr_depth == 0 {
+                        ops.push(.Num(parse_pdf_real(stream, tok.start, tok.end)))
+                    }
+                }
+            },
+            .LitStr { needs_decode } => {
+                if dict_depth == 0 && st.in_text {
+                    let kind: StrKind = if needs_decode { .LitEsc } else { .LitRaw }
+                    if arr_depth == 1 {
+                        tj.push(.Str { kind, start: tok.start, end: tok.end })
+                    } else if arr_depth == 0 {
+                        ops.push(.Str { kind, start: tok.start, end: tok.end })
+                    }
+                }
+            },
+            .HexStr => {
+                if dict_depth == 0 && st.in_text {
+                    if arr_depth == 1 {
+                        tj.push(.Str { kind: .Hex, start: tok.start, end: tok.end })
+                    } else if arr_depth == 0 {
+                        ops.push(.Str { kind: .Hex, start: tok.start, end: tok.end })
+                    }
+                }
+            },
+            .Name { .. } => {
+                if dict_depth == 0 && arr_depth == 0 && st.in_text {
+                    ops.push(.Other)
+                }
+            },
+            .Kw => {
+                if dict_depth > 0 || arr_depth > 0 { continue }
+                let n = tok.end - tok.start
+                if n == 2 && stream[tok.start] == 'B' && stream[tok.start + 1] == 'I' {
+                    skip_inline_image(stream, mut lex)?
+                    ops.clear()
+                    tj.clear()
+                    continue
+                }
+                if !st.in_text {
+                    if n == 2 && stream[tok.start] == 'B' && stream[tok.start + 1] == 'T' {
+                        st.in_text = true
+                        st.has_on_line = false
+                        st.has_tm = false
+                        st.tm_y = 0.0
+                    }
+                    continue
+                }
+                dispatch_text_op(stream, tok.start, n, ops.view_of(), tj.view_of(), mut st, mut out, max_out)?
+                if out.len() > max_out {
+                    fail .LimitExceeded { what: "extracted text size" }
+                }
+                ops.clear()
+                tj.clear()
+            },
+        }
+    }
+    if st.has_on_line {
+        check_out_budget(out.len(), 1, max_out)?
+        out.push_byte('\n')
+    }
+}
+
+@inline
+fn f64_abs(x: f64) -> f64 {
+    if x < 0.0 { 0.0 - x } else { x }
+}
+
+@inline
+fn emit_str_slice(stream: [u8], kind: StrKind, start: u64, end: u64, mut out: std.bytes.Bytes, max_out: u64) fails { PdfError } {
+    match kind {
+        .LitRaw => {
+            check_out_budget(out.len(), end - start, max_out)?
+            out.push_bytes(stream[start..end])
+        },
+        .LitEsc => {
+            decode_lit_str_into(stream, start, end, mut out)?
+            if out.len() > max_out {
+                fail .LimitExceeded { what: "extracted text size" }
+            }
+        },
+        .Hex => {
+            decode_hex_str_into(stream, start, end, mut out)?
+            if out.len() > max_out {
+                fail .LimitExceeded { what: "extracted text size" }
+            }
+        },
+    }
+}
+
+@inline
+fn dispatch_text_op(
+    stream: [u8],
+    at: u64,
+    n: u64,
+    ops: [ContentOp],
+    tj: [TjItem],
+    mut st: TextState,
+    mut out: std.bytes.Bytes,
+    max_out: u64,
+) fails { PdfError } {
+    let c0 = stream[at]
+    if n == 1 {
+        if c0 == '\'' {
+            if st.has_on_line { out.push_byte('\n') }
+            if ops.len() >= 1 {
+                if ops[ops.len() - 1] is .Str { kind, start, end } {
+                    emit_str_slice(stream, kind, start, end, mut out, max_out)?
+                    st.has_on_line = true
+                }
+            }
+        } else if c0 == '"' {
+            if st.has_on_line { out.push_byte('\n') }
+            if ops.len() >= 3 {
+                if ops[ops.len() - 1] is .Str { kind, start, end } {
+                    emit_str_slice(stream, kind, start, end, mut out, max_out)?
+                    st.has_on_line = true
+                }
+            }
+        }
+        return
+    }
+    if n != 2 { return }
+    let c1 = stream[at + 1]
+    if c0 == 'T' {
+        if c1 == 'j' {
+            if ops.len() >= 1 {
+                if ops[ops.len() - 1] is .Str { kind, start, end } {
+                    emit_str_slice(stream, kind, start, end, mut out, max_out)?
+                    st.has_on_line = true
+                }
+            }
+        } else if c1 == 'J' {
+            if ops.len() >= 1 {
+                if ops[ops.len() - 1] is .Array { start, len } {
+                    for i in start..(start + len) {
+                        match tj[i] {
+                            .Str { kind, start: ss, end: se } => {
+                                emit_str_slice(stream, kind, ss, se, mut out, max_out)?
+                                st.has_on_line = true
+                            },
+                            .Kern(k) => {
+                                if k <= -180.0 && st.has_on_line {
+                                    out.push_byte(' ')
+                                }
+                            },
+                        }
+                    }
+                }
+            }
+        } else if c1 == 'd' || c1 == 'D' {
+            if ops.len() >= 2 {
+                if ops[ops.len() - 2] is .Num(tx) && ops[ops.len() - 1] is .Num(ty) {
+                    if f64_abs(ty) > 0.1 {
+                        if st.has_on_line {
+                            out.push_byte('\n')
+                            st.has_on_line = false
+                        }
+                    } else if tx > 0.5 && st.has_on_line {
+                        let last = out.byte(out.len() - 1)
+                        if last != ' ' && last != '\n' {
+                            out.push_byte(' ')
+                        }
+                    }
+                }
+            }
+        } else if c1 == '*' {
+            if st.has_on_line {
+                out.push_byte('\n')
+                st.has_on_line = false
+            }
+        } else if c1 == 'm' {
+            if ops.len() >= 6 {
+                if ops[ops.len() - 1] is .Num(f) {
+                    if st.has_tm && f64_abs(f - st.tm_y) > 0.5 && st.has_on_line {
+                        out.push_byte('\n')
+                        st.has_on_line = false
+                    }
+                    st.tm_y = f
+                    st.has_tm = true
+                }
+            }
+        }
+    } else if c0 == 'E' && c1 == 'T' {
+        if st.has_on_line {
+            out.push_byte('\n')
+            st.has_on_line = false
+        }
+        st.in_text = false
+    }
+}
+
+fn skip_inline_image(stream: [u8], mut lex: Lexer) fails { PdfError } {
+    while true {
+        let tok = next_token(stream, mut lex)?
+        if tok.kind is .Eof { fail .UnexpectedEof { at: tok.tok_start } }
+        if tok.kind is .Kw && tok_eq(stream, tok, "ID") {
+            let p = lex.pos + 1
+            while p + 2 <= stream.len() {
+                if is_pdf_ws(stream[p - 1]) && stream[p] == 'E' && stream[p + 1] == 'I' {
+                    if p + 2 == stream.len() || is_pdf_ws(stream[p + 2]) {
+                        lex.pos = p + 2
+                        return
+                    }
+                }
+                p += 1
+            }
+            fail .UnexpectedEof { at: stream.len() }
+        }
+    }
+}

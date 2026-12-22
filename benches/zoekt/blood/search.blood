@@ -1,0 +1,782 @@
+/// Posting-list decoding, sorted/galloping intersection, candidate verification,
+/// line extraction, and Zoekt-style ranking.
+namespace bzoekt
+
+pub const MODE_DEFAULT: u8 = 0u8
+pub const MODE_FILES: u8 = 1u8
+pub const MODE_LINES: u8 = 2u8
+pub const MODE_COUNT: u8 = 3u8
+pub const MODE_BATCH: u8 = 4u8
+
+pub enum CandSet {
+    Empty,
+    All,
+    List { docs: Vec<u32> },
+}
+
+pub struct SearchScratch {
+    nfa: NfaScratch,
+    atom_state: Vec<u8>,     // 0 = unknown, 1 = false, 2 = true
+    atom_first_hit: Vec<u64>, // cached first match offset in content (u64.MAX = unknown)
+    repo_state: Vec<u8>,     // 0 = unknown, 1 = false, 2 = true (per shard)
+    lines: Vec<u32>,
+    spans: Vec<PostingSpan>,
+    rank_keys: Vec<u64>,
+}
+
+pub fn search_scratch_new() -> SearchScratch {
+    SearchScratch {
+        nfa: nfa_scratch_new(),
+        atom_state: Vec.new(),
+        atom_first_hit: Vec.new(),
+        repo_state: Vec.new(),
+        lines: Vec.with_capacity(64u64),
+        spans: Vec.with_capacity(16u64),
+        rank_keys: Vec.with_capacity(128u64),
+    }
+}
+
+pub struct FileHit {
+    repo: str,
+    name: str,
+    score: u32,
+    line_off: u32,
+    line_len: u32,
+}
+
+pub struct SearchResults {
+    hits: Vec<FileHit>,
+    line_nums: Vec<u32>,
+    line_texts: Vec<str>, // populated only in MODE_DEFAULT
+    total_files: u64,
+    total_lines: u64,
+    checksum: u64,
+}
+
+pub fn search_results_new() -> SearchResults {
+    SearchResults {
+        hits: Vec.new(),
+        line_nums: Vec.new(),
+        line_texts: Vec.new(),
+        total_files: 0u64,
+        total_lines: 0u64,
+        checksum: 0u64,
+    }
+}
+
+priv fn sort_spans_by_len(mut spans: Vec<PostingSpan>) {
+    let n = spans.len()
+    for i: u64 in 1..n {
+        let key = spans[i]
+        let j = i
+        while j > 0u64 && spans[j - 1u64].len > key.len {
+            spans[j] = spans[j - 1u64]
+            j -= 1u64
+        }
+        spans[j] = key
+    }
+}
+
+priv fn intersect_sorted_vecs(a: [u32], b: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(if a.len < b.len { a.len } else { b.len })
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    while i < a.len && j < b.len {
+        let va = a[i]
+        let vb = b[j]
+        if va == vb {
+            out.push(va)
+            i += 1u64
+            j += 1u64
+        } else if va < vb {
+            // Gallop in `a` when `b` is much shorter.
+            i += 1u64
+            let step: u64 = 1u64
+            while i + step < a.len && a[i + step] < vb {
+                i += step
+                step = step << 1u64
+            }
+            let hi = if i + step < a.len { i + step + 1u64 } else { a.len }
+            while i < hi {
+                let mid = i + ((hi - i) >> 1u64)
+                if a[mid] < vb { i = mid + 1u64 } else { hi = mid }
+            }
+        } else {
+            j += 1u64
+            let step: u64 = 1u64
+            while j + step < b.len && b[j + step] < va {
+                j += step
+                step = step << 1u64
+            }
+            let hi = if j + step < b.len { j + step + 1u64 } else { b.len }
+            while j < hi {
+                let mid = j + ((hi - j) >> 1u64)
+                if b[mid] < va { j = mid + 1u64 } else { hi = mid }
+            }
+        }
+    }
+    out
+}
+
+priv fn union_sorted_vecs(a: [u32], b: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(a.len + b.len)
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    while i < a.len && j < b.len {
+        let va = a[i]
+        let vb = b[j]
+        if va < vb {
+            out.push(va)
+            i += 1u64
+        } else if vb < va {
+            out.push(vb)
+            j += 1u64
+        } else {
+            out.push(va)
+            i += 1u64
+            j += 1u64
+        }
+    }
+    while i < a.len {
+        out.push(a[i])
+        i += 1u64
+    }
+    while j < b.len {
+        out.push(b[j])
+        j += 1u64
+    }
+    out
+}
+
+priv fn cand_intersect(move a: CandSet, move b: CandSet) -> CandSet {
+    match a {
+        CandSet.Empty => CandSet.Empty,
+        CandSet.All => b,
+        CandSet.List { docs: da } => match b {
+            CandSet.Empty => CandSet.Empty,
+            CandSet.All => CandSet.List { docs: move da },
+            CandSet.List { docs: db } => {
+                let res = intersect_sorted_vecs(da.view_of(), db.view_of())
+                if res.is_empty() { CandSet.Empty } else { CandSet.List { docs: move res } }
+            },
+        },
+    }
+}
+
+priv fn cand_union(move a: CandSet, move b: CandSet) -> CandSet {
+    match a {
+        CandSet.All => CandSet.All,
+        CandSet.Empty => b,
+        CandSet.List { docs: da } => match b {
+            CandSet.All => CandSet.All,
+            CandSet.Empty => CandSet.List { docs: move da },
+            CandSet.List { docs: db } => {
+                let res = union_sorted_vecs(da.view_of(), db.view_of())
+                CandSet.List { docs: move res }
+            },
+        },
+    }
+}
+
+priv fn eval_trigram_list(data: [u8], sec: TriSection, doc_count: u32, trigrams: [u32], mut spans: Vec<PostingSpan>) -> CandSet fails { ShardError } {
+    if trigrams.len == 0u64 {
+        return CandSet.All
+    }
+    spans.clear()
+    for i: u64 in 0..trigrams.len {
+        let opt = lookup_trigram(data, sec, trigrams[i])?
+        match opt {
+            .None => return CandSet.Empty,
+            .Some(sp) => {
+                if sp.len == 0u64 {
+                    return CandSet.Empty
+                }
+                spans.push(sp)
+            },
+        }
+    }
+    sort_spans_by_len(mut spans)
+    let docs: Vec<u32> = Vec.with_capacity(64u64)
+    decode_postings(data, spans[0u64], doc_count, mut docs)?
+    if docs.is_empty() {
+        return CandSet.Empty
+    }
+    let max_intersect = if spans.len() > 8u64 { 8u64 } else { spans.len() }
+    for i: u64 in 1..max_intersect {
+        if docs.is_empty() {
+            return CandSet.Empty
+        }
+        intersect_postings_stream(data, spans[i], doc_count, mut docs)?
+    }
+    if docs.is_empty() { CandSet.Empty } else { CandSet.List { docs: move docs } }
+}
+
+priv fn eval_tri_expr(data: [u8], sec: TriSection, doc_count: u32, te: TriExpr, id: u32) -> CandSet fails { ShardError } {
+    let n = te.nodes[id.to_u64()]
+    if n.kind == TRI_ANY {
+        return CandSet.All
+    }
+    if n.kind == TRI_NONE {
+        return CandSet.Empty
+    }
+    if n.kind == TRI_LEAF {
+        let opt = lookup_trigram(data, sec, n.tri)?
+        match opt {
+            .None => return CandSet.Empty,
+            .Some(sp) => {
+                let docs: Vec<u32> = Vec.with_capacity(64u64)
+                decode_postings(data, sp, doc_count, mut docs)?
+                return if docs.is_empty() { CandSet.Empty } else { CandSet.List { docs: move docs } }
+            },
+        }
+    }
+    if n.kind == TRI_AND {
+        // Collect leaf posting spans first, intersect shortest-first.
+        let spans: Vec<PostingSpan> = Vec.new()
+        let other: Vec<u32> = Vec.new()
+        for i: u64 in 0..n.len.to_u64() {
+            let kid = te.kids[n.off.to_u64() + i]
+            let kn = te.nodes[kid.to_u64()]
+            if kn.kind == TRI_NONE {
+                return CandSet.Empty
+            }
+            if kn.kind == TRI_LEAF {
+                let opt = lookup_trigram(data, sec, kn.tri)?
+                match opt {
+                    .None => return CandSet.Empty,
+                    .Some(sp) => spans.push(sp),
+                }
+            } else if kn.kind != TRI_ANY {
+                other.push(kid)
+            }
+        }
+        let acc = CandSet.All
+        if !spans.is_empty() {
+            sort_spans_by_len(mut spans)
+            let docs: Vec<u32> = Vec.with_capacity(64u64)
+            decode_postings(data, spans[0u64], doc_count, mut docs)?
+            let max_i = if spans.len() > 8u64 { 8u64 } else { spans.len() }
+            for i: u64 in 1..max_i {
+                if docs.is_empty() { return CandSet.Empty }
+                intersect_postings_stream(data, spans[i], doc_count, mut docs)?
+            }
+            if docs.is_empty() { return CandSet.Empty }
+            acc = CandSet.List { docs: move docs }
+        }
+        for i: u64 in 0..other.len() {
+            let sub = eval_tri_expr(data, sec, doc_count, te, other[i])?
+            acc = cand_intersect(move acc, move sub)
+            match acc {
+                CandSet.Empty => return CandSet.Empty,
+                _ => (),
+            }
+        }
+        return acc
+    }
+    if n.kind == TRI_OR {
+        let acc = CandSet.Empty
+        for i: u64 in 0..n.len.to_u64() {
+            let kid = te.kids[n.off.to_u64() + i]
+            let sub = eval_tri_expr(data, sec, doc_count, te, kid)?
+            acc = cand_union(move acc, move sub)
+            match acc {
+                CandSet.All => return CandSet.All,
+                _ => (),
+            }
+        }
+        return acc
+    }
+    CandSet.All
+}
+
+priv fn eval_atom_on_range(atom: CompiledAtom, buf: [u8], from: u64, to: u64, mut nfa: NfaScratch) -> bool {
+    match atom.kind {
+        AtomKind.Substr { raw, lower, case_sens, trigrams: _ } => {
+            find_substr(buf, from, to, raw.view_of(), lower.view_of(), case_sens) < to
+        },
+        AtomKind.Regex { rx } => {
+            nfa_match_in(rx, buf, from, to, from, to, mut nfa)
+        },
+    }
+}
+
+priv fn eval_repo_atom(data: [u8], hdr: ShardHeader, q: CompiledQuery, aid: u32, mut sc: SearchScratch) -> bool {
+    let idx = aid.to_u64()
+    let cached = sc.repo_state[idx]
+    if cached == 1u8 { return false }
+    if cached == 2u8 { return true }
+    let ok = eval_atom_on_range(q.atoms[idx], data, hdr.repo_off, hdr.repo_off + hdr.repo_len, mut sc.nfa)
+    sc.repo_state[idx] = if ok { 2u8 } else { 1u8 }
+    ok
+}
+
+priv fn eval_q_candidates(data: [u8], hdr: ShardHeader, q: CompiledQuery, id: u32, mut sc: SearchScratch) -> CandSet fails { ShardError } {
+    let n = q.nodes[id.to_u64()]
+    if n.kind == Q_CONST_TRUE || n.kind == Q_NOT {
+        return CandSet.All
+    }
+    if n.kind == Q_CONST_FALSE {
+        return CandSet.Empty
+    }
+    if n.kind == Q_LANG {
+        let want = n.a.to_u8()
+        let docs: Vec<u32> = Vec.with_capacity(64u64)
+        for d: u32 in 0..hdr.doc_count {
+            if shard_doc_lang(data, hdr, d) == want {
+                docs.push(d)
+            }
+        }
+        return if docs.is_empty() { CandSet.Empty } else { CandSet.List { docs: move docs } }
+    }
+    if n.kind == Q_ATOM {
+        let aid = n.a
+        let field = q.atoms[aid.to_u64()].field
+        if field == FIELD_REPO {
+            return if eval_repo_atom(data, hdr, q, aid, mut sc) { CandSet.All } else { CandSet.Empty }
+        }
+        let sec = if field == FIELD_CONTENT { hdr.content_tri } else { hdr.name_tri }
+        return match q.atoms[aid.to_u64()].kind {
+            AtomKind.Substr { raw: _, lower: _, case_sens: _, trigrams } => {
+                eval_trigram_list(data, sec, hdr.doc_count, trigrams.view_of(), mut sc.spans)?
+            },
+            AtomKind.Regex { rx } => {
+                eval_tri_expr(data, sec, hdr.doc_count, rx.tri_expr, rx.tri_expr.root)?
+            },
+        }
+    }
+    if n.kind == Q_AND {
+        // Check repo atoms first for immediate whole-shard skip.
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = q.kids[n.a.to_u64() + i]
+            let kn = q.nodes[kid.to_u64()]
+            if kn.kind == Q_ATOM && q.atoms[kn.a.to_u64()].field == FIELD_REPO {
+                if !eval_repo_atom(data, hdr, q, kn.a, mut sc) {
+                    return CandSet.Empty
+                }
+            }
+        }
+        // Check non-lang atoms before lang (trigram lists are usually smaller than lang sets).
+        let acc = CandSet.All
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = q.kids[n.a.to_u64() + i]
+            let kn = q.nodes[kid.to_u64()]
+            if kn.kind == Q_LANG || kn.kind == Q_NOT {
+                ()
+            } else if kn.kind == Q_ATOM && q.atoms[kn.a.to_u64()].field == FIELD_REPO {
+                ()
+            } else {
+                let sub = eval_q_candidates(data, hdr, q, kid, mut sc)?
+                acc = cand_intersect(move acc, move sub)
+                match acc {
+                    CandSet.Empty => return CandSet.Empty,
+                    _ => (),
+                }
+            }
+        }
+        // Only materialize Q_LANG if `acc` is still All; otherwise verify_doc filters lang in O(1) per doc.
+        let is_all = match acc {
+            CandSet.All => true,
+            _ => false,
+        }
+        if is_all {
+            for i: u64 in 0..n.b.to_u64() {
+                let kid = q.kids[n.a.to_u64() + i]
+                let kn = q.nodes[kid.to_u64()]
+                if kn.kind == Q_LANG {
+                    let sub = eval_q_candidates(data, hdr, q, kid, mut sc)?
+                    acc = cand_intersect(move acc, move sub)
+                    match acc {
+                        CandSet.Empty => return CandSet.Empty,
+                        _ => (),
+                    }
+                }
+            }
+        }
+        return acc
+    }
+    if n.kind == Q_OR {
+        let acc = CandSet.Empty
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = q.kids[n.a.to_u64() + i]
+            let sub = eval_q_candidates(data, hdr, q, kid, mut sc)?
+            acc = cand_union(move acc, move sub)
+            match acc {
+                CandSet.All => return CandSet.All,
+                _ => (),
+            }
+        }
+        return acc
+    }
+    CandSet.All
+}
+
+priv fn eval_doc_atom(data: [u8], hdr: ShardHeader, q: CompiledQuery, aid: u32, doc_id: u32, mut sc: SearchScratch) -> bool {
+    let idx = aid.to_u64()
+    let cached = sc.atom_state[idx]
+    if cached == 1u8 { return false }
+    if cached == 2u8 { return true }
+    let field = q.atoms[idx].field
+    let ok = if field == FIELD_REPO {
+        eval_repo_atom(data, hdr, q, aid, mut sc)
+    } else if field == FIELD_FILE {
+        let (ns, ne) = shard_doc_name_range(data, hdr, doc_id)
+        eval_atom_on_range(q.atoms[idx], data, ns, ne, mut sc.nfa)
+    } else {
+        let flags = shard_doc_flags(data, hdr, doc_id)
+        if (flags & DOC_FLAG_NO_CONTENT) != 0u8 {
+            false
+        } else {
+            let (cs, ce) = shard_doc_content_range(data, hdr, doc_id)
+            match q.atoms[idx].kind {
+                AtomKind.Substr { raw, lower, case_sens, trigrams: _ } => {
+                    let h = find_substr(data, cs, ce, raw.view_of(), lower.view_of(), case_sens)
+                    if h < ce {
+                        sc.atom_first_hit[idx] = h
+                        true
+                    } else {
+                        false
+                    }
+                },
+                AtomKind.Regex { rx } => {
+                    nfa_match_in(rx, data, cs, ce, cs, ce, mut sc.nfa)
+                },
+            }
+        }
+    }
+    sc.atom_state[idx] = if ok { 2u8 } else { 1u8 }
+    ok
+}
+
+priv fn eval_doc_node(data: [u8], hdr: ShardHeader, q: CompiledQuery, id: u32, doc_id: u32, mut sc: SearchScratch) -> bool {
+    let n = q.nodes[id.to_u64()]
+    if n.kind == Q_CONST_TRUE { return true }
+    if n.kind == Q_CONST_FALSE { return false }
+    if n.kind == Q_LANG {
+        return shard_doc_lang(data, hdr, doc_id) == n.a.to_u8()
+    }
+    if n.kind == Q_ATOM {
+        return eval_doc_atom(data, hdr, q, n.a, doc_id, mut sc)
+    }
+    if n.kind == Q_NOT {
+        return !eval_doc_node(data, hdr, q, n.a, doc_id, mut sc)
+    }
+    if n.kind == Q_AND {
+        // Cheap metadata/lang checks first.
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = q.kids[n.a.to_u64() + i]
+            let kn = q.nodes[kid.to_u64()]
+            if kn.kind == Q_LANG || (kn.kind == Q_ATOM && q.atoms[kn.a.to_u64()].field != FIELD_CONTENT) {
+                if !eval_doc_node(data, hdr, q, kid, doc_id, mut sc) {
+                    return false
+                }
+            }
+        }
+        // Then content / negated / compound children.
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = q.kids[n.a.to_u64() + i]
+            let kn = q.nodes[kid.to_u64()]
+            if !(kn.kind == Q_LANG || (kn.kind == Q_ATOM && q.atoms[kn.a.to_u64()].field != FIELD_CONTENT)) {
+                if !eval_doc_node(data, hdr, q, kid, doc_id, mut sc) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+    if n.kind == Q_OR {
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = q.kids[n.a.to_u64() + i]
+            if eval_doc_node(data, hdr, q, kid, doc_id, mut sc) {
+                return true
+            }
+        }
+        return false
+    }
+    false
+}
+
+priv fn collect_substr_lines(
+    buf: [u8],
+    base: u64,
+    end: u64,
+    first_hit: u64,
+    raw: [u8],
+    lower: [u8],
+    case_sens: bool,
+    mut out: Vec<u32>,
+    mut score_bonus: u32,
+) -> bool {
+    let m = raw.len
+    if m == 0u64 || base >= end {
+        return false
+    }
+    let pos = base
+    let cur_off = base
+    let cur_line: u32 = 1u32
+    let last_line: u32 = 0u32
+    let any = false
+    let got_bonus = false
+    let use_hint = first_hit != std.u64.MAX && first_hit >= base && first_hit < end
+    while pos < end {
+        let h = if use_hint {
+            use_hint = false
+            first_hit
+        } else {
+            find_substr(buf, pos, end, raw, lower, case_sens)
+        }
+        if h >= end {
+            break
+        }
+        any = true
+        cur_line += count_newlines(buf, cur_off, h)
+        cur_off = h
+        if cur_line != last_line {
+            out.push(cur_line)
+            last_line = cur_line
+        }
+        if !got_bonus {
+            got_bonus = true
+            let left_ok = h == base || !is_word_byte(buf[h - 1u64])
+            let right_ok = h + m >= end || !is_word_byte(buf[h + m])
+            if left_ok && right_ok {
+                score_bonus += 200u32
+            } else if left_ok || right_ok {
+                score_bonus += 80u32
+            }
+            if !case_sens {
+                let exact = true
+                for k: u64 in 0..m {
+                    if buf[h + k] != raw[k] { exact = false; break }
+                }
+                if exact { score_bonus += 150u32 }
+            } else {
+                score_bonus += 150u32
+            }
+        }
+        // Advance past the end of this line if pattern contains no newline.
+        let le = std.bytes.find_byte(buf, h + 1u64, end, 10u8)
+        pos = if le < end { le + 1u64 } else { end }
+    }
+    any
+}
+
+priv fn sort_dedup_u32(mut v: Vec<u32>) {
+    let n = v.len()
+    if n <= 1u64 { return () }
+    v.sort_unstable()
+    let wi: u64 = 1u64
+    for i: u64 in 1..n {
+        if v[i] != v[wi - 1u64] {
+            v[wi] = v[i]
+            wi += 1u64
+        }
+    }
+    v.truncate(wi)
+}
+
+priv fn bytes_to_lossy_str(buf: [u8], from: u64, to: u64) -> str {
+    let slice = buf[from..to]
+    std.text.from_utf8_slice(slice) catch {
+        _ => {
+            let b = std.bytes.Bytes.with_capacity(to - from)
+            for i: u64 in from..to {
+                let c = buf[i]
+                if c < 128u8 { b.push_byte(c) } else { b.push_byte(63u8) }
+            }
+            b.to_str() catch { std.Malformed { .. } => "<invalid-utf8>" }
+        },
+    }
+}
+
+priv fn extract_line_texts(buf: [u8], base: u64, end: u64, lines: [u32], mut out: Vec<str>) {
+    let cur_line: u32 = 1u32
+    let pos = base
+    for i: u64 in 0..lines.len {
+        let target = lines[i]
+        if target == 0u32 {
+            out.push("")
+        } else {
+            while cur_line < target && pos < end {
+                let nl = std.bytes.find_byte(buf, pos, end, 10u8)
+                pos = if nl < end { nl + 1u64 } else { end }
+                cur_line += 1u32
+            }
+            let le = std.bytes.find_byte(buf, pos, end, 10u8)
+            out.push(bytes_to_lossy_str(buf, pos, le))
+        }
+    }
+}
+
+priv fn handle_matched_doc(
+    data: [u8],
+    hdr: ShardHeader,
+    q: CompiledQuery,
+    doc_id: u32,
+    mode: u8,
+    mut sc: SearchScratch,
+    mut res: SearchResults,
+) {
+    res.total_files += 1u64
+    let (ns, ne) = shard_doc_name_range(data, hdr, doc_id)
+    if mode == MODE_FILES {
+        let repo = bytes_to_lossy_str(data, hdr.repo_off, hdr.repo_off + hdr.repo_len)
+        let name = bytes_to_lossy_str(data, ns, ne)
+        res.hits.push(FileHit { repo: move repo, name: move name, score: 100u32, line_off: 0u32, line_len: 0u32 })
+        return ()
+    }
+
+    sc.lines.clear()
+    let flags = shard_doc_flags(data, hdr, doc_id)
+    let has_content = (flags & DOC_FLAG_NO_CONTENT) == 0u8
+    let (cs, ce) = if has_content { shard_doc_content_range(data, hdr, doc_id) } else { (0u64, 0u64) }
+    let score: u32 = 0u32
+    let fname_matched = false
+
+    for i: u64 in 0..q.positive_atoms.len() {
+        let aid = q.positive_atoms[i]
+        let aidx = aid.to_u64()
+        let field = q.atoms[aidx].field
+        if field == FIELD_FILE {
+            if eval_doc_atom(data, hdr, q, aid, doc_id, mut sc) {
+                fname_matched = true
+                score += 500u32
+            }
+        } else if field == FIELD_CONTENT && has_content {
+            if sc.atom_state[aidx] != 1u8 {
+                match q.atoms[aidx].kind {
+                    AtomKind.Substr { raw, lower, case_sens, trigrams: _ } => {
+                        let bonus: u32 = 0u32
+                        if collect_substr_lines(data, cs, ce, sc.atom_first_hit[aidx], raw.view_of(), lower.view_of(), case_sens, mut sc.lines, mut bonus) {
+                            score += 100u32 + bonus
+                        }
+                    },
+                    AtomKind.Regex { rx } => {
+                        let before = sc.lines.len()
+                        nfa_collect_lines(rx, data, cs, ce, mut sc.nfa, mut sc.lines)
+                        if sc.lines.len() > before {
+                            score += 100u32
+                        }
+                    },
+                }
+            }
+        }
+    }
+
+    sort_dedup_u32(mut sc.lines)
+    if sc.lines.is_empty() {
+        sc.lines.push(0u32)
+    }
+    let lcnt = sc.lines.len()
+    let capped = if lcnt > 20u64 { 20u32 } else { lcnt.to_u32() }
+    score += capped * 5u32
+    if fname_matched && lcnt == 1u64 && sc.lines[0u64] == 0u32 {
+        score += 100u32
+    }
+
+    res.total_lines += lcnt
+    if mode == MODE_COUNT {
+        return ()
+    }
+    if mode == MODE_BATCH {
+        let h_base = fnv1a_init()
+        h_base = fnv1a_slice(h_base, data[hdr.repo_off..(hdr.repo_off + hdr.repo_len)])
+        h_base = fnv1a_byte(h_base, 47u8) // '/'
+        h_base = fnv1a_slice(h_base, data[ns..ne])
+        h_base = fnv1a_byte(h_base, 58u8) // ':'
+        for i: u64 in 0..lcnt {
+            let hl = fnv1a_u32_dec(h_base, sc.lines[i])
+            res.checksum = res.checksum.wrapping_add(splitmix64(hl))
+        }
+        // Record rank key for sorting parity with Zoekt.
+        let inv_score = (4294967295u32 - score).to_u64()
+        sc.rank_keys.push((inv_score << 32u64) | doc_id.to_u64())
+        return ()
+    }
+    let line_off = res.line_nums.len().to_u32()
+    for i: u64 in 0..lcnt {
+        res.line_nums.push(sc.lines[i])
+    }
+    if mode == MODE_DEFAULT {
+        if lcnt == 1u64 && sc.lines[0u64] == 0u32 {
+            res.line_texts.push(bytes_to_lossy_str(data, ns, ne))
+        } else {
+            extract_line_texts(data, cs, ce, sc.lines.view_of(), mut res.line_texts)
+        }
+    }
+    let repo = bytes_to_lossy_str(data, hdr.repo_off, hdr.repo_off + hdr.repo_len)
+    let name = bytes_to_lossy_str(data, ns, ne)
+    res.hits.push(FileHit { repo: move repo, name: move name, score, line_off, line_len: lcnt.to_u32() })
+}
+
+pub fn search_shard(
+    data: [u8],
+    hdr: ShardHeader,
+    q: CompiledQuery,
+    mode: u8,
+    mut sc: SearchScratch,
+    mut res: SearchResults,
+) fails { ShardError } {
+    if hdr.doc_count == 0u32 {
+        return ()
+    }
+    let na = q.atoms.len()
+    while sc.atom_state.len() < na { sc.atom_state.push(0u8); sc.atom_first_hit.push(std.u64.MAX) }
+    while sc.repo_state.len() < na { sc.repo_state.push(0u8) }
+    for i: u64 in 0..na { sc.repo_state[i] = 0u8 }
+
+    // Fast whole-shard repo filter.
+    for i: u64 in 0..q.top_repo_atoms.len() {
+        if !eval_repo_atom(data, hdr, q, q.top_repo_atoms[i], mut sc) {
+            return ()
+        }
+    }
+
+    let cands = eval_q_candidates(data, hdr, q, q.root, mut sc)?
+    match cands {
+        CandSet.Empty => (),
+        CandSet.All => {
+            for d: u32 in 0..hdr.doc_count {
+                for i: u64 in 0..na { sc.atom_state[i] = 0u8; sc.atom_first_hit[i] = std.u64.MAX }
+                if eval_doc_node(data, hdr, q, q.root, d, mut sc) {
+                    handle_matched_doc(data, hdr, q, d, mode, mut sc, mut res)
+                }
+            }
+        },
+        CandSet.List { docs } => {
+            for i: u64 in 0..docs.len() {
+                let d = docs[i]
+                for k: u64 in 0..na { sc.atom_state[k] = 0u8; sc.atom_first_hit[k] = std.u64.MAX }
+                if eval_doc_node(data, hdr, q, q.root, d, mut sc) {
+                    handle_matched_doc(data, hdr, q, d, mode, mut sc, mut res)
+                }
+            }
+        },
+    }
+}
+
+priv fn cmp_repo_name(a: FileHit, b: FileHit) -> std.Ordering {
+    let rc = std.bytes.cmp(a.repo, b.repo)
+    match rc {
+        std.Ordering.Equal => std.bytes.cmp(a.name, b.name),
+        other => other,
+    }
+}
+
+pub fn sort_results(mut res: SearchResults, mode: u8) {
+    if res.hits.len() <= 1u64 {
+        return ()
+    }
+    if mode == MODE_FILES || mode == MODE_LINES {
+        res.hits.sort_unstable_by(|a, b| cmp_repo_name(a, b))
+    } else if mode == MODE_DEFAULT {
+        res.hits.sort_unstable_by(|a, b| {
+            if a.score > b.score {
+                std.Ordering.Less
+            } else if a.score < b.score {
+                std.Ordering.Greater
+            } else {
+                cmp_repo_name(a, b)
+            }
+        })
+    }
+}

@@ -1,0 +1,395 @@
+[benchmark]
+name = "regex"
+title = "Pure-Blood regular expression engine (pkg/regex) vs Rust regex and C PCRE2 JIT"
+category = "text-regex"
+tier = "idiomatic-safe"
+measurement_tier = "exploratory"
+unsafe_allowed = false
+ffi_allowed = false
+external_wrapper = true
+headline_pair = "rust_rel_vs_blood_thin"
+description = "Pinned thin wrapper around Blood 0.0.13 pkg/regex (23,808 lines across 41 non-test .blood files; zero unsafe, zero FFI; SIMD rare-byte prefilters, SlimTeddy/FatTeddy, eager flat DFA, CountedRun, and linear-time PikeVM fallback with pinned UCD 16.0.0), benchmarked on 8 classic rebar-style Unicode workloads plus an ASCII case-fold diagnostic and pathological a?^25 a^25 linear-time check against Rust regex 1.13.2 and C PCRE2 10.50 JIT (plus Go 1.27.4 regexp on a?^25 a^25)."
+
+[source]
+repo = "https://github.com/anomalyco/blood"
+package = "pkg/regex"
+commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+commit_short = "d55636d4"
+visibility = "private"
+non_test_blood_files = 41
+non_test_blood_lines = 23808
+non_comment_unsafe_tokens = 0
+harness_lines = 132
+harness_unsafe_tokens = 0
+harness_ffi_symbols = 0
+unicode_version = "16.0.0"
+notes = "pkg/regex and std are not vendored into blood-benchmarks. Pass BLOOD_SRC=/path/to/blood to run.sh."
+
+[environment]
+cpu_target = "x86-64-v3"
+avx512_zmm_instructions_primary = 0
+blood_version = "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_store_vintage = "6d46aeab"
+blood_compiler_bytes = 37961952
+blood_compiler_sha256 = "a945b9eb93c109ed34b1b42d400f4e12ad163fc620a23a1443b95b2215cd41eb"
+blood_compiler_zmm_instructions = 0
+blood_env = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+bbench_version = "bbench 0.1.0"
+bbench_sha256 = "b14ca7b20d2bfd0e13bfbe664d719727a4baa26070d426caf5bb7773e3cfcef4"
+bbench_zmm_instructions = 0
+c_compiler = "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)"
+c_flags = "-O3 -march=x86-64-v3"
+rustc_version = "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+cargo_version = "cargo 1.100.0 (3acc79c0c 2026-11-05)"
+rustflags = "-C target-cpu=x86-64-v3"
+go_version = "go version go1.27.4 linux/amd64"
+go_env = "GOAMD64=v3"
+glibc = "2.39-0ubuntu8.9"
+glibc_zmm_note = "654 runtime IFUNC-dispatched %zmm in shared libc.so.6 (636 __nss_database_lookup, 18 memcpy), linked identically by Blood, Rust, and PCRE2."
+os = "Ubuntu 24.04.5 LTS"
+kernel = "6.12.115"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux x86_64, AVX-512 capable)"
+locale = "C"
+pinning_1t = "taskset -c 2"
+pmu_counters = "available (perf_event_paranoid=1; instructions:u, cycles:u, branch-misses:u, IPC)"
+max_load_gate_requested = 0.5
+max_load_gate_used = 2.0
+max_load_fallback_used = true
+observed_load_1m_range = [1.6455, 1.9829]
+
+[build.blood_release]
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db build --release regex_bench.main -o out/bin/blood-rel"
+entry = "regex_bench.main"
+binary = "out/bin/blood-rel"
+flags = "--release"
+raw_bytes = 708736
+stripped_bytes = 708728
+stripped_sha256 = "c7b22da63d30242558cf11786d478a1100e9cc0229d8aa02faf08add82ad5e0b"
+needed_libs = ["libc.so.6"]
+zmm_instructions = 0
+
+[build.blood_thinlto]
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db build --release --lto=thin regex_bench.main -o out/bin/blood-thin"
+entry = "regex_bench.main"
+binary = "out/bin/blood-thin"
+flags = "--release --lto=thin"
+raw_bytes = 764056
+stripped_bytes = 764048
+stripped_sha256 = "d18774e0ca4acd2954c24c63b87d1bd401976282195f5c6be3c6bbbe61e52257"
+needed_libs = ["libc.so.6"]
+zmm_instructions = 0
+
+[rivals.rust_regex]
+language = "Rust"
+dir = "rust"
+crate = "regex 1.13.2 (regex-automata 0.4.19, regex-syntax 0.8.12, aho-corasick 1.1.5, memchr 2.8.4)"
+build_release = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked"
+build_thinlto = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --profile release-thin --locked"
+release_stripped_bytes = 2105400
+thinlto_stripped_bytes = 2110624
+zmm_instructions = 0
+
+[rivals.pcre2_jit]
+language = "C"
+dir = "pcre2"
+version = "10.50 (2026-12-14)"
+source_url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.gz"
+source_sha256 = "6b82c13aec938cc8187e31d067277160ebd2262524c3ecd2dbf392511d623e4d"
+build = "CC=clang-23 CFLAGS='-O3 -march=x86-64-v3' ./configure --disable-shared --enable-static --enable-pcre2-8 --enable-jit && make && clang-23 -O3 -march=x86-64-v3 pcre2/main.c libpcre2-8.a"
+stripped_bytes = 822032
+zmm_instructions = 0
+jit_simd_note = "PCRE2 10.50 src/pcre2_jit_simd_inc.h leaves SLJIT AVX2 disabled (128-bit SSE2 JIT fast-forward)."
+
+[rivals.go_regexp]
+language = "Go"
+dir = "go"
+version = "go1.27.4"
+build = "GOAMD64=v3 go build -o out/bin/go-rel ."
+scope = "pathological_a25 linear-time reference only (ASCII-only \\w fails Unicode parity; alt7_names x200 > 15s)"
+stripped_bytes = 1909656
+zmm_instructions = 485
+zmm_note = "All 485 %zmm are in runtime.asyncPreempt.abi0 (64) and internal/runtime/gc/scan.*AVX512* (421); 0 in regexp."
+
+[corpus]
+upstream_repo = "https://github.com/BurntSushi/rebar"
+upstream_commit = "463d00f31887e84c38467805b9e3122c314b9521"
+runner = "run.sh"
+en_sampled_url = "https://raw.githubusercontent.com/BurntSushi/rebar/463d00f31887e84c38467805b9e3122c314b9521/benchmarks/haystacks/opensubtitles/en-sampled.txt"
+en_sampled_bytes = 899232
+en_sampled_sha256 = "0d40805f6d02c8fe02bd75945b98911891f707e8ecb939e018446858065d76ea"
+rust_src_tools_url = "https://raw.githubusercontent.com/BurntSushi/rebar/463d00f31887e84c38467805b9e3122c314b9521/benchmarks/haystacks/rust-src-tools-3b0d4813.txt"
+rust_src_tools_bytes = 7384531
+rust_src_tools_sha256 = "7d43cc8dfd053b083b809bd7ce7d4a074f2fd24a6b7ec38908b3966f3324fa36"
+a25_bytes = 25
+a25_sha256 = "2f521e2a7d0bd812cbc035f4ed6806eb8d851793b04ba147e8f66b72f5d1f20f"
+
+[[workload]]
+name = "literal_sherlock"
+category = "single-literal"
+pattern = "Sherlock"
+mode = "find_all"
+unicode = true
+file = "data/en-sampled.txt"
+corpus_bytes = 899232
+iters = 1000
+bytes_scanned = 899232000
+matches_per_iter = 514
+expected_stdout = "514000 237370218000 237374330000"
+expected_blake3 = "b95bc2a07778335f348018b0cba34d20fe50ff252c6159e161e6935c4f487f00"
+expected_sha256 = "d5efe227b01c669a694e740d4154272b2693213c9a87b6062925456a9454200f"
+runs = 10
+warmup = 3
+order = "abba"
+blood_rel_vs_rust_rel_wall = 2.1972
+blood_rel_vs_rust_rel_insn = 2.0926
+blood_rel_vs_rust_rel_verdict = "Faster: 2.08x [1.87..2.19]"
+blood_thin_vs_rust_rel_wall = 2.1573
+blood_thin_vs_rust_rel_insn = 2.3445
+blood_thin_vs_rust_rel_verdict = "Inconclusive (Bimodal): 2.20x [1.81..2.36]"
+blood_thin_vs_rust_thin_wall = 1.8277
+blood_thin_vs_rust_thin_insn = 2.3444
+blood_thin_vs_rust_thin_verdict = "Faster: 1.79x [1.62..1.93]"
+blood_thin_vs_pcre2_jit_wall = 2.2984
+blood_thin_vs_pcre2_jit_insn = 3.8203
+blood_thin_vs_pcre2_jit_verdict = "Inconclusive (Bimodal): 2.41x [2.30..3.15]"
+blood_dispatch = "uses_pike=false flat_dfa=true teddy=false teddy_full=false (LeadSkip.Exact + find_all_exact_rare_into 128B AVX2 dual-probe)"
+
+[[workload]]
+name = "alt7_names"
+category = "multi-literal-alternation"
+pattern = "Sherlock|Holmes|Watson|Irene|Adler|Inspector|Lestrade"
+mode = "find_all"
+unicode = true
+file = "data/en-sampled.txt"
+corpus_bytes = 899232
+iters = 300
+bytes_scanned = 269769600
+matches_per_iter = 1280
+expected_stdout = "384000 172052265600 172054985700"
+expected_blake3 = "99ebf942e84e0e92f8cb548aec2b06d5f65b262f00228282a103147c6c039fa9"
+expected_sha256 = "8be2846062156a9bc6837109b4e3ab5925f7dd058fdafc5197b131e4eaad6e65"
+runs = 10
+warmup = 3
+order = "abba"
+blood_rel_vs_rust_rel_wall = 1.3309
+blood_rel_vs_rust_rel_insn = 1.048
+blood_rel_vs_rust_rel_verdict = "Faster: 1.29x [1.16..1.43]"
+blood_thin_vs_rust_rel_wall = 1.259
+blood_thin_vs_rust_rel_insn = 1.0762
+blood_thin_vs_rust_rel_verdict = "Faster: 1.26x [1.26..1.31]"
+blood_thin_vs_rust_thin_wall = 1.24
+blood_thin_vs_rust_thin_insn = 1.0772
+blood_thin_vs_rust_thin_verdict = "Inconclusive (Bimodal): 1.27x [0.97..1.94]"
+blood_thin_vs_pcre2_jit_wall = 10.5039
+blood_thin_vs_pcre2_jit_insn = 12.2225
+blood_thin_vs_pcre2_jit_verdict = "Faster: 10.69x [9.55..11.06]"
+blood_dispatch = "uses_pike=false flat_dfa=true teddy=true teddy_full=true (SlimTeddy full multi-literal)"
+
+[[workload]]
+name = "ci_sherlock"
+category = "case-insensitive-literal"
+pattern = "(?i)sherlock"
+mode = "find_all"
+unicode = true
+file = "data/en-sampled.txt"
+corpus_bytes = 899232
+iters = 200
+bytes_scanned = 179846400
+matches_per_iter = 523
+expected_stdout = "104600 48601776600 48602613400"
+expected_blake3 = "8873c702b5a1cce01c307aebd6c17e4886dc9fdb3c7a673cb94a8fc3fbf48bf5"
+expected_sha256 = "90b358a1a1cc392acbdba8dc1f89cca9d5de6fde1c670bdae49cae68ea3ca340"
+runs = 10
+warmup = 3
+order = "abba"
+blood_rel_vs_rust_rel_wall = 0.2654
+blood_rel_vs_rust_rel_insn = 0.2894
+blood_rel_vs_rust_rel_verdict = "Inconclusive (Bimodal): 0.23x [0.22..0.33]"
+blood_thin_vs_rust_rel_wall = 0.2705
+blood_thin_vs_rust_rel_insn = 0.2814
+blood_thin_vs_rust_rel_verdict = "Inconclusive (Bimodal): 0.28x [0.22..0.33]"
+blood_thin_vs_rust_thin_wall = 0.254
+blood_thin_vs_rust_thin_insn = 0.2815
+blood_thin_vs_rust_thin_verdict = "Slower: 0.25x [0.23..0.28]"
+blood_thin_vs_pcre2_jit_wall = 1.1984
+blood_thin_vs_pcre2_jit_insn = 0.7564
+blood_thin_vs_pcre2_jit_verdict = "Inconclusive (Noisy): 1.16x [1.02..1.39]"
+blood_dispatch = "uses_pike=false flat_dfa=true teddy=false teddy_full=false (LeadSkip.Byte3 due to Unicode s/S/U+017F + k/K/U+212A; InnerSkip.Pair single-byte pf_scan_byte + scalar verify)"
+
+[[workload]]
+name = "word_ing"
+category = "word-boundary-suffix"
+pattern = "\\w+ing\\b"
+mode = "find_all"
+unicode = true
+file = "data/en-sampled.txt"
+corpus_bytes = 899232
+iters = 40
+bytes_scanned = 35969280
+matches_per_iter = 4518
+expected_stdout = "180720 81702369520 81703651720"
+expected_blake3 = "83d49a04b26aa2f29660f248e42e4339cf8b060fb14d1fbc74a4149d570e0eb4"
+expected_sha256 = "60fc3f1915fda0c0b2394d47434752f738322530cd1d27010b6822f943d8b557"
+runs = 10
+warmup = 3
+order = "abba"
+blood_rel_vs_rust_rel_wall = 5.1483
+blood_rel_vs_rust_rel_insn = 4.905
+blood_rel_vs_rust_rel_verdict = "Inconclusive (Bimodal): 5.28x [4.81..6.94]"
+blood_thin_vs_rust_rel_wall = 4.9509
+blood_thin_vs_rust_rel_insn = 5.6854
+blood_thin_vs_rust_rel_verdict = "Faster: 4.99x [4.78..5.66]"
+blood_thin_vs_rust_thin_wall = 5.315
+blood_thin_vs_rust_thin_insn = 5.6836
+blood_thin_vs_rust_thin_verdict = "Faster: 5.24x [4.76..5.99]"
+blood_thin_vs_pcre2_jit_wall = 4.0772
+blood_thin_vs_pcre2_jit_insn = 3.821
+blood_thin_vs_pcre2_jit_verdict = "Faster: 4.24x [3.85..4.74]"
+blood_dispatch = "uses_pike=false flat_dfa=true teddy=false teddy_full=false (inner required-byte pair on 'ing' + flat Unicode DFA)"
+
+[[workload]]
+name = "email_src"
+category = "email-like"
+pattern = "[\\w.+-]+@[\\w-]+\\.[\\w.-]+"
+mode = "find_all"
+unicode = true
+file = "data/rust-src-tools.txt"
+corpus_bytes = 7384531
+iters = 10
+bytes_scanned = 73845310
+matches_per_iter = 3
+expected_stdout = "30 113921110 113922730"
+expected_blake3 = "4a4a8a2cb51083a220d70fb54ed00f3d54273feffc7546309c26d43198459908"
+expected_sha256 = "53d1e2beee98050a0ee935b54dd9c4b3c6ff46724529528fa734be7939213fd4"
+runs = 10
+warmup = 3
+order = "abba"
+blood_rel_vs_rust_rel_wall = 1.3202
+blood_rel_vs_rust_rel_insn = 2.1459
+blood_rel_vs_rust_rel_verdict = "Faster: 1.33x [1.30..1.41]"
+blood_thin_vs_rust_rel_wall = 1.3546
+blood_thin_vs_rust_rel_insn = 2.2899
+blood_thin_vs_rust_rel_verdict = "Faster: 1.30x [1.24..1.48]"
+blood_thin_vs_rust_thin_wall = 1.2787
+blood_thin_vs_rust_thin_insn = 2.271
+blood_thin_vs_rust_thin_verdict = "Faster: 1.27x [1.20..1.31]"
+blood_thin_vs_pcre2_jit_wall = 43.2427
+blood_thin_vs_pcre2_jit_insn = 273.1465
+blood_thin_vs_pcre2_jit_verdict = "Inconclusive (Bimodal): 42.35x [35.24..48.29]"
+blood_dispatch = "uses_pike=false flat_dfa=true teddy=false teddy_full=false (ultra-rare inner '@' single-byte SIMD prefilter + flat Unicode DFA)"
+
+[[workload]]
+name = "date_iso"
+category = "iso-date"
+pattern = "[0-9]{4}-[0-9]{2}-[0-9]{2}"
+mode = "find_all"
+unicode = true
+file = "data/rust-src-tools.txt"
+corpus_bytes = 7384531
+iters = 25
+bytes_scanned = 184613275
+matches_per_iter = 4
+expected_stdout = "100 619225050 619226050"
+expected_blake3 = "1317f8375193992b040e5513e5e56986c887ac07fe8a7f86f48b1c2d9d92937c"
+expected_sha256 = "cbf140bb9a157e1de13e1b3c75debffdf4b9b97d4ff460e9460c90174aee524d"
+runs = 10
+warmup = 3
+order = "abba"
+blood_rel_vs_rust_rel_wall = 3.3203
+blood_rel_vs_rust_rel_insn = 4.2186
+blood_rel_vs_rust_rel_verdict = "Faster: 3.34x [3.19..3.50]"
+blood_thin_vs_rust_rel_wall = 3.2377
+blood_thin_vs_rust_rel_insn = 4.0944
+blood_thin_vs_rust_rel_verdict = "Faster: 3.25x [2.95..3.54]"
+blood_thin_vs_rust_thin_wall = 3.3476
+blood_thin_vs_rust_thin_insn = 4.1068
+blood_thin_vs_rust_thin_verdict = "Inconclusive (Bimodal): 3.45x [3.23..4.29]"
+blood_thin_vs_pcre2_jit_wall = 1.6412
+blood_thin_vs_pcre2_jit_insn = 2.0815
+blood_thin_vs_pcre2_jit_verdict = "Inconclusive (Bimodal): 1.65x [1.59..2.08]"
+blood_dispatch = "uses_pike=false flat_dfa=true teddy=false teddy_full=false (fixed-gap inner pair '-' + '-' at gap 3 + flat DFA)"
+
+[[workload]]
+name = "bounded_dot"
+category = "bounded-repeat-dotstar"
+pattern = "Sherlock.{0,20}Holmes"
+mode = "find_all"
+unicode = true
+file = "data/en-sampled.txt"
+corpus_bytes = 899232
+iters = 250
+bytes_scanned = 224808000
+matches_per_iter = 513
+expected_stdout = "128250 59234971250 59236895000"
+expected_blake3 = "7ba0216f09d64b0fde76fd95b4557c6cec2a7448db3b2688ddf04ccd2235dc73"
+expected_sha256 = "eb990f1e520f6ad7bee31f9cdcac28e24410e07dee4036d8ad7a57494571393a"
+runs = 10
+warmup = 3
+order = "abba"
+blood_rel_vs_rust_rel_wall = 1.0297
+blood_rel_vs_rust_rel_insn = 0.8081
+blood_rel_vs_rust_rel_verdict = "Inconclusive (OverlappingCi): 1.04x [0.95..1.07]"
+blood_thin_vs_rust_rel_wall = 1.1181
+blood_thin_vs_rust_rel_insn = 0.867
+blood_thin_vs_rust_rel_verdict = "Faster: 1.12x [1.11..1.13]"
+blood_thin_vs_rust_thin_wall = 1.0479
+blood_thin_vs_rust_thin_insn = 0.8669
+blood_thin_vs_rust_thin_verdict = "Inconclusive (BelowThreshold): 1.05x [1.01..1.06]"
+blood_thin_vs_pcre2_jit_wall = 0.7492
+blood_thin_vs_pcre2_jit_insn = 0.8383
+blood_thin_vs_pcre2_jit_verdict = "Inconclusive (Bimodal): 0.75x [0.62..0.85]"
+blood_dispatch = "uses_pike=false flat_dfa=false teddy=false teddy_full=false (LeadSkip.Exact prefix 'Sherlock' + forward-only DFA)"
+
+[[workload]]
+name = "quoted_str"
+category = "quoted-string"
+pattern = "\"[^\"]{0,30}\""
+mode = "find_all"
+unicode = true
+file = "data/rust-src-tools.txt"
+corpus_bytes = 7384531
+iters = 15
+bytes_scanned = 110767965
+matches_per_iter = 19262
+expected_stdout = "288930 1121438952795 1121441980650"
+expected_blake3 = "9f3b1c6c0396a9040870fbf28ce54fdc3de6850c6bca3eb200417eca58c67b94"
+expected_sha256 = "b476180db966028da2d362db6dabd64afa7774de9fdbab8a7cbd474441713334"
+runs = 10
+warmup = 3
+order = "abba"
+blood_rel_vs_rust_rel_wall = 1.0204
+blood_rel_vs_rust_rel_insn = 0.6817
+blood_rel_vs_rust_rel_verdict = "Inconclusive (Noisy): 1.02x [0.91..1.17]"
+blood_thin_vs_rust_rel_wall = 0.9683
+blood_thin_vs_rust_rel_insn = 0.7626
+blood_thin_vs_rust_rel_verdict = "Inconclusive (Noisy): 0.93x [0.87..1.02]"
+blood_thin_vs_rust_thin_wall = 0.9181
+blood_thin_vs_rust_thin_insn = 0.7625
+blood_thin_vs_rust_thin_verdict = "Inconclusive (Noisy): 0.97x [0.86..1.05]"
+blood_thin_vs_pcre2_jit_wall = 0.7327
+blood_thin_vs_pcre2_jit_insn = 0.6089
+blood_thin_vs_pcre2_jit_verdict = "Slower: 0.72x [0.68..0.75]"
+blood_dispatch = "uses_pike=false flat_dfa=true teddy=false teddy_full=false (single-byte '\"' skip + flat DFA; 19,262 spans/iter buffered into reused buf<Span>)"
+
+[diagnostic_ci_ascii]
+pattern = "(?i)sherlock"
+mode = "bytes_find_all"
+unicode = false
+file = "data/en-sampled.txt"
+iters = 1000
+expected_blake3 = "3575a4cf2ac8a51c092f90a261d126432415909b44ffbcf5aec662c49bedaf28"
+blood_thin_vs_rust_rel_wall = 4.2211
+blood_thin_vs_rust_rel_insn = 3.9495
+blood_thin_vs_pcre2_jit_wall = 2.4444
+blood_thin_vs_pcre2_jit_insn = 2.8086
+
+[pathological_a25]
+pattern = "a?^25 a^25"
+file = "data/a25.txt"
+expected_stdout_x1 = "1 0 25"
+blood_thin_vs_rust_rel_x200000_wall = 0.9912
+blood_thin_vs_rust_rel_x200000_insn = 0.6831
+blood_thin_vs_go_rel_x20000_wall = 34.1408
+blood_thin_vs_go_rel_x20000_insn = 56.6331
+pcre2_jit_result = "PCRE2_ERROR_MATCHLIMIT (-47) at n>=23 (default 10M backtracking limit)"

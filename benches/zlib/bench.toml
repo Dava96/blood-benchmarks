@@ -1,0 +1,16 @@
+[benchmark]
+name = "zlib"
+title = "zlib / DEFLATE compression and decompression (std.compress.deflate)"
+category = "compression"
+tier = "idiomatic-safe"
+unsafe_allowed_blood = false
+ffi_allowed_blood = false
+blood_repo_dep = true
+blood_repo = "anomalyco/blood"
+blood_package = "std/compress/deflate"
+description = "Zero-unsafe pure-Blood zlib/DEFLATE codec (std.compress.deflate) vs stock unrestricted libdeflate (clang -O3 -march=x86-64-v3 by default, or -march=native) on full Silesia-12 (211,938,580 B)."
+
+[fairness_notes]
+isa_matching = "Stock unrestricted libdeflate is built with no feature-disabling preprocessor defines (its runtime CPUID-dispatched kernels remain enabled, and -march=native builds unrestricted native code, so zlib-libdeflate may contain %zmm instructions). Blood targets BLOOD_CPU=x86-64-v3 (0 %zmm verified on zlib-blood); historical pre-v0.1.0 receipts record their exact build flags and %zmm counts."
+ratio_vs_speed = "Compressed byte counts for levels 1, 6, and 9 are recorded alongside throughput and disclosed in the receipt caveats. Every compressed file is round-trip decompressed and byte-verified by libdeflate."
+archived_v0012 = "Replaces the prior unqualified v0.0.12 custom-summary receipt (15.5 MB subset, no parity digest) with a reproducible, full Silesia-12 (211,938,580 B), paired bbench.v1 suite."

@@ -1,0 +1,20 @@
+namespace bench.sched;
+
+fn r4_queue_flood(n: u64) -> Metrics needs { std.tasks.Tasks, CpuClock } {
+    let samples: Vec<u64> = Vec.with_capacity(n)
+    let mark = Mark.begin()
+    let checksum = scope {
+        let jobs: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.with_capacity(n)
+        for i in 0..n {
+            let start = std.perf.now_ns()
+            let job: std.tasks.Task<u64, std.tasks.NoError> = fork { spin(i + 1, 32) }
+            let latency = std.perf.now_ns() - start
+            samples.push(latency)
+            jobs.push_linear(move job)
+        }
+        join_ordered(move jobs, 0)
+    }
+    let m = mark.finish(n, checksum)
+    m.latencies(mut samples)
+    m
+}

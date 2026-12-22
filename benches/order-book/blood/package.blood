@@ -1,0 +1,13 @@
+/// `order_book`: buffered-report C-ABI cdylib wrapping `order_book_core`.
+Package {
+    name: "order_book"
+    src: "src"
+    deps: [Dep { name: "order_book_core" }]
+    ffi: .Some { value: Ffi {
+        symbols: ["ob_*"]
+        common: Link {
+            libs: ["ob_buf_sink"]
+            ld_flags: ["-Llib"]
+        }
+    } }
+}

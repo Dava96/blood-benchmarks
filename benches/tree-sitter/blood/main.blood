@@ -1,0 +1,543 @@
+namespace bsitter
+
+const USAGE: str = "usage: bsitter <sexp|stats|points|fresh|inc|inc-sexp|edit-sexp|edit-points|persist-edit|inc-info> <grammar.bstb> <file> [args...]"
+const MAX_SRC_LEN: u64 = 4294967294
+
+struct CliError {
+    msg: str,
+}
+
+@derive(Copy)
+enum RootName {
+    Empty,
+    Null,
+    Sym(u16),
+}
+
+@derive(Copy)
+struct RootInfo {
+    name: RootName,
+    start: u64,
+    end: u64,
+    has_error: u64,
+}
+
+@derive(Copy)
+enum Mode {
+    Sexp,
+    Stats,
+    Points,
+    Fresh { iters: u64 },
+    Inc { iters: u64, offset: u64, byte_a: u8, byte_b: u8 },
+    IncSexp { iters: u64, offset: u64, byte_a: u8, byte_b: u8 },
+    EditSexp { start: u32, old_end: u32, new_end: u32 },
+    EditPoints { start: u32, old_end: u32, new_end: u32 },
+    PersistEdit { start: u32, old_end: u32, new_end: u32 },
+    IncInfo { start: u32, old_end: u32, new_end: u32 },
+}
+
+struct EditRun {
+    tree: Tree,
+    root: RootInfo,
+    checksum: u64,
+}
+
+fn push_sym_name(mut out: std.bytes.Bytes, sym: u16, lang: Language) {
+    if sym == SYM_ERROR || sym == SYM_ERROR_REPEAT {
+        out.push_str("ERROR")
+        return
+    }
+    let sp = lang.sym_names[sym.to_u64()]
+    let off = sp.off.to_u64()
+    let len = sp.len.to_u64()
+    if len > 0 {
+        out.push_bytes(lang.str_pool[off..off + len])
+    }
+}
+
+fn root_name_of(tree: Tree) -> RootName {
+    if tree.root == NODE_NONE {
+        .Null
+    } else {
+        .Sym(tree.nodes[tree.root.to_u64()].symbol)
+    }
+}
+
+@inline
+fn summarize_root(tree: Tree) -> RootInfo {
+    if tree.root == NODE_NONE {
+        return RootInfo { name: .Null, start: 0, end: 0, has_error: 1 }
+    }
+    let rn = tree.nodes[tree.root.to_u64()]
+    let start = rn.pad_bytes.to_u64()
+    RootInfo {
+        name: .Sym(rn.symbol),
+        start: start,
+        end: start + rn.size_bytes.to_u64(),
+        has_error: if node_has_error(rn) { 1 } else { 0 },
+    }
+}
+
+fn report_root(mut out: std.bytes.Bytes, info: RootInfo, lang: Language) {
+    out.push_str("root=")
+    match info.name {
+        .Empty => { () },
+        .Null => out.push_str("NULL"),
+        .Sym(sym) => push_sym_name(mut out, sym, lang),
+    }
+    out.push_str(" start=")
+    out.push_u64(info.start)
+    out.push_str(" end=")
+    out.push_u64(info.end)
+}
+
+fn read_bytes_or_err(file_path: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        .Some(std.sys.Fs.read(file_path)?)
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("error: $path: $kind")
+            .None
+        },
+    }
+}
+
+fn write_all(out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(out.view_of())?
+        0
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("error: $path: $kind")
+            1
+        },
+    }
+}
+
+fn write_tree_sexp(tree: Tree, lang: Language, src_len: u64) -> u8 needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.with_capacity(src_len * 4 + 64)
+    write_sexp(tree, lang, mut out)
+    out.push_byte('\n')
+    write_all(out)
+}
+
+fn report_run(label: str, iters: u64, info: RootInfo, checksum: u64, lang: Language) -> u8 needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_str(label)
+    out.push_str(" iters=")
+    out.push_u64(iters)
+    out.push_byte(' ')
+    report_root(mut out, info, lang)
+    out.push_str(" has_error=")
+    out.push_u64(info.has_error)
+    out.push_str(" checksum=")
+    out.push_u64(checksum)
+    out.push_byte('\n')
+    write_all(out)
+}
+
+fn parse_u64_arg(s: str, name: str) -> u64 fails { CliError } {
+    std.num.parse_u64(s) catch {
+        std.Malformed { .. } => fail CliError { msg: "invalid integer for $name: $s" },
+        std.Overflow { .. } => fail CliError { msg: "integer overflow for $name: $s" },
+    }
+}
+
+fn parse_u32_arg(s: str, name: str) -> u32 fails { CliError } {
+    let v = parse_u64_arg(s, name)?
+    if v > 4294967295 {
+        fail CliError { msg: "integer out of u32 range for $name: $s" }
+    }
+    v.to_u32()
+}
+
+fn parse_byte_arg(s: str, name: str) -> u8 fails { CliError } {
+    if s.len() == 0 {
+        fail CliError { msg: "empty byte argument for $name" }
+    }
+    s.byte(0)
+}
+
+fn require_args(args: Vec<str>, min_len: u64) fails { CliError } {
+    if args.len() < min_len {
+        fail CliError { msg: USAGE }
+    }
+}
+
+fn parse_mode(args: Vec<str>) -> Mode fails { CliError } {
+    let name = args[0]
+    if name == "sexp" {
+        return .Sexp
+    }
+    if name == "stats" {
+        return .Stats
+    }
+    if name == "points" {
+        return .Points
+    }
+    if name == "fresh" {
+        require_args(args, 4)?
+        return .Fresh { iters: parse_u64_arg(args[3], "iters")? }
+    }
+    if name == "inc" || name == "inc-sexp" {
+        require_args(args, 7)?
+        let iters = parse_u64_arg(args[3], "iters")?
+        let offset = parse_u64_arg(args[4], "offset")?
+        let ba = parse_byte_arg(args[5], "byte_a")?
+        let bb = parse_byte_arg(args[6], "byte_b")?
+        if name == "inc" {
+            return .Inc { iters: iters, offset: offset, byte_a: ba, byte_b: bb }
+        }
+        return .IncSexp { iters: iters, offset: offset, byte_a: ba, byte_b: bb }
+    }
+    if name == "edit-sexp" || name == "edit-points" || name == "persist-edit" || name == "inc-info" {
+        require_args(args, 7)?
+        let start = parse_u32_arg(args[3], "start")?
+        let old_end = parse_u32_arg(args[4], "old_end")?
+        let new_end = parse_u32_arg(args[5], "new_end")?
+        if start > old_end || start > new_end {
+            fail CliError { msg: "invalid edit range: start exceeds end" }
+        }
+        if name == "edit-sexp" {
+            return .EditSexp { start: start, old_end: old_end, new_end: new_end }
+        }
+        if name == "edit-points" {
+            return .EditPoints { start: start, old_end: old_end, new_end: new_end }
+        }
+        if name == "persist-edit" {
+            return .PersistEdit { start: start, old_end: old_end, new_end: new_end }
+        }
+        return .IncInfo { start: start, old_end: old_end, new_end: new_end }
+    }
+    fail CliError { msg: "unknown mode: $name" }
+}
+
+@inline
+fn edit_loop(
+    mut p: Parser,
+    mut src: Vec<u8>,
+    lang: Language,
+    iters: u64,
+    offset: u64,
+    byte_a: u8,
+    byte_b: u8,
+    track_stats: bool,
+) -> EditRun fails { CliError } {
+    if offset >= src.len() || offset > MAX_SRC_LEN {
+        fail CliError { msg: "offset out of bounds" }
+    }
+    let off32 = offset.to_u32()
+    let sp = point_for_offset(src.view_of(), off32)
+    let ep = Point { row: sp.row, col: sp.col + 1 }
+    let edit = InputEdit {
+        start_byte: off32,
+        old_end_byte: off32 + 1,
+        new_end_byte: off32 + 1,
+        start_point: sp,
+        old_end_point: ep,
+        new_end_point: ep,
+    }
+    src[offset] = byte_a
+    let tree = parse_fresh(mut p, lang, src.view_of())
+    let live_hint = tree.nodes.len()
+    let checksum: u64 = 0
+    let root = RootInfo { name: .Empty, start: 0, end: 0, has_error: 0 }
+    let i: u64 = 0
+    while i < iters {
+        src[offset] = if (i & 1) == 0 { byte_b } else { byte_a }
+        let edited_root = parser_edit_tree(mut p, mut tree, tree.root, edit)
+        parse_incremental(mut p, mut tree, lang, src.view_of(), edited_root, live_hint)
+        if track_stats {
+            root = summarize_root(tree)
+            let rcc = parser_root_child_count(mut p, tree, lang).to_u64()
+            checksum += root.end + rcc + root.has_error
+        }
+        i += 1
+    }
+    root.name = root_name_of(tree)
+    EditRun { tree: move tree, root: root, checksum: checksum }
+}
+
+const EDIT_OUT_SEXP: u8 = 0
+const EDIT_OUT_POINTS: u8 = 1
+const EDIT_OUT_PERSIST: u8 = 2
+const EDIT_OUT_INFO: u8 = 3
+
+fn fnv_mix(h: u64, v: u64) -> u64 {
+    (h ^ v).wrapping_mul(1099511628211)
+}
+
+fn hash_tree_prefix(tree: Tree, n_nodes: u64, n_children: u64, n_dp: u64, n_ext_spans: u64, n_ext_blob: u64) -> u64 {
+    let h: u64 = 14695981039346656037
+    h = fnv_mix(h, n_nodes)
+    h = fnv_mix(h, n_children)
+    h = fnv_mix(h, n_dp)
+    h = fnv_mix(h, n_ext_spans)
+    h = fnv_mix(h, n_ext_blob)
+    for i in 0..n_nodes {
+        let n = tree.nodes[i]
+        h = fnv_mix(h, n.symbol.to_u64())
+        h = fnv_mix(h, n.parse_state.to_u64())
+        h = fnv_mix(h, n.first_leaf_sym.to_u64())
+        h = fnv_mix(h, n.first_leaf_state.to_u64())
+        h = fnv_mix(h, n.production_id.to_u64())
+        h = fnv_mix(h, n.child_count.to_u64())
+        h = fnv_mix(h, n.flags.to_u64())
+        h = fnv_mix(h, n.repeat_depth.to_u64())
+        h = fnv_mix(h, n.pad_bytes.to_u64())
+        h = fnv_mix(h, n.size_bytes.to_u64())
+        h = fnv_mix(h, n.lookahead_bytes.to_u64())
+        h = fnv_mix(h, n.children_start.to_u64())
+    }
+    for i in 0..n_children {
+        h = fnv_mix(h, tree.children[i].to_u64())
+    }
+    for i in 0..n_dp {
+        let d = tree.dyn_prec[i]
+        let du: u64 = if d >= 0 { d.to_u64() } else { (d.to_i64() + 4294967296).to_u64() }
+        h = fnv_mix(h, du)
+    }
+    for i in 0..n_ext_spans {
+        let sp = tree.ext_spans[i]
+        h = fnv_mix(h, sp.off.to_u64())
+        h = fnv_mix(h, sp.len.to_u64())
+    }
+    for i in 0..n_ext_blob {
+        h = fnv_mix(h, tree.ext_blob[i].to_u64())
+    }
+    h
+}
+
+fn check_tree_prefix(
+    tree: Tree,
+    n_nodes: u64,
+    n_children: u64,
+    n_dp: u64,
+    n_ext_spans: u64,
+    n_ext_blob: u64,
+    expected: u64,
+) -> bool {
+    if tree.nodes.len() < n_nodes
+        || tree.children.len() < n_children
+        || tree.dyn_prec.len() < n_dp
+        || tree.ext_spans.len() < n_ext_spans
+        || tree.ext_blob.len() < n_ext_blob
+    {
+        return false
+    }
+    hash_tree_prefix(tree, n_nodes, n_children, n_dp, n_ext_spans, n_ext_blob) == expected
+}
+
+fn apply_single_edit(
+    mut p: Parser,
+    lang: Language,
+    src: [u8],
+    start: u32,
+    old_end: u32,
+    new_end: u32,
+    new_path: str,
+    out_kind: u8,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(new_vec) = read_bytes_or_err(new_path) else { return 1 }
+    if new_vec.len() > MAX_SRC_LEN {
+        std.sys.Stdio.eprintln("error: input file too large")
+        return 1
+    }
+    let edit = InputEdit {
+        start_byte: start,
+        old_end_byte: old_end,
+        new_end_byte: new_end,
+        start_point: point_for_offset(src, start),
+        old_end_point: point_for_offset(src, old_end),
+        new_end_point: point_for_offset(new_vec.view_of(), new_end),
+    }
+    let tree = parse_fresh(mut p, lang, src)
+    let old_root = tree.root
+    let before_nodes = tree.nodes.len()
+    let before_children = tree.children.len()
+    let before_dp = tree.dyn_prec.len()
+    let before_ext_spans = tree.ext_spans.len()
+    let before_ext_blob = tree.ext_blob.len()
+    let prefix_hash: u64 = if out_kind == EDIT_OUT_PERSIST {
+        hash_tree_prefix(tree, before_nodes, before_children, before_dp, before_ext_spans, before_ext_blob)
+    } else {
+        0
+    }
+    let init_lexed = p.last_lexed_tokens
+    let edited_root = parser_edit_tree(mut p, mut tree, old_root, edit)
+
+    if out_kind == EDIT_OUT_PERSIST {
+        if !check_tree_prefix(
+            tree, before_nodes, before_children, before_dp, before_ext_spans, before_ext_blob, prefix_hash,
+        ) {
+            std.sys.Stdio.eprintln("error: persistent frozen prefix mutated by parser_edit_tree")
+            return 1
+        }
+        let new_root = parse_incremental_from(mut p, mut tree, lang, new_vec.view_of(), edited_root)
+        if !check_tree_prefix(
+            tree, before_nodes, before_children, before_dp, before_ext_spans, before_ext_blob, prefix_hash,
+        ) {
+            std.sys.Stdio.eprintln("error: persistent frozen prefix mutated by parse_incremental_from")
+            return 1
+        }
+        let out = std.bytes.Bytes.with_capacity((src.len() + new_vec.len()) * 4 + 128)
+        write_sexp_root(tree, old_root, lang, mut out)
+        out.push_byte('\n')
+        write_sexp_root(tree, new_root, lang, mut out)
+        out.push_byte('\n')
+        return write_all(out)
+    }
+
+    parse_incremental(mut p, mut tree, lang, new_vec.view_of(), edited_root, before_nodes)
+    if out_kind == EDIT_OUT_SEXP {
+        return write_tree_sexp(tree, lang, new_vec.len())
+    }
+    if out_kind == EDIT_OUT_POINTS {
+        let out = std.bytes.Bytes.with_capacity(new_vec.len() * 2 + 64)
+        write_points_root(tree, tree.root, lang, mut out)
+        return write_all(out)
+    }
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_str("before_nodes=")
+    out.push_u64(before_nodes)
+    out.push_str(" after_nodes=")
+    out.push_u64(tree.nodes.len())
+    out.push_str(" init_lexed=")
+    out.push_u64(init_lexed)
+    out.push_str(" inc_lexed=")
+    out.push_u64(p.last_lexed_tokens)
+    out.push_str(" reused=")
+    out.push_u64(p.last_reused_nodes)
+    out.push_byte('\n')
+    write_all(out)
+}
+
+fn run_inc(
+    mut p: Parser,
+    mut src: Vec<u8>,
+    lang: Language,
+    iters: u64,
+    offset: u64,
+    byte_a: u8,
+    byte_b: u8,
+    emit_sexp: bool,
+) -> u8 needs { std.sys.Stdio } {
+    let res: Option<EditRun> = try {
+        .Some(edit_loop(mut p, mut src, lang, iters, offset, byte_a, byte_b, !emit_sexp)?)
+    } catch {
+        CliError { msg } => {
+            std.sys.Stdio.eprintln("error: $msg")
+            .None
+        },
+    }
+    let .Some(er) = move res else { return 2 }
+    if emit_sexp {
+        return write_tree_sexp(er.tree, lang, src.len())
+    }
+    report_run("inc", iters, er.root, er.checksum, lang)
+}
+
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() < 3 {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let mode_res: Option<Mode> = try {
+        .Some(parse_mode(args)?)
+    } catch {
+        CliError { msg } => {
+            std.sys.Stdio.eprintln("error: $msg")
+            .None
+        },
+    }
+    let .Some(mode) = mode_res else { return 2 }
+
+    let .Some(gram_bytes) = read_bytes_or_err(args[1]) else { return 1 }
+    let lang_res: Option<Language> = try {
+        .Some(load_language(gram_bytes.view_of())?)
+    } catch {
+        BadTable { msg } => {
+            std.sys.Stdio.eprintln("error: bad table: $msg")
+            .None
+        },
+    }
+    let .Some(lang) = move lang_res else { return 1 }
+
+    let p = parser_new()
+    if !parser_set_scanner(mut p, lang) {
+        std.sys.Stdio.eprintln("error: unsupported external scanner for grammar")
+        return 1
+    }
+
+    let .Some(src_vec) = read_bytes_or_err(args[2]) else { return 1 }
+    if src_vec.len() > MAX_SRC_LEN {
+        std.sys.Stdio.eprintln("error: input file too large")
+        return 1
+    }
+
+    match mode {
+        .Sexp => {
+            let tree = parse_fresh(mut p, lang, src_vec.view_of())
+            write_tree_sexp(tree, lang, src_vec.len())
+        },
+        .Stats => {
+            let tree = parse_fresh(mut p, lang, src_vec.view_of())
+            let info = summarize_root(tree)
+            let st = tree_stats(tree, lang)
+            let out = std.bytes.Bytes.with_capacity(128)
+            report_root(mut out, info, lang)
+            out.push_str(" visible=")
+            out.push_u64(st.visible)
+            out.push_str(" named=")
+            out.push_u64(st.named)
+            out.push_str(" has_error=")
+            out.push_u64(info.has_error)
+            out.push_byte('\n')
+            write_all(out)
+        },
+        .Points => {
+            let tree = parse_fresh(mut p, lang, src_vec.view_of())
+            let out = std.bytes.Bytes.with_capacity(src_vec.len() * 2 + 64)
+            write_points_root(tree, tree.root, lang, mut out)
+            write_all(out)
+        },
+        .Fresh { iters } => {
+            let checksum: u64 = 0
+            let info = RootInfo { name: .Empty, start: 0, end: 0, has_error: 0 }
+            let i: u64 = 0
+            while i < iters {
+                let tree = parse_fresh(mut p, lang, src_vec.view_of())
+                info = summarize_root(tree)
+                let rcc = parser_root_child_count(mut p, tree, lang).to_u64()
+                checksum += info.end + rcc + info.has_error
+                i += 1
+            }
+            report_run("fresh", iters, info, checksum, lang)
+        },
+        .Inc { iters, offset, byte_a, byte_b } => {
+            run_inc(mut p, mut src_vec, lang, iters, offset, byte_a, byte_b, false)
+        },
+        .IncSexp { iters, offset, byte_a, byte_b } => {
+            run_inc(mut p, mut src_vec, lang, iters, offset, byte_a, byte_b, true)
+        },
+        .EditSexp { start, old_end, new_end } => {
+            apply_single_edit(mut p, lang, src_vec.view_of(), start, old_end, new_end, args[6], EDIT_OUT_SEXP)
+        },
+        .EditPoints { start, old_end, new_end } => {
+            apply_single_edit(mut p, lang, src_vec.view_of(), start, old_end, new_end, args[6], EDIT_OUT_POINTS)
+        },
+        .PersistEdit { start, old_end, new_end } => {
+            apply_single_edit(mut p, lang, src_vec.view_of(), start, old_end, new_end, args[6], EDIT_OUT_PERSIST)
+        },
+        .IncInfo { start, old_end, new_end } => {
+            apply_single_edit(mut p, lang, src_vec.view_of(), start, old_end, new_end, args[6], EDIT_OUT_INFO)
+        },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args = std.os.args()
+        run(args)
+    }
+}

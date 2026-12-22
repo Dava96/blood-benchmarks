@@ -1,0 +1,154 @@
+namespace nbody;
+
+@derive(Copy)
+struct Body {
+    x: f64,
+    y: f64,
+    z: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    mass: f64,
+}
+
+fn energy(b: buf<Body>) -> f64 {
+    let e: f64 = 0.0;
+    let i: u64 = 0;
+    while i < 5 {
+        e = e + 0.5 * b[i].mass * (b[i].vx * b[i].vx + b[i].vy * b[i].vy + b[i].vz * b[i].vz);
+        let j: u64 = i + 1;
+        while j < 5 {
+            let dx: f64 = b[i].x - b[j].x;
+            let dy: f64 = b[i].y - b[j].y;
+            let dz: f64 = b[i].z - b[j].z;
+            e = e - (b[i].mass * b[j].mass) / std.f64.sqrt(dx * dx + dy * dy + dz * dz);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    e
+}
+
+fn round_ll(x: f64) -> i64 {
+    if x >= 0.0 {
+        (x + 0.5).to_i64()
+    } else {
+        (x - 0.5).to_i64()
+    }
+}
+
+pub fn run() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let pi: f64 = 3.141592653589793;
+    let sm: f64 = 4.0 * pi * pi;
+    let dpy: f64 = 365.24;
+    let b: buf<Body> = std.buf.filled(5, Body {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        vx: 0.0,
+        vy: 0.0,
+        vz: 0.0,
+        mass: 0.0,
+    });
+    b[0] = Body {
+        x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, mass: sm,
+    };
+    b[1] = Body {
+        x: 4.84143144246472090e+00,
+        y: -1.16032004402742839e+00,
+        z: -1.03622044471123109e-01,
+        vx: 1.66007664274403694e-03 * dpy,
+        vy: 7.69901118419740425e-03 * dpy,
+        vz: -6.90460016972063023e-05 * dpy,
+        mass: 9.54791938424326609e-04 * sm,
+    };
+    b[2] = Body {
+        x: 8.34336671824457987e+00,
+        y: 4.12479856412430479e+00,
+        z: -4.03523417114321381e-01,
+        vx: -2.76742510726862411e-03 * dpy,
+        vy: 4.99852801234917238e-03 * dpy,
+        vz: 2.30417297573763929e-05 * dpy,
+        mass: 2.85885980666130812e-04 * sm,
+    };
+    b[3] = Body {
+        x: 1.28943695621391310e+01,
+        y: -1.51111514016986312e+01,
+        z: -2.23307578892655734e-01,
+        vx: 2.96460137564761618e-03 * dpy,
+        vy: 2.37847173959480950e-03 * dpy,
+        vz: -2.96589568540237556e-05 * dpy,
+        mass: 4.36624404335156298e-05 * sm,
+    };
+    b[4] = Body {
+        x: 1.53796971148509165e+01,
+        y: -2.59193146099879641e+01,
+        z: 1.79258772950371181e-01,
+        vx: 2.68067772490389322e-03 * dpy,
+        vy: 1.62824170038242295e-03 * dpy,
+        vz: -9.51592254519715870e-05 * dpy,
+        mass: 5.15138902046611451e-05 * sm,
+    };
+    let px: f64 = 0.0;
+    let py: f64 = 0.0;
+    let pz: f64 = 0.0;
+    let i: u64 = 0;
+    while i < 5 {
+        px = px + b[i].vx * b[i].mass;
+        py = py + b[i].vy * b[i].mass;
+        pz = pz + b[i].vz * b[i].mass;
+        i = i + 1;
+    }
+    b[0].vx = -px / sm;
+    b[0].vy = -py / sm;
+    b[0].vz = -pz / sm;
+    let e0: f64 = energy(b);
+    let step: u64 = 0;
+    while step < 5000000 {
+        i = 0;
+        while i < 5 {
+            let j: u64 = i + 1;
+            while j < 5 {
+                let dx: f64 = b[i].x - b[j].x;
+                let dy: f64 = b[i].y - b[j].y;
+                let dz: f64 = b[i].z - b[j].z;
+                let d2: f64 = dx * dx + dy * dy + dz * dz;
+                let mag: f64 = 0.01 / (d2 * std.f64.sqrt(d2));
+                let mjm: f64 = b[j].mass * mag;
+                let mim: f64 = b[i].mass * mag;
+                b[i].vx = b[i].vx - dx * mjm;
+                b[i].vy = b[i].vy - dy * mjm;
+                b[i].vz = b[i].vz - dz * mjm;
+                b[j].vx = b[j].vx + dx * mim;
+                b[j].vy = b[j].vy + dy * mim;
+                b[j].vz = b[j].vz + dz * mim;
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        i = 0;
+        while i < 5 {
+            b[i].x = b[i].x + 0.01 * b[i].vx;
+            b[i].y = b[i].y + 0.01 * b[i].vy;
+            b[i].z = b[i].z + 0.01 * b[i].vz;
+            i = i + 1;
+        }
+        step = step + 1;
+    }
+    let e1: f64 = energy(b);
+    let i0: i64 = round_ll(e0 * 1e9);
+    let i1: i64 = round_ll(e1 * 1e9);
+    let msg: str = "$i0 $i1\n";
+    std.sys.Stdio.write_out(msg)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        try {
+            run()?
+            0u8
+        } catch {
+            std.sys.IoError { .. } => 1u8
+        }
+    }
+}

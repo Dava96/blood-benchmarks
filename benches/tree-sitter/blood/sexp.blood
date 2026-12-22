@@ -1,0 +1,290 @@
+namespace bsitter
+
+@derive(Copy)
+struct SexpFrame {
+    node_id: u32,
+    alias_sym: u16,
+    alias_named: bool,
+    field_id: u16,
+    is_root: bool,
+    is_visible: bool,
+    pre_written: bool,
+    child_idx: u32,
+    structural_idx: u32,
+    prod_id: u16,
+}
+
+@derive(Copy)
+struct PointFrame {
+    node_id: u32,
+    alias_sym: u16,
+    alias_named: bool,
+    is_visible: bool,
+    is_root: bool,
+    emitted: bool,
+    child_idx: u32,
+    structural_idx: u32,
+    prod_id: u16,
+    cur_pt: Point,
+}
+
+fn push_span(mut out: std.bytes.Bytes, pool: Vec<u8>, sp: StrSpan) {
+    let off = sp.off.to_u64()
+    let len = sp.len.to_u64()
+    if len > 0 {
+        out.push_bytes(pool[off..off + len])
+    }
+}
+
+/// Format `root` as a single-line S-expression matching C `ts_node_string(root)`.
+pub fn write_sexp_root(tree: Tree, root: u32, lang: Language, mut out: std.bytes.Bytes) {
+    if root == NODE_NONE {
+        out.push_str("(NULL)")
+        return
+    }
+    let stack = Vec.with_capacity<SexpFrame>(64)
+    let rn = tree.nodes[root.to_u64()]
+    stack.push(SexpFrame {
+        node_id: root,
+        alias_sym: 0,
+        alias_named: false,
+        field_id: 0,
+        is_root: true,
+        is_visible: false,
+        pre_written: false,
+        child_idx: 0,
+        structural_idx: 0,
+        prod_id: rn.production_id,
+    })
+
+    let max_alias = lang.max_alias_seq_len
+
+    while stack.len() > 0 {
+        let top_idx = stack.len() - 1
+        let f = stack[top_idx]
+        let n = tree.nodes[f.node_id.to_u64()]
+
+        if !f.pre_written {
+            let is_vis = node_is_missing(n) || if f.alias_sym != 0 {
+                f.alias_named
+            } else {
+                node_is_visible(n) && node_is_named(n)
+            }
+
+            if is_vis {
+                if !f.is_root {
+                    out.push_byte(' ')
+                    if f.field_id != 0 {
+                        push_span(mut out, lang.str_pool, lang.field_names[f.field_id.to_u64()])
+                        out.push_str(": ")
+                    }
+                }
+                if node_is_error(n) && n.child_count == 0 && n.size_bytes > 0 {
+                    out.push_str("(UNEXPECTED '")
+                    let cp = leaf_aux(tree, n)
+                    if cp >= 32 && cp < 127 {
+                        out.push_byte(cp.to_u8())
+                    } else if cp == 10 {
+                        out.push_str("\\n")
+                    } else if cp == 13 {
+                        out.push_str("\\r")
+                    } else if cp == 9 {
+                        out.push_str("\\t")
+                    } else {
+                        out.push_byte('?')
+                    }
+                    out.push_byte('\'')
+                } else if node_is_error(n) {
+                    out.push_str("(ERROR")
+                } else {
+                    let sym = if f.alias_sym != 0 { f.alias_sym } else { n.symbol }
+                    let sp = lang.sym_names[sym.to_u64()]
+                    if node_is_missing(n) {
+                        out.push_str("(MISSING ")
+                        if f.alias_named || node_is_named(n) {
+                            push_span(mut out, lang.str_pool, sp)
+                        } else {
+                            out.push_byte('"')
+                            push_span(mut out, lang.str_pool, sp)
+                            out.push_byte('"')
+                        }
+                    } else {
+                        out.push_byte('(')
+                        push_span(mut out, lang.str_pool, sp)
+                    }
+                }
+            } else if f.is_root {
+                let sym = if f.alias_sym != 0 { f.alias_sym } else { n.symbol }
+                let sp = lang.sym_names[sym.to_u64()]
+                if n.child_count > 0 {
+                    out.push_byte('(')
+                    push_span(mut out, lang.str_pool, sp)
+                } else if node_is_named(n) {
+                    out.push_byte('(')
+                    push_span(mut out, lang.str_pool, sp)
+                    out.push_byte(')')
+                } else {
+                    out.push_str("(\"")
+                    push_span(mut out, lang.str_pool, sp)
+                    out.push_str("\")")
+                }
+            }
+
+            f.is_visible = is_vis
+            f.pre_written = true
+            stack[top_idx] = f
+        }
+
+        if f.child_idx < node_child_count(tree, n) {
+            let cid = tree.children[node_children_start(n) + f.child_idx.to_u64()]
+            let ch = tree.nodes[cid.to_u64()]
+            f.child_idx += 1
+
+            let a_sym: u16 = 0
+            let a_nam = false
+            let ch_field: u16 = 0
+
+            if !node_is_extra(ch) {
+                if max_alias > 0 && f.prod_id.to_u32() < lang.production_id_count && f.structural_idx < max_alias {
+                    a_sym = lang.alias_sequences[f.prod_id.to_u64() * max_alias.to_u64() + f.structural_idx.to_u64()]
+                    if a_sym != 0 {
+                        a_nam = (lang.symbol_meta[a_sym.to_u64()] & META_NAMED) != 0
+                    }
+                }
+                ch_field = if f.is_visible { 0 } else { f.field_id }
+                if f.prod_id.to_u32() < lang.production_id_count {
+                    let fms = lang.field_map_slices[f.prod_id.to_u64()]
+                    let mi: u16 = 0
+                    while mi < fms.length {
+                        let fme = lang.field_map_entries[fms.index.to_u64() + mi.to_u64()]
+                        if fme.inherited == 0 && fme.child_index.to_u32() == f.structural_idx {
+                            ch_field = fme.field_id
+                            break
+                        }
+                        mi += 1
+                    }
+                }
+                f.structural_idx += 1
+            }
+
+            stack[top_idx] = f
+            stack.push(SexpFrame {
+                node_id: cid,
+                alias_sym: a_sym,
+                alias_named: a_nam,
+                field_id: ch_field,
+                is_root: false,
+                is_visible: false,
+                pre_written: false,
+                child_idx: 0,
+                structural_idx: 0,
+                prod_id: ch.production_id,
+            })
+            continue
+        }
+
+        if f.is_visible || (f.is_root && n.child_count > 0) {
+            out.push_byte(')')
+        }
+        let _ = stack.pop() catch { NotFound => break }
+    }
+}
+
+pub fn write_sexp(tree: Tree, lang: Language, mut out: std.bytes.Bytes) {
+    write_sexp_root(tree, tree.root, lang, mut out)
+}
+
+/// Emit `<type> <srow>:<scol>-<erow>:<ecol>\n` for every named visible node matching `c/main.c` `points`.
+pub fn write_points_root(tree: Tree, root: u32, lang: Language, mut out: std.bytes.Bytes) {
+    if root == NODE_NONE {
+        return
+    }
+    let stack = Vec.with_capacity<PointFrame>(64)
+    let rn = tree.nodes[root.to_u64()]
+    stack.push(PointFrame {
+        node_id: root,
+        alias_sym: 0,
+        alias_named: false,
+        is_visible: true,
+        is_root: true,
+        emitted: false,
+        child_idx: 0,
+        structural_idx: 0,
+        prod_id: rn.production_id,
+        cur_pt: point_zero(),
+    })
+
+    let max_alias = lang.max_alias_seq_len
+
+    while stack.len() > 0 {
+        let top_idx = stack.len() - 1
+        let f = stack[top_idx]
+        let n = tree.nodes[f.node_id.to_u64()]
+        if !f.emitted {
+            if f.is_visible || f.is_root {
+                let is_nam = if f.alias_sym != 0 { f.alias_named } else { node_is_named(n) }
+                if is_nam {
+                    let pe = node_point_extent(tree, n)
+                    let sp = point_add(f.cur_pt, Point { row: pe.pad_row, col: pe.pad_col })
+                    let ep = point_add(sp, Point { row: pe.size_row, col: pe.size_col })
+                    let sym = if f.alias_sym != 0 { f.alias_sym } else { n.symbol }
+                    if sym == SYM_ERROR || sym == SYM_ERROR_REPEAT {
+                        out.push_str("ERROR")
+                    } else {
+                        push_span(mut out, lang.str_pool, lang.sym_names[sym.to_u64()])
+                    }
+                    out.push_byte(' ')
+                    out.push_u64(sp.row.to_u64())
+                    out.push_byte(':')
+                    out.push_u64(sp.col.to_u64())
+                    out.push_byte('-')
+                    out.push_u64(ep.row.to_u64())
+                    out.push_byte(':')
+                    out.push_u64(ep.col.to_u64())
+                    out.push_byte('\n')
+                }
+            }
+            f.emitted = true
+            stack[top_idx] = f
+        }
+
+        if f.child_idx < node_child_count(tree, n) {
+            let cid = tree.children[node_children_start(n) + f.child_idx.to_u64()]
+            let ch = tree.nodes[cid.to_u64()]
+            let child_start_pt = f.cur_pt
+            let cpe = node_point_extent(tree, ch)
+            let c_after_pad = point_add(child_start_pt, Point { row: cpe.pad_row, col: cpe.pad_col })
+            f.cur_pt = point_add(c_after_pad, Point { row: cpe.size_row, col: cpe.size_col })
+            f.child_idx += 1
+
+            let a_sym: u16 = 0
+            let a_nam = false
+            if !node_is_extra(ch) {
+                if max_alias > 0 && f.prod_id.to_u32() < lang.production_id_count && f.structural_idx < max_alias {
+                    a_sym = lang.alias_sequences[f.prod_id.to_u64() * max_alias.to_u64() + f.structural_idx.to_u64()]
+                    if a_sym != 0 {
+                        a_nam = (lang.symbol_meta[a_sym.to_u64()] & META_NAMED) != 0
+                    }
+                }
+                f.structural_idx += 1
+            }
+
+            stack[top_idx] = f
+            let ch_vis = a_sym != 0 || node_is_visible(ch) || node_is_missing(ch)
+            stack.push(PointFrame {
+                node_id: cid,
+                alias_sym: a_sym,
+                alias_named: a_nam,
+                is_visible: ch_vis,
+                is_root: false,
+                emitted: false,
+                child_idx: 0,
+                structural_idx: 0,
+                prod_id: ch.production_id,
+                cur_pt: child_start_pt,
+            })
+        } else {
+            let _ = stack.pop() catch { NotFound => break }
+        }
+    }
+}

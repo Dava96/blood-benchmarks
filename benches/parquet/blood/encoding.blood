@@ -1,0 +1,1218 @@
+/// Apache Parquet value & level encodings:
+/// - RLE / Bit-Packed Hybrid decoder with fast 8-at-a-time unpackers for widths 1..16
+///   and generic shift-register decoding for widths 17..32.
+/// - Zero-allocation definition-level all-valid fast check and bitset decoding.
+/// - Direct RLE/bit-packed dictionary-code equality scan into a `u64` selection bitset
+///   (with SWAR/specialized fast paths for bit widths 1, 2, 4, 5, and 7).
+/// - Legacy `BIT_PACKED` decoder (1..8 bits, MSB-first).
+/// - `DELTA_BINARY_PACKED` decoder for `INT32` and `INT64` (Parquet V2).
+/// - Bitset helpers (`bitset_fill`, `bitset_count`, `bitset_any_in_range`, `bitset_clear_tail`).
+namespace bparquet
+
+/// Compute the number of `u64` words required to hold `n_bits` bits.
+@inline(always)
+pub fn bitset_words(n_bits: u64) -> u64 {
+    if n_bits == 0 { 0 } else { (n_bits - 1) / 64 + 1 }
+}
+
+/// Resize `bits` to hold `n_bits` (capped at `MAX_RG_ROWS`) and fill every word with
+/// `0` or `std.u64.MAX`, clearing unused trailing bits in the final word when `fill_ones`.
+@overflow(wrap)
+pub fn bitset_reset(mut bits: Vec<u64>, n_bits: u64, fill_ones: bool) fails { ParquetError } {
+    if n_bits > MAX_RG_ROWS {
+        fail .SizeLimit
+    }
+    let nw: u64 = bitset_words(n_bits)
+    let wv: u64 = if fill_ones { std.u64.MAX } else { 0 }
+    let cur: u64 = bits.len()
+    if cur < nw {
+        bits.reserve(nw - cur)
+    }
+    let keep: u64 = if cur < nw { cur } else { nw }
+    let s: [u64] = bits.slice_mut(0, keep)
+    for i in 0..keep {
+        s[i] = wv
+    }
+    if cur > nw {
+        bits.truncate(nw)
+    } else {
+        for _ in keep..nw {
+            bits.push(wv)
+        }
+    }
+    if fill_ones && nw > 0 {
+        let rem: u64 = n_bits & 63
+        if rem != 0 {
+            let tail_mask: u64 = (1u64 << rem) - 1
+            bits[nw - 1] = bits[nw - 1] & tail_mask
+        }
+    }
+}
+
+/// Mask off any trailing bits beyond `n_bits` in the final word of `bits`.
+@inline(always)
+@overflow(wrap)
+pub fn bitset_mask_tail(mut bits: [u64], n_bits: u64) {
+    if bits.len() == 0 {
+        return
+    }
+    let rem: u64 = n_bits & 63
+    if rem != 0 {
+        bits[bits.len() - 1] = bits[bits.len() - 1] & ((1u64 << rem) - 1)
+    }
+}
+
+/// Set bit `idx` in `bits` (caller guarantees `idx / 64 < bits.len()`).
+@inline(always)
+@overflow(wrap)
+pub fn bitset_set(mut bits: [u64], idx: u64) {
+    let w: u64 = idx >> 6
+    bits[w] = bits[w] | (1u64 << (idx & 63))
+}
+
+/// Clear bit `idx` in `bits` (caller guarantees `idx / 64 < bits.len()`).
+@inline(always)
+@overflow(wrap)
+pub fn bitset_clear(mut bits: [u64], idx: u64) {
+    let w: u64 = idx >> 6
+    bits[w] = bits[w] & ((1u64 << (idx & 63)) ^ std.u64.MAX)
+}
+
+/// Clear all bits in `[start, start + count)` within `bits`.
+@overflow(wrap)
+pub fn bitset_clear_range(mut bits: [u64], start: u64, count: u64) {
+    if count == 0 {
+        return
+    }
+    let end: u64 = start + count
+    let w0: u64 = start >> 6
+    let b0: u64 = start & 63
+    let w1: u64 = (end - 1) >> 6
+    let b1: u64 = (end - 1) & 63
+    if w0 == w1 {
+        let hi_mask: u64 = if b1 == 63 { std.u64.MAX } else { (1u64 << (b1 + 1)) - 1 }
+        let lo_mask: u64 = (1u64 << b0) - 1
+        bits[w0] = bits[w0] & ((hi_mask ^ lo_mask) ^ std.u64.MAX)
+        return
+    }
+    if b0 != 0 {
+        bits[w0] = bits[w0] & ((1u64 << b0) - 1)
+    } else {
+        bits[w0] = 0
+    }
+    for w in (w0 + 1)..w1 {
+        bits[w] = 0
+    }
+    let end_mask: u64 = if b1 == 63 { 0 } else { ((1u64 << (b1 + 1)) - 1) ^ std.u64.MAX }
+    bits[w1] = bits[w1] & end_mask
+}
+
+/// Test whether bit `idx` is set in `bits`.
+@inline(always)
+@overflow(wrap)
+pub fn bitset_test(bits: [u64], idx: u64) -> bool {
+    ((bits[idx >> 6] >> (idx & 63)) & 1) != 0
+}
+
+/// Count total set bits in `bits[0..nw]`.
+@overflow(wrap)
+pub fn bitset_count(bits: [u64], nw: u64) -> u64 {
+    let total: u64 = 0
+    for i in 0..nw {
+        total += popcount64(bits[i])
+    }
+    total
+}
+
+/// Return true if any bit in `[start, start + count)` is set in `bits`.
+@overflow(wrap)
+pub fn bitset_any_in_range(bits: [u64], start: u64, count: u64) -> bool {
+    if count == 0 {
+        return false
+    }
+    let end: u64 = start + count
+    let w0: u64 = start >> 6
+    let b0: u64 = start & 63
+    let w1: u64 = (end - 1) >> 6
+    let b1: u64 = (end - 1) & 63
+    if w0 == w1 {
+        let hi_mask: u64 = if b1 == 63 { std.u64.MAX } else { (1u64 << (b1 + 1)) - 1 }
+        let lo_mask: u64 = (1u64 << b0) - 1
+        return (bits[w0] & (hi_mask ^ lo_mask)) != 0
+    }
+    if (bits[w0] & (((1u64 << b0) - 1) ^ std.u64.MAX)) != 0 {
+        return true
+    }
+    for w in (w0 + 1)..w1 {
+        if bits[w] != 0 {
+            return true
+        }
+    }
+    let hi_mask: u64 = if b1 == 63 { std.u64.MAX } else { (1u64 << (b1 + 1)) - 1 }
+    (bits[w1] & hi_mask) != 0
+}
+
+/// Read an unsigned LEB128 varint from `src` starting at `pos`, returning `(value, next_pos)`.
+@inline(always)
+@overflow(wrap)
+pub fn read_uleb128(src: [u8], pos_in: u64) -> (u64, u64) fails { ParquetError } {
+    let slen: u64 = src.len()
+    if pos_in >= slen {
+        fail .Truncated
+    }
+    let b0: u8 = src[pos_in]
+    if b0 < 0x80 {
+        return (b0.to_u64(), pos_in + 1)
+    }
+    let pos: u64 = pos_in + 1
+    let res: u64 = (b0 & 0x7f).to_u64()
+    let shift: u64 = 7
+    loop {
+        if pos >= slen {
+            fail .Truncated
+        }
+        let b: u8 = src[pos]
+        pos += 1
+        if shift == 63 && b > 1 {
+            fail .InvalidRle
+        }
+        res |= (b & 0x7f).to_u64() << shift
+        if (b & 0x80) == 0 {
+            return (res, pos)
+        }
+        shift += 7
+        if shift >= 70 {
+            fail .InvalidRle
+        }
+    }
+}
+
+/// Read `1..=4` little-endian bytes for an RLE repeated value (`bit_width <= 32`).
+@inline(always)
+@overflow(wrap)
+fn read_rle_val(src: [u8], pos: u64, byte_width: u64) -> u32 {
+    if byte_width == 0 {
+        0
+    } else if byte_width == 1 {
+        src[pos].to_u32()
+    } else if byte_width == 2 {
+        std.bytes.load_u16_le(src, pos).to_u32()
+    } else if byte_width == 3 {
+        std.bytes.load_u24_le(src, pos)
+    } else {
+        std.bytes.load_u32_le(src, pos)
+    }
+}
+
+/// Unpack exactly 8 LSB-first bit-packed values of `bw` bits (`1..=16`) from `src[sp..]` into `dst[dp..dp+8]`.
+/// Caller guarantees `sp + bw <= src.len()` and `dp + 8 <= dst.len()`.
+@inline(always)
+@overflow(wrap)
+fn unpack8_u32(src: [u8], sp: u64, bw: u64, mut dst: [u32], dp: u64) {
+    if bw == 1 {
+        let b: u32 = src[sp].to_u32()
+        dst[dp] = b & 1
+        dst[dp + 1] = (b >> 1) & 1
+        dst[dp + 2] = (b >> 2) & 1
+        dst[dp + 3] = (b >> 3) & 1
+        dst[dp + 4] = (b >> 4) & 1
+        dst[dp + 5] = (b >> 5) & 1
+        dst[dp + 6] = (b >> 6) & 1
+        dst[dp + 7] = (b >> 7) & 1
+    } else if bw == 2 {
+        let w: u32 = std.bytes.load_u16_le(src, sp).to_u32()
+        dst[dp] = w & 3
+        dst[dp + 1] = (w >> 2) & 3
+        dst[dp + 2] = (w >> 4) & 3
+        dst[dp + 3] = (w >> 6) & 3
+        dst[dp + 4] = (w >> 8) & 3
+        dst[dp + 5] = (w >> 10) & 3
+        dst[dp + 6] = (w >> 12) & 3
+        dst[dp + 7] = (w >> 14) & 3
+    } else if bw == 3 {
+        let w: u32 = std.bytes.load_u24_le(src, sp)
+        dst[dp] = w & 7
+        dst[dp + 1] = (w >> 3) & 7
+        dst[dp + 2] = (w >> 6) & 7
+        dst[dp + 3] = (w >> 9) & 7
+        dst[dp + 4] = (w >> 12) & 7
+        dst[dp + 5] = (w >> 15) & 7
+        dst[dp + 6] = (w >> 18) & 7
+        dst[dp + 7] = (w >> 21) & 7
+    } else if bw == 4 {
+        let w: u32 = std.bytes.load_u32_le(src, sp)
+        dst[dp] = w & 15
+        dst[dp + 1] = (w >> 4) & 15
+        dst[dp + 2] = (w >> 8) & 15
+        dst[dp + 3] = (w >> 12) & 15
+        dst[dp + 4] = (w >> 16) & 15
+        dst[dp + 5] = (w >> 20) & 15
+        dst[dp + 6] = (w >> 24) & 15
+        dst[dp + 7] = (w >> 28) & 15
+    } else if bw == 5 {
+        let w: u64 = std.bytes.load_u32_le(src, sp).to_u64() | (src[sp + 4].to_u64() << 32)
+        dst[dp] = (w & 31).to_u32()
+        dst[dp + 1] = ((w >> 5) & 31).to_u32()
+        dst[dp + 2] = ((w >> 10) & 31).to_u32()
+        dst[dp + 3] = ((w >> 15) & 31).to_u32()
+        dst[dp + 4] = ((w >> 20) & 31).to_u32()
+        dst[dp + 5] = ((w >> 25) & 31).to_u32()
+        dst[dp + 6] = ((w >> 30) & 31).to_u32()
+        dst[dp + 7] = ((w >> 35) & 31).to_u32()
+    } else if bw == 6 {
+        let w: u64 = std.bytes.load_u32_le(src, sp).to_u64() | (std.bytes.load_u16_le(src, sp + 4).to_u64() << 32)
+        dst[dp] = (w & 63).to_u32()
+        dst[dp + 1] = ((w >> 6) & 63).to_u32()
+        dst[dp + 2] = ((w >> 12) & 63).to_u32()
+        dst[dp + 3] = ((w >> 18) & 63).to_u32()
+        dst[dp + 4] = ((w >> 24) & 63).to_u32()
+        dst[dp + 5] = ((w >> 30) & 63).to_u32()
+        dst[dp + 6] = ((w >> 36) & 63).to_u32()
+        dst[dp + 7] = ((w >> 42) & 63).to_u32()
+    } else if bw == 7 {
+        let w: u64 = std.bytes.load_u32_le(src, sp).to_u64() | (std.bytes.load_u24_le(src, sp + 4).to_u64() << 32)
+        dst[dp] = (w & 127).to_u32()
+        dst[dp + 1] = ((w >> 7) & 127).to_u32()
+        dst[dp + 2] = ((w >> 14) & 127).to_u32()
+        dst[dp + 3] = ((w >> 21) & 127).to_u32()
+        dst[dp + 4] = ((w >> 28) & 127).to_u32()
+        dst[dp + 5] = ((w >> 35) & 127).to_u32()
+        dst[dp + 6] = ((w >> 42) & 127).to_u32()
+        dst[dp + 7] = ((w >> 49) & 127).to_u32()
+    } else if bw == 8 {
+        dst[dp] = src[sp].to_u32()
+        dst[dp + 1] = src[sp + 1].to_u32()
+        dst[dp + 2] = src[sp + 2].to_u32()
+        dst[dp + 3] = src[sp + 3].to_u32()
+        dst[dp + 4] = src[sp + 4].to_u32()
+        dst[dp + 5] = src[sp + 5].to_u32()
+        dst[dp + 6] = src[sp + 6].to_u32()
+        dst[dp + 7] = src[sp + 7].to_u32()
+    } else if bw == 9 {
+        let lo: u64 = std.bytes.load_u64_le(src, sp)
+        let hi: u32 = src[sp + 8].to_u32()
+        dst[dp] = (lo & 0x1ff).to_u32()
+        dst[dp + 1] = ((lo >> 9) & 0x1ff).to_u32()
+        dst[dp + 2] = ((lo >> 18) & 0x1ff).to_u32()
+        dst[dp + 3] = ((lo >> 27) & 0x1ff).to_u32()
+        dst[dp + 4] = ((lo >> 36) & 0x1ff).to_u32()
+        dst[dp + 5] = ((lo >> 45) & 0x1ff).to_u32()
+        dst[dp + 6] = ((lo >> 54) & 0x1ff).to_u32()
+        dst[dp + 7] = ((lo >> 63).to_u32() | (hi << 1)) & 0x1ff
+    } else if bw == 10 {
+        let lo: u64 = std.bytes.load_u64_le(src, sp)
+        let hi: u32 = std.bytes.load_u16_le(src, sp + 8).to_u32()
+        dst[dp] = (lo & 0x3ff).to_u32()
+        dst[dp + 1] = ((lo >> 10) & 0x3ff).to_u32()
+        dst[dp + 2] = ((lo >> 20) & 0x3ff).to_u32()
+        dst[dp + 3] = ((lo >> 30) & 0x3ff).to_u32()
+        dst[dp + 4] = ((lo >> 40) & 0x3ff).to_u32()
+        dst[dp + 5] = ((lo >> 50) & 0x3ff).to_u32()
+        dst[dp + 6] = ((lo >> 60).to_u32() | (hi << 4)) & 0x3ff
+        dst[dp + 7] = (hi >> 6) & 0x3ff
+    } else if bw == 11 {
+        let lo: u64 = std.bytes.load_u64_le(src, sp)
+        let hi: u32 = std.bytes.load_u24_le(src, sp + 8)
+        dst[dp] = (lo & 0x7ff).to_u32()
+        dst[dp + 1] = ((lo >> 11) & 0x7ff).to_u32()
+        dst[dp + 2] = ((lo >> 22) & 0x7ff).to_u32()
+        dst[dp + 3] = ((lo >> 33) & 0x7ff).to_u32()
+        dst[dp + 4] = ((lo >> 44) & 0x7ff).to_u32()
+        dst[dp + 5] = ((lo >> 55).to_u32() | (hi << 9)) & 0x7ff
+        dst[dp + 6] = (hi >> 2) & 0x7ff
+        dst[dp + 7] = (hi >> 13) & 0x7ff
+    } else if bw == 12 {
+        let lo: u64 = std.bytes.load_u64_le(src, sp)
+        let hi: u32 = std.bytes.load_u32_le(src, sp + 8)
+        dst[dp] = (lo & 0xfff).to_u32()
+        dst[dp + 1] = ((lo >> 12) & 0xfff).to_u32()
+        dst[dp + 2] = ((lo >> 24) & 0xfff).to_u32()
+        dst[dp + 3] = ((lo >> 36) & 0xfff).to_u32()
+        dst[dp + 4] = ((lo >> 48) & 0xfff).to_u32()
+        dst[dp + 5] = (lo >> 60).to_u32() | ((hi & 0xff) << 4)
+        dst[dp + 6] = (hi >> 8) & 0xfff
+        dst[dp + 7] = (hi >> 20) & 0xfff
+    } else if bw == 13 {
+        let lo: u64 = std.bytes.load_u64_le(src, sp)
+        let hi: u64 = std.bytes.load_u32_le(src, sp + 8).to_u64() | (src[sp + 12].to_u64() << 32)
+        dst[dp] = (lo & 0x1fff).to_u32()
+        dst[dp + 1] = ((lo >> 13) & 0x1fff).to_u32()
+        dst[dp + 2] = ((lo >> 26) & 0x1fff).to_u32()
+        dst[dp + 3] = ((lo >> 39) & 0x1fff).to_u32()
+        dst[dp + 4] = (((lo >> 52) | (hi << 12)) & 0x1fff).to_u32()
+        dst[dp + 5] = ((hi >> 1) & 0x1fff).to_u32()
+        dst[dp + 6] = ((hi >> 14) & 0x1fff).to_u32()
+        dst[dp + 7] = ((hi >> 27) & 0x1fff).to_u32()
+    } else if bw == 14 {
+        let lo: u64 = std.bytes.load_u64_le(src, sp)
+        let hi: u64 = std.bytes.load_u32_le(src, sp + 8).to_u64() | (std.bytes.load_u16_le(src, sp + 12).to_u64() << 32)
+        dst[dp] = (lo & 0x3fff).to_u32()
+        dst[dp + 1] = ((lo >> 14) & 0x3fff).to_u32()
+        dst[dp + 2] = ((lo >> 28) & 0x3fff).to_u32()
+        dst[dp + 3] = ((lo >> 42) & 0x3fff).to_u32()
+        dst[dp + 4] = (((lo >> 56) | (hi << 8)) & 0x3fff).to_u32()
+        dst[dp + 5] = ((hi >> 6) & 0x3fff).to_u32()
+        dst[dp + 6] = ((hi >> 20) & 0x3fff).to_u32()
+        dst[dp + 7] = ((hi >> 34) & 0x3fff).to_u32()
+    } else if bw == 15 {
+        let lo: u64 = std.bytes.load_u64_le(src, sp)
+        let hi: u64 = std.bytes.load_u32_le(src, sp + 8).to_u64() | (std.bytes.load_u24_le(src, sp + 12).to_u64() << 32)
+        dst[dp] = (lo & 0x7fff).to_u32()
+        dst[dp + 1] = ((lo >> 15) & 0x7fff).to_u32()
+        dst[dp + 2] = ((lo >> 30) & 0x7fff).to_u32()
+        dst[dp + 3] = ((lo >> 45) & 0x7fff).to_u32()
+        dst[dp + 4] = (((lo >> 60) | (hi << 4)) & 0x7fff).to_u32()
+        dst[dp + 5] = ((hi >> 11) & 0x7fff).to_u32()
+        dst[dp + 6] = ((hi >> 26) & 0x7fff).to_u32()
+        dst[dp + 7] = ((hi >> 41) & 0x7fff).to_u32()
+    } else if bw == 16 {
+        dst[dp] = std.bytes.load_u16_le(src, sp).to_u32()
+        dst[dp + 1] = std.bytes.load_u16_le(src, sp + 2).to_u32()
+        dst[dp + 2] = std.bytes.load_u16_le(src, sp + 4).to_u32()
+        dst[dp + 3] = std.bytes.load_u16_le(src, sp + 6).to_u32()
+        dst[dp + 4] = std.bytes.load_u16_le(src, sp + 8).to_u32()
+        dst[dp + 5] = std.bytes.load_u16_le(src, sp + 10).to_u32()
+        dst[dp + 6] = std.bytes.load_u16_le(src, sp + 12).to_u32()
+        dst[dp + 7] = std.bytes.load_u16_le(src, sp + 14).to_u32()
+    } else {
+        // Generic LSB-first 8-value unpack for widths 17..32.
+        let mask: u64 = if bw == 32 { 0xffffffff } else { (1u64 << bw) - 1 }
+        let acc: u64 = 0
+        let nbits: u64 = 0
+        let bp: u64 = sp
+        let bp_end: u64 = sp + bw
+        for k in 0..8 {
+            while nbits < bw && bp < bp_end {
+                acc |= src[bp].to_u64() << nbits
+                bp += 1
+                nbits += 8
+            }
+            dst[dp + k] = (acc & mask).to_u32()
+            acc >>= bw
+            nbits -= bw
+        }
+    }
+}
+
+/// Resize `out` to `count` (capped at `MAX_PAGE_VALUES`), reusing existing capacity.
+fn ensure_u32_len(mut out: Vec<u32>, count: u64) fails { ParquetError } {
+    if count > MAX_PAGE_VALUES {
+        fail .SizeLimit
+    }
+    let cur: u64 = out.len()
+    if cur < count {
+        out.reserve(count - cur)
+        for _ in cur..count {
+            out.push(0)
+        }
+    } else if cur > count {
+        out.truncate(count)
+    }
+}
+
+/// Decode `count` unsigned integers (`bit_width` in `0..=32`) from a Parquet RLE/Bit-Packed
+/// Hybrid stream `src` (WITHOUT leading length or bit-width prefix) into `out[0..count]`.
+@overflow(wrap)
+pub fn decode_rle_u32(src: [u8], bit_width: u64, count: u64, mut out: Vec<u32>) -> u64 fails { ParquetError } {
+    if bit_width > 32 {
+        fail .InvalidBitWidth { width: bit_width }
+    }
+    ensure_u32_len(mut out, count)?
+    if count == 0 {
+        return 0
+    }
+    if bit_width == 0 {
+        let dst: [u32] = out.slice_mut(0, count)
+        for i in 0..count {
+            dst[i] = 0
+        }
+        return 0
+    }
+    let dst: [u32] = out.slice_mut(0, count)
+    let byte_width: u64 = (bit_width + 7) / 8
+    let slen: u64 = src.len()
+    let pos: u64 = 0
+    let done: u64 = 0
+    let tmp: [u32; 8] = [0u32; 8]
+    while done < count {
+        let (hdr, next_pos) = read_uleb128(src, pos)?
+        pos = next_pos
+        if (hdr & 1) == 0 {
+            let run_len: u64 = hdr >> 1
+            if run_len == 0 || byte_width > slen - pos {
+                fail .InvalidRle
+            }
+            let val: u32 = read_rle_val(src, pos, byte_width)
+            pos += byte_width
+            let rem: u64 = count - done
+            let take: u64 = if run_len < rem { run_len } else { rem }
+            for i in 0..take {
+                dst[done + i] = val
+            }
+            done += take
+        } else {
+            let groups: u64 = hdr >> 1
+            if groups == 0 || groups > (slen - pos) / bit_width {
+                fail .InvalidRle
+            }
+            let full_groups_fit: u64 = (count - done) / 8
+            let bulk: u64 = if groups < full_groups_fit { groups } else { full_groups_fit }
+            for _ in 0..bulk {
+                unpack8_u32(src, pos, bit_width, mut dst, done)
+                pos += bit_width
+                done += 8
+            }
+            let left_groups: u64 = groups - bulk
+            for _ in 0..left_groups {
+                if done >= count {
+                    pos += bit_width
+                } else {
+                    unpack8_u32(src, pos, bit_width, mut tmp, 0)
+                    pos += bit_width
+                    let rem: u64 = count - done
+                    let take: u64 = if rem < 8 { rem } else { 8 }
+                    for k in 0..take {
+                        dst[done + k] = tmp[k]
+                    }
+                    done += take
+                }
+            }
+        }
+    }
+    pos
+}
+
+/// Inspect raw RLE/Bit-Packed definition levels (`max_def == 1`, `bit_width == 1`) in `def_bytes`.
+///
+/// If all `num_values` are valid (`1`), returns `(true, num_values)` in O(1) for the common
+/// single-RLE-run case without touching `def_bits`. Otherwise populates `def_bits[0..nw]`
+/// (1 bit per row: `1` = non-null, `0` = null) and returns `(false, non_null_count)`.
+@overflow(wrap)
+pub fn decode_def_levels_rle(
+    def_bytes: [u8],
+    num_values: u64,
+    mut def_bits: Vec<u64>,
+) -> (bool, u64) fails { ParquetError } {
+    if num_values > MAX_PAGE_VALUES {
+        fail .SizeLimit
+    }
+    if num_values == 0 {
+        return (true, 0)
+    }
+    // O(1) fast path: single RLE run covering all `num_values` with value 1 (or 0).
+    let (hdr0, p0) = read_uleb128(def_bytes, 0)?
+    if (hdr0 & 1) == 0 && (hdr0 >> 1) >= num_values && p0 < def_bytes.len() {
+        let v0: u8 = def_bytes[p0]
+        if v0 == 1 {
+            return (true, num_values)
+        } else if v0 == 0 {
+            bitset_reset(mut def_bits, num_values, false)?
+            return (false, 0)
+        }
+    }
+    // General path: decode into `def_bits` directly.
+    bitset_reset(mut def_bits, num_values, false)?
+    let nw: u64 = bitset_words(num_values)
+    let dst: [u64] = def_bits.slice_mut(0, nw)
+    let slen: u64 = def_bytes.len()
+    let pos: u64 = 0
+    let done: u64 = 0
+    let non_null: u64 = 0
+    while done < num_values {
+        let (hdr, np) = read_uleb128(def_bytes, pos)?
+        pos = np
+        if (hdr & 1) == 0 {
+            let run_len: u64 = hdr >> 1
+            if run_len == 0 || pos >= slen {
+                fail .InvalidRle
+            }
+            let v: u8 = def_bytes[pos]
+            pos += 1
+            let rem: u64 = num_values - done
+            let take: u64 = if run_len < rem { run_len } else { rem }
+            if v == 1 {
+                for i in 0..take {
+                    bitset_set(mut dst, done + i)
+                }
+                non_null += take
+            } else if v != 0 {
+                fail .InvalidRle
+            }
+            done += take
+        } else {
+            let groups: u64 = hdr >> 1
+            if groups == 0 || groups > slen - pos {
+                fail .InvalidRle
+            }
+            // For bit_width=1, each group is 1 byte (8 LSB-first bits).
+            let g_left: u64 = groups
+            if (done & 63) == 0 {
+                while g_left >= 8 && done + 64 <= num_values {
+                    let word: u64 = std.bytes.load_u64_le(def_bytes, pos)
+                    dst[done >> 6] = word
+                    non_null += popcount64(word)
+                    pos += 8
+                    done += 64
+                    g_left -= 8
+                }
+            }
+            for _ in 0..g_left {
+                let b: u8 = def_bytes[pos]
+                pos += 1
+                if done >= num_values {
+                    continue
+                }
+                let rem: u64 = num_values - done
+                let take: u64 = if rem < 8 { rem } else { 8 }
+                for k in 0..take {
+                    if ((b >> k.to_u8()) & 1) != 0 {
+                        bitset_set(mut dst, done + k)
+                        non_null += 1
+                    }
+                }
+                done += take
+            }
+        }
+    }
+    if non_null == num_values {
+        (true, num_values)
+    } else {
+        (false, non_null)
+    }
+}
+
+/// Decode legacy `BIT_PACKED` definition levels (`max_def == 1`, MSB-first bits).
+@overflow(wrap)
+pub fn decode_def_levels_bitpacked_legacy(
+    def_bytes: [u8],
+    num_values: u64,
+    mut def_bits: Vec<u64>,
+) -> (bool, u64) fails { ParquetError } {
+    if num_values > MAX_PAGE_VALUES {
+        fail .SizeLimit
+    }
+    let need_bytes: u64 = (num_values + 7) / 8
+    if def_bytes.len() < need_bytes {
+        fail .Truncated
+    }
+    bitset_reset(mut def_bits, num_values, false)?
+    let nw: u64 = bitset_words(num_values)
+    let dst: [u64] = def_bits.slice_mut(0, nw)
+    let non_null: u64 = 0
+    for i in 0..num_values {
+        let b: u8 = def_bytes[i >> 3]
+        let bit: u8 = 7 - (i & 7).to_u8()
+        if ((b >> bit) & 1) != 0 {
+            bitset_set(mut dst, i)
+            non_null += 1
+        }
+    }
+    (non_null == num_values, non_null)
+}
+
+/// SWAR helper: given a `u64` holding 32 2-bit codes, return a 32-bit mask where bit `k`
+/// is 1 iff lane `k` equals `target` (`0..=3`).
+@inline(always)
+@overflow(wrap)
+fn eq_pairs_u64(word: u64, target: u64) -> u64 {
+    let pat: u64 = target * 0x5555555555555555
+    let diff: u64 = word ^ pat
+    let eq: u64 = ((diff | (diff >> 1)) & 0x5555555555555555) ^ 0x5555555555555555
+    let c1: u64 = (eq | (eq >> 1)) & 0x3333333333333333
+    let c2: u64 = (c1 | (c1 >> 2)) & 0x0f0f0f0f0f0f0f0f
+    let c3: u64 = (c2 | (c2 >> 4)) & 0x00ff00ff00ff00ff
+    let c4: u64 = (c3 | (c3 >> 8)) & 0x0000ffff0000ffff
+    (c4 | (c4 >> 16)) & 0xffffffff
+}
+
+/// SWAR helper: given a `u64` containing 16 4-bit nibbles, return a 16-bit mask where
+/// bit `k` is 1 iff nibble `k` equals `target` (`0..=15`).
+@inline(always)
+@overflow(wrap)
+fn eq_nibbles_u64(word: u64, target: u64) -> u64 {
+    let pat: u64 = target * 0x1111111111111111
+    let diff: u64 = word ^ pat
+    let nz: u64 = (diff | (diff >> 1) | (diff >> 2) | (diff >> 3)) & 0x1111111111111111
+    let eq: u64 = nz ^ 0x1111111111111111
+    let c1: u64 = (eq | (eq >> 3)) & 0x0303030303030303
+    let c2: u64 = (c1 | (c1 >> 6)) & 0x000f000f000f000f
+    let c3: u64 = (c2 | (c2 >> 12)) & 0x000000ff000000ff
+    (c3 | (c3 >> 24)) & 0xffff
+}
+
+/// Compute an 8-bit equality mask for 8 bit-packed 5-bit codes at `src[sp..sp+5]`,
+/// returning `0x100` if any code is `>= dl`.
+@inline(always)
+@overflow(wrap)
+fn eq8_bw5(src: [u8], sp: u64, t: u64, dl: u64) -> u64 {
+    let w: u64 = std.bytes.load_u32_le(src, sp).to_u64() | (src[sp + 4].to_u64() << 32)
+    let c0: u64 = w & 31
+    let c1: u64 = (w >> 5) & 31
+    let c2: u64 = (w >> 10) & 31
+    let c3: u64 = (w >> 15) & 31
+    let c4: u64 = (w >> 20) & 31
+    let c5: u64 = (w >> 25) & 31
+    let c6: u64 = (w >> 30) & 31
+    let c7: u64 = (w >> 35) & 31
+    if c0 >= dl || c1 >= dl || c2 >= dl || c3 >= dl || c4 >= dl || c5 >= dl || c6 >= dl || c7 >= dl {
+        return 0x100
+    }
+    (if c0 == t { 1u64 } else { 0 })
+        | (if c1 == t { 2u64 } else { 0 })
+        | (if c2 == t { 4u64 } else { 0 })
+        | (if c3 == t { 8u64 } else { 0 })
+        | (if c4 == t { 16u64 } else { 0 })
+        | (if c5 == t { 32u64 } else { 0 })
+        | (if c6 == t { 64u64 } else { 0 })
+        | (if c7 == t { 128u64 } else { 0 })
+}
+
+/// Apply `code == target_code` over 64-row-aligned bit-packed blocks of `bw == 2` (`2` bytes/group).
+@overflow(wrap)
+fn filter_bp64_bw2(
+    src: [u8],
+    pos_in: u64,
+    n_words: u64,
+    t: u64,
+    dl: u64,
+    wi_in: u64,
+    mut sel: [u64],
+) -> bool {
+    let pos: u64 = pos_in
+    let wi: u64 = wi_in
+    let check_hi: bool = dl == 2
+    let safe_all: bool = dl >= 4
+    let oob: u64 = 0
+    for _ in 0..n_words {
+        let w0: u64 = std.bytes.load_u64_le(src, pos)
+        let w1: u64 = std.bytes.load_u64_le(src, pos + 8)
+        if check_hi {
+            oob |= (w0 | w1) & 0xaaaaaaaaaaaaaaaa
+        } else if !safe_all {
+            oob |= ((w0 & (w0 >> 1)) | (w1 & (w1 >> 1))) & 0x5555555555555555
+        }
+        let m: u64 = eq_pairs_u64(w0, t) | (eq_pairs_u64(w1, t) << 32)
+        sel[wi] = sel[wi] & m
+        pos += 16
+        wi += 1
+    }
+    oob != 0
+}
+
+/// Apply `code == target_code` over 64-row-aligned bit-packed blocks of `bw == 5` (`5` bytes/group).
+@overflow(wrap)
+fn filter_bp64_bw5(
+    src: [u8],
+    pos_in: u64,
+    n_words: u64,
+    t: u64,
+    dl: u64,
+    wi_in: u64,
+    mut sel: [u64],
+) -> bool {
+    let pos: u64 = pos_in
+    let wi: u64 = wi_in
+    for _ in 0..n_words {
+        let r0: u64 = eq8_bw5(src, pos, t, dl)
+        let r1: u64 = eq8_bw5(src, pos + 5, t, dl)
+        let r2: u64 = eq8_bw5(src, pos + 10, t, dl)
+        let r3: u64 = eq8_bw5(src, pos + 15, t, dl)
+        let r4: u64 = eq8_bw5(src, pos + 20, t, dl)
+        let r5: u64 = eq8_bw5(src, pos + 25, t, dl)
+        let r6: u64 = eq8_bw5(src, pos + 30, t, dl)
+        let r7: u64 = eq8_bw5(src, pos + 35, t, dl)
+        if ((r0 | r1 | r2 | r3 | r4 | r5 | r6 | r7) & 0x100) != 0 {
+            return true
+        }
+        let m: u64 = r0 | (r1 << 8) | (r2 << 16) | (r3 << 24) | (r4 << 32) | (r5 << 40) | (r6 << 48) | (r7 << 56)
+        sel[wi] = sel[wi] & m
+        pos += 40
+        wi += 1
+    }
+    false
+}
+
+/// Compute an 8-bit equality mask for 8 bit-packed 7-bit codes at `src[sp..sp+7]`.
+@inline(always)
+@overflow(wrap)
+fn eq8_bw7(src: [u8], sp: u64, t: u64, dl: u64) -> u64 {
+    let w: u64 = std.bytes.load_u32_le(src, sp).to_u64() | (std.bytes.load_u24_le(src, sp + 4).to_u64() << 32)
+    let c0: u64 = w & 127
+    let c1: u64 = (w >> 7) & 127
+    let c2: u64 = (w >> 14) & 127
+    let c3: u64 = (w >> 21) & 127
+    let c4: u64 = (w >> 28) & 127
+    let c5: u64 = (w >> 35) & 127
+    let c6: u64 = (w >> 42) & 127
+    let c7: u64 = (w >> 49) & 127
+    if c0 >= dl || c1 >= dl || c2 >= dl || c3 >= dl || c4 >= dl || c5 >= dl || c6 >= dl || c7 >= dl {
+        return 0x100
+    }
+    (if c0 == t { 1u64 } else { 0 })
+        | (if c1 == t { 2u64 } else { 0 })
+        | (if c2 == t { 4u64 } else { 0 })
+        | (if c3 == t { 8u64 } else { 0 })
+        | (if c4 == t { 16u64 } else { 0 })
+        | (if c5 == t { 32u64 } else { 0 })
+        | (if c6 == t { 64u64 } else { 0 })
+        | (if c7 == t { 128u64 } else { 0 })
+}
+
+/// Apply `code == target_code` over `count` non-null RLE/bit-packed dictionary codes directly
+/// into `sel[..]` starting at row `row_base`, clearing non-matching bits (AND semantics).
+@overflow(wrap)
+pub fn filter_and_rle_eq_dense(
+    src: [u8],
+    bit_width: u64,
+    count: u64,
+    target_code: u32,
+    dict_len: u64,
+    row_base: u64,
+    mut sel: [u64],
+) fails { ParquetError } {
+    if bit_width > 32 {
+        fail .InvalidBitWidth { width: bit_width }
+    }
+    if count > MAX_PAGE_VALUES {
+        fail .SizeLimit
+    }
+    if count == 0 {
+        return
+    }
+    if bit_width == 0 {
+        if dict_len == 0 {
+            fail .InvalidDictionary
+        }
+        if target_code != 0 {
+            bitset_clear_range(mut sel, row_base, count)
+        }
+        return
+    }
+    let byte_width: u64 = (bit_width + 7) / 8
+    let slen: u64 = src.len()
+    let pos: u64 = 0
+    let done: u64 = 0
+    let t64: u64 = target_code.to_u64()
+    let tmp: [u32; 8] = [0u32; 8]
+    while done < count {
+        let (hdr, np) = read_uleb128(src, pos)?
+        pos = np
+        if (hdr & 1) == 0 {
+            let run_len: u64 = hdr >> 1
+            if run_len == 0 || byte_width > slen - pos {
+                fail .InvalidRle
+            }
+            let val: u32 = read_rle_val(src, pos, byte_width)
+            pos += byte_width
+            if val.to_u64() >= dict_len {
+                fail .InvalidDictionary
+            }
+            let rem: u64 = count - done
+            let take: u64 = if run_len < rem { run_len } else { rem }
+            if val != target_code {
+                bitset_clear_range(mut sel, row_base + done, take)
+            }
+            done += take
+        } else {
+            let groups: u64 = hdr >> 1
+            if groups == 0 || groups > (slen - pos) / bit_width {
+                fail .InvalidRle
+            }
+            let g_left: u64 = groups
+            let dict_safe_all: bool = bit_width < 63 && (1u64 << bit_width) <= dict_len
+            let aligned64: bool = ((row_base + done) & 63) == 0
+            let full_w: u64 = if aligned64 {
+                let gw: u64 = g_left / 8
+                let rw: u64 = (count - done) / 64
+                if gw < rw { gw } else { rw }
+            } else {
+                0
+            }
+            if full_w > 0 && bit_width == 1 && dict_safe_all {
+                let invert: bool = target_code == 0
+                let wi: u64 = (row_base + done) >> 6
+                for _ in 0..full_w {
+                    let raw: u64 = std.bytes.load_u64_le(src, pos)
+                    sel[wi] = sel[wi] & (if invert { raw ^ std.u64.MAX } else { raw })
+                    pos += 8
+                    wi += 1
+                }
+                done += full_w * 64
+                g_left -= full_w * 8
+            } else if full_w > 0 && bit_width == 2 && dict_len >= 2 {
+                let wi: u64 = (row_base + done) >> 6
+                if filter_bp64_bw2(src, pos, full_w, t64, dict_len, wi, mut sel) {
+                    fail .InvalidDictionary
+                }
+                pos += full_w * 16
+                done += full_w * 64
+                g_left -= full_w * 8
+            } else if full_w > 0 && bit_width == 4 && dict_safe_all {
+                let wi: u64 = (row_base + done) >> 6
+                for _ in 0..full_w {
+                    let m0: u64 = eq_nibbles_u64(std.bytes.load_u64_le(src, pos), t64)
+                    let m1: u64 = eq_nibbles_u64(std.bytes.load_u64_le(src, pos + 8), t64)
+                    let m2: u64 = eq_nibbles_u64(std.bytes.load_u64_le(src, pos + 16), t64)
+                    let m3: u64 = eq_nibbles_u64(std.bytes.load_u64_le(src, pos + 24), t64)
+                    sel[wi] = sel[wi] & (m0 | (m1 << 16) | (m2 << 32) | (m3 << 48))
+                    pos += 32
+                    wi += 1
+                }
+                done += full_w * 64
+                g_left -= full_w * 8
+            } else if full_w > 0 && bit_width == 5 {
+                let wi: u64 = (row_base + done) >> 6
+                if filter_bp64_bw5(src, pos, full_w, t64, dict_len, wi, mut sel) {
+                    fail .InvalidDictionary
+                }
+                pos += full_w * 40
+                done += full_w * 64
+                g_left -= full_w * 8
+            } else if full_w > 0 && bit_width == 7 {
+                let wi: u64 = (row_base + done) >> 6
+                for _ in 0..full_w {
+                    let r0: u64 = eq8_bw7(src, pos, t64, dict_len)
+                    let r1: u64 = eq8_bw7(src, pos + 7, t64, dict_len)
+                    let r2: u64 = eq8_bw7(src, pos + 14, t64, dict_len)
+                    let r3: u64 = eq8_bw7(src, pos + 21, t64, dict_len)
+                    let r4: u64 = eq8_bw7(src, pos + 28, t64, dict_len)
+                    let r5: u64 = eq8_bw7(src, pos + 35, t64, dict_len)
+                    let r6: u64 = eq8_bw7(src, pos + 42, t64, dict_len)
+                    let r7: u64 = eq8_bw7(src, pos + 49, t64, dict_len)
+                    if ((r0 | r1 | r2 | r3 | r4 | r5 | r6 | r7) & 0x100) != 0 {
+                        fail .InvalidDictionary
+                    }
+                    sel[wi] = sel[wi] & (r0 | (r1 << 8) | (r2 << 16) | (r3 << 24) | (r4 << 32) | (r5 << 40) | (r6 << 48) | (r7 << 56))
+                    pos += 56
+                    wi += 1
+                }
+                done += full_w * 64
+                g_left -= full_w * 8
+            }
+            for _ in 0..g_left {
+                if done >= count {
+                    pos += bit_width
+                    continue
+                }
+                unpack8_u32(src, pos, bit_width, mut tmp, 0)
+                pos += bit_width
+                let rem: u64 = count - done
+                let take: u64 = if rem < 8 { rem } else { 8 }
+                for k in 0..take {
+                    let c: u32 = tmp[k]
+                    if c.to_u64() >= dict_len {
+                        fail .InvalidDictionary
+                    }
+                    if c != target_code {
+                        bitset_clear(mut sel, row_base + done + k)
+                    }
+                }
+                done += take
+            }
+        }
+    }
+}
+
+/// Extract the `k`-th (`0..=7`) LSB-first `bw`-bit code from `src[gp..gp+bw]` (`1 <= bw <= 32`).
+@inline(always)
+@overflow(wrap)
+fn extract_one_code(src: [u8], gp: u64, bw: u64, k: u64) -> u64 {
+    let bit_off: u64 = k * bw
+    let bo: u64 = gp + (bit_off >> 3)
+    let sh: u64 = bit_off & 7
+    let mask: u64 = if bw == 32 { 0xffffffff } else { (1u64 << bw) - 1 }
+    if sh + bw <= 8 {
+        ((src[bo].to_u64()) >> sh) & mask
+    } else if sh + bw <= 16 {
+        (std.bytes.load_u16_le(src, bo).to_u64() >> sh) & mask
+    } else if sh + bw <= 24 {
+        (std.bytes.load_u24_le(src, bo).to_u64() >> sh) & mask
+    } else if sh + bw <= 32 {
+        (std.bytes.load_u32_le(src, bo).to_u64() >> sh) & mask
+    } else {
+        let lo: u64 = std.bytes.load_u32_le(src, bo).to_u64()
+        let hi: u64 = src[bo + 4].to_u64()
+        ((lo | (hi << 32)) >> sh) & mask
+    }
+}
+
+/// Sum selected rows directly from a dense (non-null) RLE/bit-packed dictionary stream
+/// without materializing the full decoded code array.
+@overflow(wrap)
+pub fn sum_selected_rle_dict_i64_dense(
+    src: [u8],
+    bit_width: u64,
+    count: u64,
+    dict: [i64],
+    row_base: u64,
+    sel: [u64],
+    mut acc: I128,
+) -> bool fails { ParquetError } {
+    if bit_width > 32 {
+        fail .InvalidBitWidth { width: bit_width }
+    }
+    if count > MAX_PAGE_VALUES {
+        fail .SizeLimit
+    }
+    if count == 0 {
+        return false
+    }
+    let dl: u64 = dict.len()
+    let any_val: bool = false
+    if bit_width == 0 {
+        if dl == 0 { fail .InvalidDictionary }
+        let dv: i64 = dict[0]
+        let pos_b: u64 = 0
+        while pos_b < count {
+            let nb: u64 = if count - pos_b < 64 { count - pos_b } else { 64 }
+            let wi: u64 = (row_base + pos_b) >> 6
+            let sh: u64 = (row_base + pos_b) & 63
+            let raw: u64 = if sh == 0 { sel[wi] } else {
+                let lo: u64 = sel[wi] >> sh
+                let hi: u64 = if wi + 1 < sel.len() && (64 - sh) < nb { sel[wi + 1] << (64 - sh) } else { 0 }
+                lo | hi
+            }
+            let w: u64 = if nb >= 64 { raw } else { raw & ((1u64 << nb) - 1) }
+            let nset: u64 = popcount64(w)
+            if nset > 0 {
+                for _ in 0..nset { acc.add_i64(dv) }
+                any_val = true
+            }
+            pos_b += nb
+        }
+        return any_val
+    }
+    let byte_width: u64 = (bit_width + 7) / 8
+    let slen: u64 = src.len()
+    let pos: u64 = 0
+    let done: u64 = 0
+    while done < count {
+        let (hdr, np) = read_uleb128(src, pos)?
+        pos = np
+        if (hdr & 1) == 0 {
+            let run_len: u64 = hdr >> 1
+            if run_len == 0 || byte_width > slen - pos { fail .InvalidRle }
+            let val: u64 = read_rle_val(src, pos, byte_width).to_u64()
+            pos += byte_width
+            if val >= dl { fail .InvalidDictionary }
+            let rem: u64 = count - done
+            let take: u64 = if run_len < rem { run_len } else { rem }
+            if bitset_any_in_range(sel, row_base + done, take) {
+                let dv: i64 = dict[val]
+                let off: u64 = 0
+                while off < take {
+                    let nb: u64 = if take - off < 64 { take - off } else { 64 }
+                    let wi: u64 = (row_base + done + off) >> 6
+                    let sh: u64 = (row_base + done + off) & 63
+                    let raw: u64 = if sh == 0 { sel[wi] } else {
+                        let lo: u64 = sel[wi] >> sh
+                        let hi: u64 = if wi + 1 < sel.len() && (64 - sh) < nb { sel[wi + 1] << (64 - sh) } else { 0 }
+                        lo | hi
+                    }
+                    let w: u64 = if nb >= 64 { raw } else { raw & ((1u64 << nb) - 1) }
+                    let nset: u64 = popcount64(w)
+                    if nset > 0 {
+                        for _ in 0..nset { acc.add_i64(dv) }
+                        any_val = true
+                    }
+                    off += nb
+                }
+            }
+            done += take
+        } else {
+            let groups: u64 = hdr >> 1
+            if groups == 0 || groups > (slen - pos) / bit_width { fail .InvalidRle }
+            let g_left: u64 = groups
+            let aligned64: bool = ((row_base + done) & 63) == 0
+            if aligned64 {
+                let gw: u64 = g_left / 8
+                let rw: u64 = (count - done) / 64
+                let full_w: u64 = if gw < rw { gw } else { rw }
+                let wi: u64 = (row_base + done) >> 6
+                let stride64: u64 = bit_width * 8
+                for _ in 0..full_w {
+                    let w: u64 = sel[wi]
+                    while w != 0 {
+                        let tz: u64 = w.trailing_zeros()
+                        w &= w - 1
+                        let g: u64 = tz >> 3
+                        let k: u64 = tz & 7
+                        let code: u64 = extract_one_code(src, pos + g * bit_width, bit_width, k)
+                        if code >= dl { fail .InvalidDictionary }
+                        acc.add_i64(dict[code])
+                        any_val = true
+                    }
+                    pos += stride64
+                    wi += 1
+                }
+                done += full_w * 64
+                g_left -= full_w * 8
+            }
+            for _ in 0..g_left {
+                if done >= count {
+                    pos += bit_width
+                    continue
+                }
+                let rem: u64 = count - done
+                let take: u64 = if rem < 8 { rem } else { 8 }
+                for k in 0..take {
+                    if bitset_test(sel, row_base + done + k) {
+                        let code: u64 = extract_one_code(src, pos, bit_width, k)
+                        if code >= dl { fail .InvalidDictionary }
+                        acc.add_i64(dict[code])
+                        any_val = true
+                    }
+                }
+                pos += bit_width
+                done += take
+            }
+        }
+    }
+    any_val
+}
+
+/// Decode `DELTA_BINARY_PACKED` integers (Parquet V2) into `out_i64` (resized to `count`).
+///
+/// Works for both `INT32` (values fit in signed 32-bit, wrapped in `i64`) and `INT64`.
+@overflow(wrap)
+pub fn decode_delta_binary_packed_i64(
+    src: [u8],
+    expected_count: u64,
+    is_i32: bool,
+    mut out: Vec<i64>,
+) fails { ParquetError } {
+    out.clear()
+    if expected_count > MAX_PAGE_VALUES {
+        fail .SizeLimit
+    }
+    if expected_count == 0 {
+        return
+    }
+    let (block_size, p1) = read_uleb128(src, 0)?
+    let (miniblocks_per_block, p2) = read_uleb128(src, p1)?
+    let (total_count, p3) = read_uleb128(src, p2)?
+    let (first_zz, p4) = read_uleb128(src, p3)?
+    if total_count > MAX_PAGE_VALUES {
+        fail .SizeLimit
+    }
+    if block_size == 0 || block_size > MAX_PAGE_VALUES || (block_size % 128) != 0 {
+        fail .InvalidDelta
+    }
+    if miniblocks_per_block == 0 || miniblocks_per_block > MAX_PAGE_VALUES || (block_size % miniblocks_per_block) != 0 {
+        fail .InvalidDelta
+    }
+    let vals_per_mini: u64 = block_size / miniblocks_per_block
+    if vals_per_mini == 0 || (vals_per_mini % 32) != 0 {
+        fail .InvalidDelta
+    }
+    if total_count != expected_count {
+        fail .InvalidDelta
+    }
+    // Cap upfront reservation so a tiny truncated stream cannot pre-allocate for 16M rows.
+    out.reserve(if total_count < 4096 { total_count } else { 4096 })
+    let cur_val: i64 = if is_i32 {
+        zigzag_to_i64(first_zz).to_i32().to_i64()
+    } else {
+        zigzag_to_i64(first_zz)
+    }
+    out.push(cur_val)
+    let emitted: u64 = 1
+    let pos: u64 = p4
+    let slen: u64 = src.len()
+    let max_bw: u64 = if is_i32 { 32 } else { 64 }
+    while emitted < total_count {
+        let (md_zz, p_md) = read_uleb128(src, pos)?
+        let min_delta: i64 = if is_i32 {
+            zigzag_to_i64(md_zz).to_i32().to_i64()
+        } else {
+            zigzag_to_i64(md_zz)
+        }
+        pos = p_md
+        if miniblocks_per_block > slen - pos {
+            fail .Truncated
+        }
+        let bw_off: u64 = pos
+        pos += miniblocks_per_block
+        let m: u64 = 0
+        while m < miniblocks_per_block && emitted < total_count {
+            let bw: u64 = src[bw_off + m].to_u64()
+            if bw > max_bw {
+                fail .InvalidBitWidth { width: bw }
+            }
+            let mini_bytes: u64 = (vals_per_mini / 8) * bw
+            if mini_bytes > slen - pos {
+                fail .Truncated
+            }
+            let rem: u64 = total_count - emitted
+            let take: u64 = if vals_per_mini < rem { vals_per_mini } else { rem }
+            if bw == 0 {
+                for _ in 0..take {
+                    cur_val = if is_i32 {
+                        (cur_val.to_i32() + min_delta.to_i32()).to_i64()
+                    } else {
+                        cur_val + min_delta
+                    }
+                    out.push(cur_val)
+                }
+            } else {
+                let bp: u64 = pos
+                let bp_end: u64 = pos + mini_bytes
+                let bit_buf: u64 = 0
+                let bit_cnt: u64 = 0
+                let mask: u64 = if bw == 64 { std.u64.MAX } else { (1u64 << bw) - 1 }
+                for _ in 0..take {
+                    if bw == 64 {
+                        let d64: u64 = if bit_cnt == 0 {
+                            let v = std.bytes.load_u64_le(src, bp)
+                            bp += 8
+                            v
+                        } else {
+                            let lo: u64 = bit_buf
+                            let hi: u64 = std.bytes.load_u64_le(src, bp)
+                            bp += 8
+                            bit_buf = hi >> (64 - bit_cnt)
+                            lo | (hi << bit_cnt)
+                        }
+                        cur_val = cur_val + min_delta + d64.to_i64()
+                        out.push(cur_val)
+                    } else {
+                        while bit_cnt < bw && bp < bp_end {
+                            if bit_cnt <= 56 {
+                                bit_buf |= src[bp].to_u64() << bit_cnt
+                                bp += 1
+                                bit_cnt += 8
+                            } else {
+                                break
+                            }
+                        }
+                        let delta: u64 = if bit_cnt >= bw {
+                            let v: u64 = bit_buf & mask
+                            bit_buf >>= bw
+                            bit_cnt -= bw
+                            v
+                        } else {
+                            // Crosses 64-bit accumulator boundary when bw is 57..63.
+                            let need: u64 = bw - bit_cnt
+                            let lo: u64 = bit_buf
+                            let next_b: u64 = src[bp].to_u64()
+                            bp += 1
+                            let v: u64 = (lo | (next_b << bit_cnt)) & mask
+                            bit_buf = next_b >> need
+                            bit_cnt = 8 - need
+                            v
+                        }
+                        cur_val = if is_i32 {
+                            (cur_val.to_i32() + min_delta.to_i32() + delta.to_i32()).to_i64()
+                        } else {
+                            cur_val + min_delta + delta.to_i64()
+                        }
+                        out.push(cur_val)
+                    }
+                }
+            }
+            pos += mini_bytes
+            emitted += take
+            m += 1
+        }
+    }
+}

@@ -1,0 +1,168 @@
+/// CLI entrypoint for the sans-I/O WireGuard benchmark and self-check.
+///
+/// Usage:
+///   wireguard bench <num_packets> <pkt_size>
+///   wireguard kat
+namespace wireguard
+
+fn bench_keys() -> ([u8; 32], [u8; 32], [u8; 32], [u8; 32], [u8; 32]) {
+    let si: [u8; 32] = [
+        0x40, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f,
+        0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
+    ]
+    let sr: [u8; 32] = [
+        0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f,
+        0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f,
+    ]
+    let ei: [u8; 32] = [
+        0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f,
+        0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x5f,
+    ]
+    let er: [u8; 32] = [
+        0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf,
+        0xb0, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0x5f,
+    ]
+    let psk: [u8; 32] = [
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+    ]
+    (si, sr, ei, er, psk)
+}
+
+@overflow(wrap)
+fn mix_digest(acc: u64, plain_word: u64, tag_word: u64) -> u64 {
+    let x: u64 = acc ^ plain_word ^ (tag_word.rotate_left(17))
+    x * 0x9e3779b97f4a7c15 + 0x517cc1b727220a95
+}
+
+fn hex_u64(v: u64) -> str {
+    let buf: [u8; 8] = [0u8; 8]
+    std.bytes.store_u64_be_slice(mut buf, 0, v)
+    std.enc.hex_str(buf)
+}
+
+fn run_bench(num_packets: u64, pkt_size: u64) -> str fails { WgError } {
+    let (si, sr, ei, er, psk) = bench_keys()
+    let si_pub: [u8; 32] = std.crypto.x25519_public(si)
+    let sr_pub: [u8; 32] = std.crypto.x25519_public(sr)
+
+    let init = Tunnel.new(move PeerConfig.new(si, sr_pub, psk)?)
+    defer init.wipe()
+    let resp = Tunnel.new(move PeerConfig.new(sr, si_pub, psk)?)
+    defer resp.wipe()
+
+    let wire = std.bytes.Bytes.with_capacity(pkt_size + TRANSPORT_OVERHEAD)
+    let out = std.bytes.Bytes.with_capacity(pkt_size + 16)
+    let rng_st = std.sync.Shared.new_mutex<SimRngState>(SimRngState.new(ei, er, 0x11223344, 0x55667788))
+
+    provide { FixedClock(1000 * NS_PER_SEC, 1700000000, 123456789), SimRng(move rng_st) } {
+        init.format_handshake_initiation(mut wire)?
+        resp.consume_handshake_initiation(wire)?
+        resp.format_handshake_response(mut wire)?
+        init.consume_handshake_response(wire)?
+    }
+
+    let plain = std.bytes.Bytes.zeroed(pkt_size)
+    let plain_s: [u8] = plain.slice_mut(0, pkt_size)
+    for j in 0..pkt_size {
+        plain_s[j] = ((j * 31 + 7) & 0xff).to_u8()
+    }
+
+    let now_ns: u64 = 1000 * NS_PER_SEC
+    let acc: u64 = 0
+    for i in 0..num_packets {
+        if pkt_size >= 4 {
+            let ps: [u8] = plain.slice_mut(0, pkt_size)
+            std.bytes.store_u32_le_slice(mut ps, 0, i.to_u32())
+        }
+        let _ = init.encapsulate_at(now_ns, plain, mut wire)?
+        let n: u64 = resp.decapsulate_at(now_ns, wire, mut out)?
+        if n != pkt_size { fail .BadPacket }
+        let pw: u64 = if pkt_size >= 8 { std.bytes.load_u64_le(out, 0) } else { n }
+        let tw: u64 = std.bytes.load_u64_le(wire, TRANSPORT_HEADER_LEN + pkt_size)
+        acc = mix_digest(acc, pw, tw)
+    }
+
+    let tsend_prefix: u64 = std.bytes.load_u64_be(init.current.send_key, 0)
+    "ok packets=${num_packets} size=${pkt_size} key=${hex_u64(tsend_prefix)} digest=${hex_u64(acc)}\n"
+}
+
+fn run_self_test() fails { WgError } {
+    let (si, sr, ei, er, psk) = bench_keys()
+    let si_pub = std.crypto.x25519_public(si)
+    let sr_pub = std.crypto.x25519_public(sr)
+    let init = Tunnel.new(move PeerConfig.new(si, sr_pub, psk)?)
+    defer init.wipe()
+    let resp = Tunnel.new(move PeerConfig.new(sr, si_pub, psk)?)
+    defer resp.wipe()
+    let rng = std.sync.Shared.new_mutex<SimRngState>(SimRngState.new(ei, er, 11, 22))
+    let q = std.sync.Shared.new_mutex<LoopbackQueue>(LoopbackQueue.new())
+    provide { FixedClock(0, 1700000000, 0), SimRng(move rng), QueueIo(move q) } {
+        let scratch = std.bytes.Bytes.with_capacity(256)
+        let out = std.bytes.Bytes.with_capacity(256)
+        init.format_handshake_initiation(mut scratch)?
+        if init.tick() != .Nothing { fail .BadHandshakeState }
+        resp.consume_handshake_initiation(scratch)?
+        resp.format_handshake_response(mut scratch)?
+        init.consume_handshake_response(scratch)?
+        let _ = init.send_via_io(1, b"ping", mut scratch)?
+        if resp.recv_via_io(mut scratch, mut out)? is .Some(4) {
+            let _ = resp.encapsulate(b"pong", mut scratch)?
+            if init.decapsulate(scratch, mut out)? != 4 { fail .BadPacket }
+        } else {
+            fail .BadPacket
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let cmd: str = std.sys.Env.arg(0) ?? "bench"
+    if cmd == "bench" {
+        let n_str: str = std.sys.Env.arg(1) ?? "100000"
+        let s_str: str = std.sys.Env.arg(2) ?? "1420"
+        let n: u64 = std.num.parse_u64(n_str) ?? 100000
+        let s: u64 = std.num.parse_u64(s_str) ?? 1420
+        let line: str = try {
+            run_bench(n, s)?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("wireguard error: ${e}")
+                return 1
+            }
+        }
+        try {
+            std.sys.Stdio.write_out(line)?
+            0
+        } catch {
+            std.sys.IoError { .. } => 2
+        }
+    } else if cmd == "kat" {
+        let ck: [u8; 32] = initial_chaining_key()
+        let h: [u8; 32] = initial_hash(ck)
+        let line: str = "ck=${std.enc.hex_32(ck)}\nh=${std.enc.hex_32(h)}\n"
+        try {
+            std.sys.Stdio.write_out(line)?
+            0
+        } catch {
+            std.sys.IoError { .. } => 2
+        }
+    } else if cmd == "self-test" {
+        try {
+            run_self_test()?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("wireguard error: ${e}")
+                return 1
+            }
+        }
+        try {
+            std.sys.Stdio.write_out("self-test ok\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 2
+        }
+    } else {
+        std.sys.Stdio.eprintln("usage: wireguard bench <num_packets> <pkt_size> | kat | self-test")
+        2
+    }
+}

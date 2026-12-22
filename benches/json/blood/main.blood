@@ -1,0 +1,1092 @@
+/// JSON benchmark harness for `std.json` (`Doc`, `Value`, `Pull`, and typed `jsonbench` decode).
+/// Zero `unsafe`, zero custom C FFI.
+///
+/// Usage:
+///   blood-json <mode> <path> <iters>
+/// Modes:
+///   dom           - `std.json.Doc.parse_bytes` + full recursive structural checksum walk
+///   value         - `std.json.decode_bytes<std.json.Value>` + full structural checksum walk
+///   pull          - `std.json.Pull.new` streaming single-pass structural checksum walk
+///   typed-canada  - `std.json.decode_bytes<jsonbench.Canada>` + typed field checksum
+///   typed-citm    - `std.json.decode_bytes<jsonbench.CitmCatalog>` + typed field checksum
+///   typed-twitter - `std.json.decode_bytes<jsonbench.Twitter>` + typed field checksum
+///   typed-twitter-extract - reused `std.json.Doc.parse_bytes_into` + single-pass `DocFields` extraction (matches `yyjson-extract-pool`)
+namespace bench_json;
+
+priv struct Stats {
+    objs: u64 = 0u64,
+    arrs: u64 = 0u64,
+    keys: u64 = 0u64,
+    strs: u64 = 0u64,
+    nums: u64 = 0u64,
+    trues: u64 = 0u64,
+    falses: u64 = 0u64,
+    nulls: u64 = 0u64,
+    key_bytes: u64 = 0u64,
+    str_bytes: u64 = 0u64,
+    key_hash: u64 = 0u64,
+    str_hash: u64 = 0u64,
+    num_bits: u64 = 0u64,
+}
+
+@inline
+priv fn fnv1a_bytes(bs: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    let n: u64 = bs.len()
+    let i: u64 = 0u64
+    while i < n {
+        h = (h ^ bs[i].to_u64()).wrapping_mul(1099511628211u64)
+        i = i + 1u64
+    }
+    h
+}
+
+@inline(always)
+priv fn walk_doc(n: std.json.DocNode, mut st: Stats) fails { std.json.Bad } {
+    match n.kind() {
+        .Null => { st.nulls = st.nulls.wrapping_add(1u64) },
+        .Bool => {
+            if n.as_bool() ?? false {
+                st.trues = st.trues.wrapping_add(1u64)
+            } else {
+                st.falses = st.falses.wrapping_add(1u64)
+            }
+        },
+        .Number => {
+            st.nums = st.nums.wrapping_add(1u64)
+            let f: f64 = n.as_f64() ?? fail std.json.Bad { at: 0u64, field: .None, expected: "f64", found: .Other }
+            st.num_bits = st.num_bits.wrapping_add(f.to_bits())
+        },
+        .Str => {
+            let bs: [u8] = n.as_str_bytes() ?? fail doc_bad("a string")
+            st.strs = st.strs.wrapping_add(1u64)
+            st.str_bytes = st.str_bytes.wrapping_add(bs.len())
+            st.str_hash = st.str_hash.wrapping_add(fnv1a_bytes(bs))
+        },
+        .Array => walk_doc_array(n, mut st)?,
+        .Object => walk_doc_object(n, mut st)?,
+    }
+}
+
+priv fn walk_doc_array(n: std.json.DocNode, mut st: Stats) fails { std.json.Bad } {
+    st.arrs = st.arrs.wrapping_add(1)
+    let it = n.elems()
+    while it.next(n) is .Some(elem) {
+        walk_doc(elem, mut st)?
+    }
+}
+
+priv fn walk_doc_object(n: std.json.DocNode, mut st: Stats) fails { std.json.Bad } {
+    st.objs = st.objs.wrapping_add(1)
+    let it = n.fields()
+    while it.next(n) is .Some(field) {
+        let k: [u8] = field.key()
+        st.keys = st.keys.wrapping_add(1)
+        st.key_bytes = st.key_bytes.wrapping_add(k.len())
+        st.key_hash = st.key_hash.wrapping_add(fnv1a_bytes(k))
+        walk_doc(field.value, mut st)?
+    }
+}
+
+priv fn walk_value(v: std.json.Value, mut st: Stats) fails { std.json.Bad } {
+    match v {
+        .Null => { st.nulls = st.nulls.wrapping_add(1u64) },
+        .Bool { value } => {
+            if value {
+                st.trues = st.trues.wrapping_add(1u64)
+            } else {
+                st.falses = st.falses.wrapping_add(1u64)
+            }
+        },
+        .Number { value } => {
+            st.nums = st.nums.wrapping_add(1u64)
+            let f: f64 = std.json.decode<f64>(value.text)?
+            st.num_bits = st.num_bits.wrapping_add(f.to_bits())
+        },
+        .Str { value } => {
+            st.strs = st.strs.wrapping_add(1u64)
+            st.str_bytes = st.str_bytes.wrapping_add(value.len())
+            st.str_hash = st.str_hash.wrapping_add(fnv1a_bytes(value))
+        },
+        .List { items } => {
+            st.arrs = st.arrs.wrapping_add(1u64)
+            let n: u64 = items.len()
+            for i in 0u64..n {
+                walk_value(items[i], mut st)?
+            }
+        },
+        .Object { keys, values } => {
+            st.objs = st.objs.wrapping_add(1u64)
+            let n: u64 = std.num.min<u64>(keys.len(), values.len())
+            let ks: [str] = keys.slice(0u64, n)
+            for i in 0u64..n {
+                st.keys = st.keys.wrapping_add(1u64)
+                st.key_bytes = st.key_bytes.wrapping_add(ks[i].len())
+                st.key_hash = st.key_hash.wrapping_add(fnv1a_bytes(ks[i]))
+                walk_value(values.get(i), mut st)?
+            }
+        },
+    }
+}
+
+@inline(always)
+priv fn walk_pull_kind(mut p: std.json.Pull, k: std.json.Kind, mut st: Stats, mut scratch: std.bytes.Bytes) fails { std.json.Bad } {
+    match k {
+        .Null => {
+            p.read_null()?
+            st.nulls = st.nulls.wrapping_add(1u64)
+        },
+        .Bool => {
+            if p.read_bool()? {
+                st.trues = st.trues.wrapping_add(1u64)
+            } else {
+                st.falses = st.falses.wrapping_add(1u64)
+            }
+        },
+        .Number => {
+            st.nums = st.nums.wrapping_add(1u64)
+            let f: f64 = p.read_f64()?
+            st.num_bits = st.num_bits.wrapping_add(f.to_bits())
+        },
+        .Str => {
+            st.strs = st.strs.wrapping_add(1u64)
+            let text = p.read_str_bytes(mut scratch)?
+            st.str_bytes = st.str_bytes.wrapping_add(text.len())
+            st.str_hash = st.str_hash.wrapping_add(fnv1a_bytes(text))
+        },
+        .Array => walk_pull_array(mut p, mut st, mut scratch)?,
+        .Object => walk_pull_object(mut p, mut st, mut scratch)?,
+    }
+}
+
+priv fn walk_pull_array(mut p: std.json.Pull, mut st: Stats, mut scratch: std.bytes.Bytes) fails { std.json.Bad } {
+    st.arrs = st.arrs.wrapping_add(1)
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(kind) {
+        walk_pull_kind(mut p, kind, mut st, mut scratch)?
+    }
+}
+
+priv fn walk_pull_object(mut p: std.json.Pull, mut st: Stats, mut scratch: std.bytes.Bytes) fails { std.json.Bad } {
+    st.objs = st.objs.wrapping_add(1)
+    p.enter_object()?
+    while p.next_field_key_bytes(mut scratch)? is .Some(key) {
+        st.keys = st.keys.wrapping_add(1)
+        st.key_bytes = st.key_bytes.wrapping_add(key.len())
+        st.key_hash = st.key_hash.wrapping_add(fnv1a_bytes(key))
+        let kind = p.peek_kind()?
+        walk_pull_kind(mut p, kind, mut st, mut scratch)?
+    }
+}
+
+priv fn format_stats(iters: u64, st: Stats) -> str {
+    let out: str = "iters=${iters} objs=${st.objs} arrs=${st.arrs} keys=${st.keys} strs=${st.strs} nums=${st.nums} trues=${st.trues} falses=${st.falses} nulls=${st.nulls} key_bytes=${st.key_bytes} str_bytes=${st.str_bytes} key_hash="
+    std.text.push_hex_u64(mut out, st.key_hash, 16u64)
+    out.push(" str_hash=")
+    std.text.push_hex_u64(mut out, st.str_hash, 16u64)
+    out.push(" num_bits_sum=")
+    std.text.push_hex_u64(mut out, st.num_bits, 16u64)
+    out.push("\n")
+    out
+}
+
+priv fn sum_strmap(m: Map<str, str>, mut count: u64, mut kb: u64, mut vb: u64) {
+    let ks: [str] = m.keys_view()
+    let vs: [str] = m.values_view()
+    let n: u64 = ks.len
+    count = count.wrapping_add(n)
+    for i in 0u64..n {
+        kb = kb.wrapping_add(ks[i].len())
+        vb = vb.wrapping_add(vs[i].len())
+    }
+}
+
+priv fn sum_idmap_str(m: Map<u32, str>, mut count: u64, mut ksum: u64, mut vb: u64) {
+    let ks: [u32] = m.keys_view()
+    let vs: [str] = m.values_view()
+    let n: u64 = ks.len
+    count = count.wrapping_add(n)
+    for i in 0u64..n {
+        ksum = ksum.wrapping_add(ks[i].to_u64())
+        vb = vb.wrapping_add(vs[i].len())
+    }
+}
+
+priv fn run_typed_canada(data: [u8], iters: u64) -> str fails { std.json.Bad } {
+    let features: u64 = 0u64
+    let props: u64 = 0u64
+    let pkb: u64 = 0u64
+    let pvb: u64 = 0u64
+    let rings: u64 = 0u64
+    let points: u64 = 0u64
+    let lat_bits: u64 = 0u64
+    let lon_bits: u64 = 0u64
+    let types: u64 = 0u64
+    for _ in 0u64..iters {
+        let c: jsonbench.Canada = std.json.decode_bytes<jsonbench.Canada>(data)?
+        types = types.wrapping_add(match c.obj_type { .FeatureCollection => 1u64, .Feature => 2u64, .Polygon => 3u64 })
+        let nf: u64 = c.features.len()
+        features = features.wrapping_add(nf)
+        for fi in 0u64..nf {
+            let f: view jsonbench.Feature = c.features[fi]
+            types = types.wrapping_add(match f.obj_type { .FeatureCollection => 1u64, .Feature => 2u64, .Polygon => 3u64 })
+            sum_strmap(f.properties.m, mut props, mut pkb, mut pvb)
+            types = types.wrapping_add(match f.geometry.obj_type { .FeatureCollection => 1u64, .Feature => 2u64, .Polygon => 3u64 })
+            let nr: u64 = f.geometry.coordinates.len()
+            rings = rings.wrapping_add(nr)
+            for ri in 0u64..nr {
+                let ring: view Vec<jsonbench.Point> = f.geometry.coordinates[ri]
+                let np: u64 = ring.len()
+                points = points.wrapping_add(np)
+                for pi in 0u64..np {
+                    let pt: jsonbench.Point = ring[pi]
+                    lat_bits = lat_bits.wrapping_add(pt.lat.to_bits().to_u64())
+                    lon_bits = lon_bits.wrapping_add(pt.lon.to_bits().to_u64())
+                }
+            }
+        }
+    }
+    let out: str = "iters=${iters} types=${types} features=${features} props=${props} pkb=${pkb} pvb=${pvb} rings=${rings} points=${points} lat_bits="
+    std.text.push_hex_u64(mut out, lat_bits, 16u64)
+    out.push(" lon_bits=")
+    std.text.push_hex_u64(mut out, lon_bits, 16u64)
+    out.push("\n")
+    out
+}
+
+priv fn run_typed_citm(data: [u8], iters: u64) -> str fails { std.json.Bad } {
+    let entries: u64 = 0u64
+    let id_sum: u64 = 0u64
+    let str_b: u64 = 0u64
+    let perfs: u64 = 0u64
+    let prices: u64 = 0u64
+    let scats: u64 = 0u64
+    let areas: u64 = 0u64
+    for _ in 0u64..iters {
+        let c: jsonbench.CitmCatalog = std.json.decode_bytes<jsonbench.CitmCatalog>(data)?
+        sum_idmap_str(c.area_names.m, mut entries, mut id_sum, mut str_b)
+        sum_idmap_str(c.audience_sub_category_names.m, mut entries, mut id_sum, mut str_b)
+        sum_idmap_str(c.block_names.m, mut entries, mut id_sum, mut str_b)
+        sum_idmap_str(c.seat_category_names.m, mut entries, mut id_sum, mut str_b)
+        sum_idmap_str(c.sub_topic_names.m, mut entries, mut id_sum, mut str_b)
+        sum_idmap_str(c.subject_names.m, mut entries, mut id_sum, mut str_b)
+        sum_idmap_str(c.topic_names.m, mut entries, mut id_sum, mut str_b)
+        let vkb: u64 = 0u64
+        sum_strmap(c.venue_names.m, mut entries, mut vkb, mut str_b)
+        str_b = str_b.wrapping_add(vkb)
+
+        let eks: [u32] = c.events.m.keys_view()
+        let evs: [jsonbench.Event] = c.events.m.values_view()
+        entries = entries.wrapping_add(eks.len)
+        for i in 0u64..eks.len {
+            id_sum = id_sum.wrapping_add(eks[i].to_u64())
+            let ev: view jsonbench.Event = evs[i]
+            id_sum = id_sum.wrapping_add(ev.id.to_u64())
+            str_b = str_b.wrapping_add(ev.name.len())
+            if ev.logo is .Some(s) { str_b = str_b.wrapping_add(s.len()) }
+            for j in 0u64..ev.sub_topic_ids.len() { id_sum = id_sum.wrapping_add(ev.sub_topic_ids[j].to_u64()) }
+            for j in 0u64..ev.topic_ids.len() { id_sum = id_sum.wrapping_add(ev.topic_ids[j].to_u64()) }
+        }
+
+        let tks: [u32] = c.topic_sub_topics.m.keys_view()
+        let tvs: [Vec<u32>] = c.topic_sub_topics.m.values_view()
+        entries = entries.wrapping_add(tks.len)
+        for i in 0u64..tks.len {
+            id_sum = id_sum.wrapping_add(tks[i].to_u64())
+            let v: view Vec<u32> = tvs[i]
+            for j in 0u64..v.len() { id_sum = id_sum.wrapping_add(v[j].to_u64()) }
+        }
+
+        let np: u64 = c.performances.len()
+        perfs = perfs.wrapping_add(np)
+        for i in 0u64..np {
+            let pf: view jsonbench.Performance = c.performances[i]
+            id_sum = id_sum.wrapping_add(pf.id.to_u64()).wrapping_add(pf.event_id.to_u64()).wrapping_add(pf.start)
+            str_b = str_b.wrapping_add(pf.venue_code.len())
+            if pf.logo is .Some(s) { str_b = str_b.wrapping_add(s.len()) }
+            let npr: u64 = pf.prices.len()
+            prices = prices.wrapping_add(npr)
+            for j in 0u64..npr {
+                let pr: jsonbench.Price = pf.prices[j]
+                id_sum = id_sum.wrapping_add(pr.amount.to_u64()).wrapping_add(pr.audience_sub_category_id.to_u64()).wrapping_add(pr.seat_category_id.to_u64())
+            }
+            let nsc: u64 = pf.seat_categories.len()
+            scats = scats.wrapping_add(nsc)
+            for j in 0u64..nsc {
+                let sc: view jsonbench.SeatCategory = pf.seat_categories[j]
+                id_sum = id_sum.wrapping_add(sc.seat_category_id.to_u64())
+                let na: u64 = sc.areas.len()
+                areas = areas.wrapping_add(na)
+                for k in 0u64..na {
+                    id_sum = id_sum.wrapping_add(sc.areas[k].area_id.to_u64())
+                }
+            }
+        }
+    }
+    let out: str = "iters=${iters} entries=${entries} perfs=${perfs} prices=${prices} scats=${scats} areas=${areas} str_b=${str_b} id_sum="
+    std.text.push_hex_u64(mut out, id_sum, 16u64)
+    out.push("\n")
+    out
+}
+
+priv fn lang_code_id(l: jsonbench.LanguageCode) -> u64 {
+    match l { .Cn => 1u64, .En => 2u64, .Es => 3u64, .It => 4u64, .Ja => 5u64, .Zh => 6u64 }
+}
+
+priv fn sum_urls(urls: Vec<jsonbench.Url>, mut cnt: u64, mut isum: u64, mut sb: u64) {
+    let n: u64 = urls.len()
+    cnt = cnt.wrapping_add(n)
+    for i in 0u64..n {
+        let u: view jsonbench.Url = urls[i]
+        sb = sb.wrapping_add(u.url.len()).wrapping_add(u.expanded_url.len()).wrapping_add(u.display_url.len())
+        isum = isum.wrapping_add(u.indices.a.to_u64()).wrapping_add(u.indices.b.to_u64())
+    }
+}
+
+priv fn sum_status(s: jsonbench.Status, mut scnt: u64, mut ecnt: u64, mut isum: u64, mut sb: u64) {
+    scnt = scnt.wrapping_add(1u64)
+    isum = isum.wrapping_add(lang_code_id(s.metadata.iso_language_code)).wrapping_add(lang_code_id(s.lang))
+    isum = isum.wrapping_add(s.id).wrapping_add(s.id_str.v)
+    isum = isum.wrapping_add(s.retweet_count.to_u64()).wrapping_add(s.favorite_count.to_u64())
+    if s.truncated { isum = isum.wrapping_add(1u64) }
+    if s.favorited { isum = isum.wrapping_add(2u64) }
+    if s.retweeted { isum = isum.wrapping_add(4u64) }
+    if s.possibly_sensitive is .Some(b) { isum = isum.wrapping_add(if b { 8u64 } else { 16u64 }) }
+    if s.in_reply_to_status_id is .Some(v) { isum = isum.wrapping_add(v) }
+    if s.in_reply_to_status_id_str is .Some(v) { isum = isum.wrapping_add(v.v) }
+    if s.in_reply_to_user_id is .Some(v) { isum = isum.wrapping_add(v.to_u64()) }
+    if s.in_reply_to_user_id_str is .Some(v) { isum = isum.wrapping_add(v.v.to_u64()) }
+    if s.in_reply_to_screen_name is .Some(v) { sb = sb.wrapping_add(v.len()) }
+    sb = sb.wrapping_add(s.created_at.len()).wrapping_add(s.text.len()).wrapping_add(s.source.len())
+
+    let u: view jsonbench.User = s.user
+    isum = isum.wrapping_add(u.id.to_u64()).wrapping_add(u.id_str.v.to_u64())
+    isum = isum.wrapping_add(u.followers_count.to_u64()).wrapping_add(u.friends_count.to_u64())
+    isum = isum.wrapping_add(u.listed_count.to_u64()).wrapping_add(u.favourites_count.to_u64()).wrapping_add(u.statuses_count.to_u64())
+    isum = isum.wrapping_add(lang_code_id(u.lang))
+    isum = isum.wrapping_add(u.profile_background_color.v.to_u64()).wrapping_add(u.profile_link_color.v.to_u64())
+    isum = isum.wrapping_add(u.profile_sidebar_border_color.v.to_u64()).wrapping_add(u.profile_sidebar_fill_color.v.to_u64()).wrapping_add(u.profile_text_color.v.to_u64())
+    if u.utc_offset is .Some(v) { isum = isum.wrapping_add(v.to_i64().cast_unsigned()) }
+    if u.protected { isum = isum.wrapping_add(32u64) }
+    if u.geo_enabled { isum = isum.wrapping_add(64u64) }
+    if u.verified { isum = isum.wrapping_add(128u64) }
+    if u.contributors_enabled { isum = isum.wrapping_add(256u64) }
+    if u.is_translator { isum = isum.wrapping_add(512u64) }
+    if u.is_translation_enabled { isum = isum.wrapping_add(1024u64) }
+    if u.profile_background_tile { isum = isum.wrapping_add(2048u64) }
+    if u.profile_use_background_image { isum = isum.wrapping_add(4096u64) }
+    if u.default_profile { isum = isum.wrapping_add(8192u64) }
+    if u.default_profile_image { isum = isum.wrapping_add(16384u64) }
+    if u.following { isum = isum.wrapping_add(32768u64) }
+    if u.follow_request_sent { isum = isum.wrapping_add(65536u64) }
+    if u.notifications { isum = isum.wrapping_add(131072u64) }
+    sb = sb.wrapping_add(u.name.len()).wrapping_add(u.screen_name.len()).wrapping_add(u.location.len())
+    sb = sb.wrapping_add(u.description.len()).wrapping_add(u.created_at.len())
+    sb = sb.wrapping_add(u.profile_background_image_url.len()).wrapping_add(u.profile_background_image_url_https.len())
+    sb = sb.wrapping_add(u.profile_image_url.len()).wrapping_add(u.profile_image_url_https.len())
+    if u.url is .Some(v) { sb = sb.wrapping_add(v.len()) }
+    if u.time_zone is .Some(v) { sb = sb.wrapping_add(v.len()) }
+    if u.profile_banner_url is .Some(v) { sb = sb.wrapping_add(v.len()) }
+    if u.entities.url is .Some(uu) { sum_urls(uu.urls, mut ecnt, mut isum, mut sb) }
+    sum_urls(u.entities.description.urls, mut ecnt, mut isum, mut sb)
+
+    let nh: u64 = s.entities.hashtags.len()
+    ecnt = ecnt.wrapping_add(nh)
+    for i in 0u64..nh {
+        let h: view jsonbench.Hashtag = s.entities.hashtags[i]
+        sb = sb.wrapping_add(h.text.len())
+        isum = isum.wrapping_add(h.indices.a.to_u64()).wrapping_add(h.indices.b.to_u64())
+    }
+    sum_urls(s.entities.urls, mut ecnt, mut isum, mut sb)
+    let nm: u64 = s.entities.user_mentions.len()
+    ecnt = ecnt.wrapping_add(nm)
+    for i in 0u64..nm {
+        let m: view jsonbench.UserMention = s.entities.user_mentions[i]
+        sb = sb.wrapping_add(m.screen_name.len()).wrapping_add(m.name.len())
+        isum = isum.wrapping_add(m.id.to_u64()).wrapping_add(m.id_str.v.to_u64())
+        isum = isum.wrapping_add(m.indices.a.to_u64()).wrapping_add(m.indices.b.to_u64())
+    }
+    if s.entities.media is .Some(ms) {
+        let nmd: u64 = ms.len()
+        ecnt = ecnt.wrapping_add(nmd)
+        for i in 0u64..nmd {
+            let md: view jsonbench.Media = ms[i]
+            isum = isum.wrapping_add(md.id).wrapping_add(md.id_str.v)
+            isum = isum.wrapping_add(md.indices.a.to_u64()).wrapping_add(md.indices.b.to_u64())
+            sb = sb.wrapping_add(md.media_url.len()).wrapping_add(md.media_url_https.len())
+            sb = sb.wrapping_add(md.url.len()).wrapping_add(md.display_url.len()).wrapping_add(md.expanded_url.len()).wrapping_add(md.media_type.len())
+            isum = isum.wrapping_add(md.sizes.medium.w.to_u64()).wrapping_add(md.sizes.medium.h.to_u64())
+            isum = isum.wrapping_add(md.sizes.small.w.to_u64()).wrapping_add(md.sizes.small.h.to_u64())
+            isum = isum.wrapping_add(md.sizes.thumb.w.to_u64()).wrapping_add(md.sizes.thumb.h.to_u64())
+            isum = isum.wrapping_add(md.sizes.large.w.to_u64()).wrapping_add(md.sizes.large.h.to_u64())
+            if md.source_status_id is .Some(v) { isum = isum.wrapping_add(v) }
+            if md.source_status_id_str is .Some(v) { isum = isum.wrapping_add(v.v) }
+        }
+    }
+    if s.retweeted_status is .Some(rt) {
+        sum_status(rt.inner[0u64], mut scnt, mut ecnt, mut isum, mut sb)
+    }
+}
+
+priv fn run_typed_twitter(data: [u8], iters: u64) -> str fails { std.json.Bad } {
+    let scnt: u64 = 0u64
+    let ecnt: u64 = 0u64
+    let isum: u64 = 0u64
+    let sb: u64 = 0u64
+    for _ in 0u64..iters {
+        let t: jsonbench.Twitter = std.json.decode_bytes<jsonbench.Twitter>(data)?
+        let ns: u64 = t.statuses.len()
+        for i in 0u64..ns {
+            sum_status(t.statuses[i], mut scnt, mut ecnt, mut isum, mut sb)
+        }
+        let sm: view jsonbench.SearchMetadata = t.search_metadata
+        isum = isum.wrapping_add(sm.completed_in.to_bits().to_u64())
+        isum = isum.wrapping_add(sm.max_id).wrapping_add(sm.max_id_str.v)
+        isum = isum.wrapping_add(sm.count.to_u64()).wrapping_add(sm.since_id).wrapping_add(sm.since_id_str.v)
+        sb = sb.wrapping_add(sm.next_results.len()).wrapping_add(sm.query.len()).wrapping_add(sm.refresh_url.len())
+    }
+    let out: str = "iters=${iters} statuses=${scnt} entities=${ecnt} str_b=${sb} isum="
+    std.text.push_hex_u64(mut out, isum, 16u64)
+    out.push("\n")
+    out
+}
+
+// ── Single-pass Doc extractor (reused Doc arena, matching yyjson-extract-pool) ──────────────
+// Reuses one `std.json.Doc` across iterations via `parse_bytes_into` (matching
+// `yyjson_alc_pool_init` + `yyjson_read_opts`) and extracts fields from `DocFields` in a single
+// pass without allocating intermediate owned structs or copying strings. Enforces strict
+// `jsonbench.Twitter` validation (required fields, duplicate-key rejection, scalar/container
+// types, integer ranges, null-only slots, quoted uints, 6-hex colors, and enum variants) while
+// accepting object members in any order.
+
+@cold
+priv fn doc_bad(expected: str) -> std.json.Bad {
+    std.json.Bad { at: 0u64, field: .None, expected: expected.clone(), found: .Other }
+}
+
+@cold
+priv fn doc_bad_dup() -> std.json.Bad {
+    std.json.Bad { at: 0u64, field: .None, expected: "a unique field", found: .Str }
+}
+
+@inline(always)
+priv fn doc_seen(mut seen: u64, mut dup: u64, bit: u64) {
+    dup = dup | (seen & bit)
+    seen = seen | bit
+}
+
+@inline
+priv fn doc_parse_uint_str(n: std.json.DocNode, max: u64) -> u64 fails { std.json.Bad } {
+    let .Some(b) = n.as_str_bytes() else { fail doc_bad("a quoted integer") }
+    let len: u64 = b.len
+    if len == 0u64 || len > 19u64 { fail doc_bad("a quoted integer") }
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < len {
+        let c: u8 = b[i]
+        if c < '0' || c > '9' { fail doc_bad("a quoted integer") }
+        v = v.wrapping_mul(10u64).wrapping_add((c - '0').to_u64())
+        i = i + 1u64
+    }
+    if v > max { fail doc_bad("a quoted integer") }
+    v
+}
+
+@inline
+priv fn doc_parse_hex_color(n: std.json.DocNode) -> u64 fails { std.json.Bad } {
+    let .Some(b) = n.as_str_bytes() else { fail doc_bad("a color") }
+    if b.len != 6u64 { fail doc_bad("a color") }
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let c: u8 = b[i]
+        let d: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() }
+            else if c >= 'A' && c <= 'F' { (c - 'A' + 10u8).to_u64() }
+            else if c >= 'a' && c <= 'f' { (c - 'a' + 10u8).to_u64() }
+            else { fail doc_bad("a color") }
+        v = (v << 4u64) | d
+        i = i + 1u64
+    }
+    v
+}
+
+@inline
+priv fn doc_lang_id(n: std.json.DocNode) -> u64 fails { std.json.Bad } {
+    let .Some(b) = n.as_str_bytes() else { fail doc_bad("LanguageCode") }
+    let ln: u64 = b.len
+    if ln == 2u64 {
+        let c0: u8 = b[0]
+        let c1: u8 = b[1]
+        if c0 == 'e' && c1 == 'n' { return 2u64 }
+        if c0 == 'j' && c1 == 'a' { return 5u64 }
+        if c0 == 'z' && c1 == 'h' { return 6u64 }
+        if c0 == 'e' && c1 == 's' { return 3u64 }
+        if c0 == 'i' && c1 == 't' { return 4u64 }
+    } else if ln == 5u64 && std.bytes.eq(b, b"zh-cn") {
+        return 1u64
+    }
+    fail doc_bad("LanguageCode")
+}
+
+@inline(always)
+priv fn doc_str_len(n: std.json.DocNode) -> u64 fails { std.json.Bad } {
+    if !n.is_str() { fail doc_bad("str") }
+    n.len()
+}
+
+@inline(always)
+priv fn doc_req_u64(n: std.json.DocNode) -> u64 fails { std.json.Bad } {
+    n.as_u64() ?? fail doc_bad("u64")
+}
+
+@inline(always)
+priv fn doc_req_u32(n: std.json.DocNode) -> u64 fails { std.json.Bad } {
+    let v: u64 = n.as_u64() ?? fail doc_bad("u32")
+    if v > 4294967295u64 { fail doc_bad("u32") }
+    v
+}
+
+@inline(always)
+priv fn doc_req_u16(n: std.json.DocNode) -> u64 fails { std.json.Bad } {
+    let v: u64 = n.as_u64() ?? fail doc_bad("u16")
+    if v > 65535u64 { fail doc_bad("u16") }
+    v
+}
+
+@inline(always)
+priv fn doc_req_u8(n: std.json.DocNode) -> u64 fails { std.json.Bad } {
+    let v: u64 = n.as_u64() ?? fail doc_bad("u8")
+    if v > 255u64 { fail doc_bad("u8") }
+    v
+}
+
+@inline(always)
+priv fn doc_req_i32(n: std.json.DocNode) -> i64 fails { std.json.Bad } {
+    let v: i64 = n.as_i64() ?? fail doc_bad("i32")
+    if v < -2147483648i64 || v > 2147483647i64 { fail doc_bad("i32") }
+    v
+}
+
+@inline(always)
+priv fn doc_req_bool(n: std.json.DocNode) -> bool fails { std.json.Bad } {
+    n.as_bool() ?? fail doc_bad("bool")
+}
+
+@inline(always)
+priv fn doc_sum_indices(arr: std.json.DocNode, mut isum: u64) fails { std.json.Bad } {
+    if !arr.is_array() || arr.len() != 2u64 { fail doc_bad("Indices") }
+    let it: std.json.DocElems = arr.elems()
+    let .Some(a) = it.next(arr) else { fail doc_bad("u8") }
+    let .Some(b) = it.next(arr) else { fail doc_bad("u8") }
+    isum = isum.wrapping_add(doc_req_u8(a)?).wrapping_add(doc_req_u8(b)?)
+}
+
+priv fn doc_sum_urls(arr: std.json.DocNode, mut ecnt: u64, mut isum: u64, mut sb: u64) fails { std.json.Bad } {
+    if !arr.is_array() { fail doc_bad("a list") }
+    let it: std.json.DocElems = arr.elems()
+    while it.next(arr) is .Some(u) {
+        if !u.is_object() { fail doc_bad("Url") }
+        ecnt = ecnt.wrapping_add(1u64)
+        let ui: std.json.DocFields = u.fields()
+        let seen: u64 = 0u64
+        let seen_dup: u64 = 0u64
+        while ui.next(u) is .Some(f) {
+            let v: std.json.DocNode = f.value
+            match f.key().len {
+                3u64 => if f.key_eq("url") { doc_seen(mut seen, mut seen_dup, 1u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                7u64 => if f.key_eq("indices") { doc_seen(mut seen, mut seen_dup, 2u64); doc_sum_indices(v, mut isum)? },
+                11u64 => if f.key_eq("display_url") { doc_seen(mut seen, mut seen_dup, 4u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                12u64 => if f.key_eq("expanded_url") { doc_seen(mut seen, mut seen_dup, 8u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                _ => {},
+            }
+        }
+        if seen_dup != 0u64 { fail doc_bad_dup() }
+        if seen != 15u64 { fail doc_bad("Url") }
+    }
+}
+
+priv fn doc_sum_url_wrapper(obj: std.json.DocNode, mut ecnt: u64, mut isum: u64, mut sb: u64) fails { std.json.Bad } {
+    if !obj.is_object() { fail doc_bad("urls object") }
+    let it: std.json.DocFields = obj.fields()
+    let seen: u64 = 0u64
+    let seen_dup: u64 = 0u64
+    while it.next(obj) is .Some(f) {
+        if f.key_eq("urls") {
+            doc_seen(mut seen, mut seen_dup, 1u64)
+            doc_sum_urls(f.value, mut ecnt, mut isum, mut sb)?
+        }
+    }
+    if seen_dup != 0u64 { fail doc_bad_dup() }
+    if seen != 1u64 { fail doc_bad("urls") }
+}
+
+priv fn doc_sum_user(u: std.json.DocNode, mut ecnt: u64, mut isum: u64, mut sb: u64) fails { std.json.Bad } {
+    if !u.is_object() { fail doc_bad("User") }
+    let ui: std.json.DocFields = u.fields()
+    let seen: u64 = 0u64
+    let seen_dup: u64 = 0u64
+    let i_acc: u64 = isum
+    let s_acc: u64 = sb
+    while ui.next(u) is .Some(f) {
+        let k: [u8] = f.key()
+        let v: std.json.DocNode = f.value
+        match k.len {
+            2u64 => if k[0] == 'i' && k[1] == 'd' { doc_seen(mut seen, mut seen_dup, 1u64 << 0u64); i_acc = i_acc.wrapping_add(doc_req_u32(v)?) },
+            3u64 => if f.key_eq("url") {
+                doc_seen(mut seen, mut seen_dup, 1u64 << 1u64)
+                if !v.is_null() { s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+            },
+            4u64 => if f.key_eq("name") { doc_seen(mut seen, mut seen_dup, 1u64 << 2u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                else if f.key_eq("lang") { doc_seen(mut seen, mut seen_dup, 1u64 << 3u64); i_acc = i_acc.wrapping_add(doc_lang_id(v)?) },
+            6u64 => if f.key_eq("id_str") { doc_seen(mut seen, mut seen_dup, 1u64 << 4u64); i_acc = i_acc.wrapping_add(doc_parse_uint_str(v, 4294967295u64)?) },
+            8u64 => {
+                let c0: u8 = k[0]
+                if c0 == 'l' && f.key_eq("location") { doc_seen(mut seen, mut seen_dup, 1u64 << 5u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                else if c0 == 'v' && f.key_eq("verified") { doc_seen(mut seen, mut seen_dup, 1u64 << 6u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(128u64) } }
+                else if c0 == 'e' && f.key_eq("entities") {
+                    doc_seen(mut seen, mut seen_dup, 1u64 << 7u64)
+                    if !v.is_object() { fail doc_bad("UserEntities") }
+                    let uei: std.json.DocFields = v.fields()
+                    let eseen: u64 = 0u64
+                    let eseen_dup: u64 = 0u64
+                    while uei.next(v) is .Some(ef) {
+                        if ef.key_eq("url") {
+                            doc_seen(mut eseen, mut eseen_dup, 2u64)
+                            if !ef.value.is_null() { doc_sum_url_wrapper(ef.value, mut ecnt, mut i_acc, mut s_acc)? }
+                        } else if ef.key_eq("description") {
+                            doc_seen(mut eseen, mut eseen_dup, 1u64)
+                            doc_sum_url_wrapper(ef.value, mut ecnt, mut i_acc, mut s_acc)?
+                        }
+                    }
+                    if eseen_dup != 0u64 { fail doc_bad_dup() }
+                    if (eseen & 1u64) != 1u64 { fail doc_bad("UserEntities") }
+                }
+            },
+            9u64 => {
+                let c0: u8 = k[0]
+                if c0 == 'p' && f.key_eq("protected") { doc_seen(mut seen, mut seen_dup, 1u64 << 8u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(32u64) } }
+                else if c0 == 'f' && f.key_eq("following") { doc_seen(mut seen, mut seen_dup, 1u64 << 9u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(32768u64) } }
+                else if c0 == 't' && f.key_eq("time_zone") {
+                    doc_seen(mut seen, mut seen_dup, 1u64 << 10u64)
+                    if !v.is_null() { s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                }
+            },
+            10u64 => if k[0] == 'c' && f.key_eq("created_at") { doc_seen(mut seen, mut seen_dup, 1u64 << 11u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                else if k[0] == 'u' && f.key_eq("utc_offset") {
+                    doc_seen(mut seen, mut seen_dup, 1u64 << 12u64)
+                    if !v.is_null() { i_acc = i_acc.wrapping_add(doc_req_i32(v)?.cast_unsigned()) }
+                },
+            11u64 => {
+                let c0: u8 = k[0]
+                if c0 == 'd' && f.key_eq("description") { doc_seen(mut seen, mut seen_dup, 1u64 << 13u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                else if c0 == 's' && f.key_eq("screen_name") { doc_seen(mut seen, mut seen_dup, 1u64 << 14u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                else if c0 == 'g' && f.key_eq("geo_enabled") { doc_seen(mut seen, mut seen_dup, 1u64 << 15u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(64u64) } }
+            },
+            12u64 => if f.key_eq("listed_count") { doc_seen(mut seen, mut seen_dup, 1u64 << 16u64); i_acc = i_acc.wrapping_add(doc_req_u32(v)?) },
+            13u64 => {
+                let c0: u8 = k[0]
+                if c0 == 'f' && f.key_eq("friends_count") { doc_seen(mut seen, mut seen_dup, 1u64 << 17u64); i_acc = i_acc.wrapping_add(doc_req_u32(v)?) }
+                else if c0 == 'i' && f.key_eq("is_translator") { doc_seen(mut seen, mut seen_dup, 1u64 << 18u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(512u64) } }
+                else if c0 == 'n' && f.key_eq("notifications") { doc_seen(mut seen, mut seen_dup, 1u64 << 19u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(131072u64) } }
+            },
+            14u64 => if f.key_eq("statuses_count") { doc_seen(mut seen, mut seen_dup, 1u64 << 20u64); i_acc = i_acc.wrapping_add(doc_req_u32(v)?) },
+            15u64 => if k[0] == 'f' && f.key_eq("followers_count") { doc_seen(mut seen, mut seen_dup, 1u64 << 21u64); i_acc = i_acc.wrapping_add(doc_req_u32(v)?) }
+                else if k[0] == 'd' && f.key_eq("default_profile") { doc_seen(mut seen, mut seen_dup, 1u64 << 22u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(8192u64) } },
+            16u64 => if f.key_eq("favourites_count") { doc_seen(mut seen, mut seen_dup, 1u64 << 23u64); i_acc = i_acc.wrapping_add(doc_req_u32(v)?) },
+            17u64 => if std.bytes.eq(k, b"profile_image_url") { doc_seen(mut seen, mut seen_dup, 1u64 << 24u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) },
+            18u64 => {
+                let c8: u8 = k[8]
+                if c8 == 'l' && std.bytes.eq(k, b"profile_link_color") { doc_seen(mut seen, mut seen_dup, 1u64 << 25u64); i_acc = i_acc.wrapping_add(doc_parse_hex_color(v)?) }
+                else if c8 == 't' && std.bytes.eq(k, b"profile_text_color") { doc_seen(mut seen, mut seen_dup, 1u64 << 26u64); i_acc = i_acc.wrapping_add(doc_parse_hex_color(v)?) }
+                else if c8 == 'b' && std.bytes.eq(k, b"profile_banner_url") {
+                    doc_seen(mut seen, mut seen_dup, 1u64 << 39u64)
+                    if !v.is_null() { s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                }
+            },
+            19u64 => if std.bytes.eq(k, b"follow_request_sent") { doc_seen(mut seen, mut seen_dup, 1u64 << 27u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(65536u64) } },
+            20u64 => if std.bytes.eq(k, b"contributors_enabled") { doc_seen(mut seen, mut seen_dup, 1u64 << 28u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(256u64) } },
+            21u64 => if std.bytes.eq(k, b"default_profile_image") { doc_seen(mut seen, mut seen_dup, 1u64 << 29u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(16384u64) } },
+            22u64 => if std.bytes.eq(k, b"is_translation_enabled") { doc_seen(mut seen, mut seen_dup, 1u64 << 30u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(1024u64) } },
+            23u64 => if k[8] == 'i' && std.bytes.eq(k, b"profile_image_url_https") { doc_seen(mut seen, mut seen_dup, 1u64 << 31u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                else if std.bytes.eq(k, b"profile_background_tile") { doc_seen(mut seen, mut seen_dup, 1u64 << 32u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(2048u64) } },
+            24u64 => if std.bytes.eq(k, b"profile_background_color") { doc_seen(mut seen, mut seen_dup, 1u64 << 33u64); i_acc = i_acc.wrapping_add(doc_parse_hex_color(v)?) },
+            26u64 => if std.bytes.eq(k, b"profile_sidebar_fill_color") { doc_seen(mut seen, mut seen_dup, 1u64 << 34u64); i_acc = i_acc.wrapping_add(doc_parse_hex_color(v)?) },
+            28u64 => if k[8] == 'b' && std.bytes.eq(k, b"profile_background_image_url") { doc_seen(mut seen, mut seen_dup, 1u64 << 35u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                else if std.bytes.eq(k, b"profile_sidebar_border_color") { doc_seen(mut seen, mut seen_dup, 1u64 << 36u64); i_acc = i_acc.wrapping_add(doc_parse_hex_color(v)?) }
+                else if std.bytes.eq(k, b"profile_use_background_image") { doc_seen(mut seen, mut seen_dup, 1u64 << 37u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(4096u64) } },
+            34u64 => if std.bytes.eq(k, b"profile_background_image_url_https") { doc_seen(mut seen, mut seen_dup, 1u64 << 38u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) },
+            _ => {},
+        }
+    }
+    // Optional fields: url (1), time_zone (10), utc_offset (12), profile_banner_url (39).
+    let req: u64 = ((1u64 << 39u64) - 1u64) ^ ((1u64 << 1u64) | (1u64 << 10u64) | (1u64 << 12u64))
+    if seen_dup != 0u64 { fail doc_bad_dup() }
+    if (seen & req) != req { fail doc_bad("User") }
+    isum = i_acc
+    sb = s_acc
+}
+
+priv fn doc_sum_size(sv: std.json.DocNode, mut isum: u64) fails { std.json.Bad } {
+    if !sv.is_object() { fail doc_bad("Size") }
+    let zi: std.json.DocFields = sv.fields()
+    let seen: u64 = 0u64
+    let seen_dup: u64 = 0u64
+    while zi.next(sv) is .Some(f) {
+        let k: [u8] = f.key()
+        if k.len == 1u64 {
+            if k[0] == 'w' { doc_seen(mut seen, mut seen_dup, 1u64); isum = isum.wrapping_add(doc_req_u16(f.value)?) }
+            else if k[0] == 'h' { doc_seen(mut seen, mut seen_dup, 2u64); isum = isum.wrapping_add(doc_req_u16(f.value)?) }
+        } else if f.key_eq("resize") {
+            doc_seen(mut seen, mut seen_dup, 4u64)
+            let .Some(rb) = f.value.as_str_bytes() else { fail doc_bad("Resize") }
+            if !std.bytes.eq(rb, b"fit") && !std.bytes.eq(rb, b"crop") { fail doc_bad("Resize") }
+        }
+    }
+    if seen_dup != 0u64 { fail doc_bad_dup() }
+    if seen != 7u64 { fail doc_bad("Size") }
+}
+
+priv fn doc_sum_media(mv: std.json.DocNode, mut ecnt: u64, mut isum: u64, mut sb: u64) fails { std.json.Bad } {
+    let it: std.json.DocElems = mv.elems()
+    while it.next(mv) is .Some(item) {
+        if !item.is_object() { fail doc_bad("Media") }
+        ecnt = ecnt.wrapping_add(1u64)
+        let mi: std.json.DocFields = item.fields()
+        let seen: u64 = 0u64
+        let seen_dup: u64 = 0u64
+        while mi.next(item) is .Some(f) {
+            let k: [u8] = f.key()
+            let v: std.json.DocNode = f.value
+            match k.len {
+                2u64 => if f.key_eq("id") { doc_seen(mut seen, mut seen_dup, 1u64 << 0u64); isum = isum.wrapping_add(doc_req_u64(v)?) },
+                3u64 => if f.key_eq("url") { doc_seen(mut seen, mut seen_dup, 1u64 << 1u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                4u64 => if f.key_eq("type") { doc_seen(mut seen, mut seen_dup, 1u64 << 2u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                5u64 => if f.key_eq("sizes") {
+                    doc_seen(mut seen, mut seen_dup, 1u64 << 3u64)
+                    if !v.is_object() { fail doc_bad("Sizes") }
+                    let szi: std.json.DocFields = v.fields()
+                    let sseen: u64 = 0u64
+                    let sseen_dup: u64 = 0u64
+                    while szi.next(v) is .Some(sf) {
+                        if sf.key_eq("medium") { doc_seen(mut sseen, mut sseen_dup, 1u64); doc_sum_size(sf.value, mut isum)? }
+                        else if sf.key_eq("small") { doc_seen(mut sseen, mut sseen_dup, 2u64); doc_sum_size(sf.value, mut isum)? }
+                        else if sf.key_eq("thumb") { doc_seen(mut sseen, mut sseen_dup, 4u64); doc_sum_size(sf.value, mut isum)? }
+                        else if sf.key_eq("large") { doc_seen(mut sseen, mut sseen_dup, 8u64); doc_sum_size(sf.value, mut isum)? }
+                    }
+                    if sseen_dup != 0u64 { fail doc_bad_dup() }
+                    if sseen != 15u64 { fail doc_bad("Sizes") }
+                },
+                6u64 => if f.key_eq("id_str") { doc_seen(mut seen, mut seen_dup, 1u64 << 4u64); isum = isum.wrapping_add(doc_parse_uint_str(v, std.u64.MAX)?) },
+                7u64 => if f.key_eq("indices") { doc_seen(mut seen, mut seen_dup, 1u64 << 5u64); doc_sum_indices(v, mut isum)? },
+                9u64 => if f.key_eq("media_url") { doc_seen(mut seen, mut seen_dup, 1u64 << 6u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                11u64 => if f.key_eq("display_url") { doc_seen(mut seen, mut seen_dup, 1u64 << 7u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                12u64 => if f.key_eq("expanded_url") { doc_seen(mut seen, mut seen_dup, 1u64 << 8u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                15u64 => if f.key_eq("media_url_https") { doc_seen(mut seen, mut seen_dup, 1u64 << 9u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+                16u64 => if f.key_eq("source_status_id") {
+                    doc_seen(mut seen, mut seen_dup, 1u64 << 10u64)
+                    if !v.is_null() { isum = isum.wrapping_add(doc_req_u64(v)?) }
+                },
+                20u64 => if std.bytes.eq(k, b"source_status_id_str") {
+                    doc_seen(mut seen, mut seen_dup, 1u64 << 11u64)
+                    if !v.is_null() { isum = isum.wrapping_add(doc_parse_uint_str(v, std.u64.MAX)?) }
+                },
+                _ => {},
+            }
+        }
+        if seen_dup != 0u64 { fail doc_bad_dup() }
+        if (seen & 1023u64) != 1023u64 { fail doc_bad("Media") }
+    }
+}
+
+priv fn doc_sum_entities(ent: std.json.DocNode, mut ecnt: u64, mut isum: u64, mut sb: u64) fails { std.json.Bad } {
+    if !ent.is_object() { fail doc_bad("StatusEntities") }
+    let ei: std.json.DocFields = ent.fields()
+    let seen: u64 = 0u64
+    let seen_dup: u64 = 0u64
+    while ei.next(ent) is .Some(f) {
+        let v: std.json.DocNode = f.value
+        match f.key().len {
+            4u64 => if f.key_eq("urls") { doc_seen(mut seen, mut seen_dup, 1u64); doc_sum_urls(v, mut ecnt, mut isum, mut sb)? },
+            5u64 => if f.key_eq("media") {
+                doc_seen(mut seen, mut seen_dup, 16u64)
+                if !v.is_null() {
+                    if !v.is_array() { fail doc_bad("media") }
+                    doc_sum_media(v, mut ecnt, mut isum, mut sb)?
+                }
+            },
+            7u64 => if f.key_eq("symbols") {
+                doc_seen(mut seen, mut seen_dup, 2u64)
+                if !v.is_array() || v.len() != 0u64 { fail doc_bad("[]") }
+            },
+            8u64 => if f.key_eq("hashtags") {
+                doc_seen(mut seen, mut seen_dup, 4u64)
+                if !v.is_array() { fail doc_bad("hashtags") }
+                let it: std.json.DocElems = v.elems()
+                while it.next(v) is .Some(item) {
+                    if !item.is_object() { fail doc_bad("Hashtag") }
+                    ecnt = ecnt.wrapping_add(1u64)
+                    let hi: std.json.DocFields = item.fields()
+                    let hseen: u64 = 0u64
+                    let hseen_dup: u64 = 0u64
+                    while hi.next(item) is .Some(hf) {
+                        if hf.key_eq("text") { doc_seen(mut hseen, mut hseen_dup, 1u64); sb = sb.wrapping_add(doc_str_len(hf.value)?) }
+                        else if hf.key_eq("indices") { doc_seen(mut hseen, mut hseen_dup, 2u64); doc_sum_indices(hf.value, mut isum)? }
+                    }
+                    if hseen_dup != 0u64 { fail doc_bad_dup() }
+                    if hseen != 3u64 { fail doc_bad("Hashtag") }
+                }
+            },
+            13u64 => if f.key_eq("user_mentions") {
+                doc_seen(mut seen, mut seen_dup, 8u64)
+                if !v.is_array() { fail doc_bad("user_mentions") }
+                let it: std.json.DocElems = v.elems()
+                while it.next(v) is .Some(item) {
+                    if !item.is_object() { fail doc_bad("UserMention") }
+                    ecnt = ecnt.wrapping_add(1u64)
+                    let umi: std.json.DocFields = item.fields()
+                    let useen: u64 = 0u64
+                    let useen_dup: u64 = 0u64
+                    while umi.next(item) is .Some(uf) {
+                        match uf.key().len {
+                            2u64 => if uf.key_eq("id") { doc_seen(mut useen, mut useen_dup, 1u64); isum = isum.wrapping_add(doc_req_u32(uf.value)?) },
+                            4u64 => if uf.key_eq("name") { doc_seen(mut useen, mut useen_dup, 2u64); sb = sb.wrapping_add(doc_str_len(uf.value)?) },
+                            6u64 => if uf.key_eq("id_str") { doc_seen(mut useen, mut useen_dup, 4u64); isum = isum.wrapping_add(doc_parse_uint_str(uf.value, 4294967295u64)?) },
+                            7u64 => if uf.key_eq("indices") { doc_seen(mut useen, mut useen_dup, 8u64); doc_sum_indices(uf.value, mut isum)? },
+                            11u64 => if uf.key_eq("screen_name") { doc_seen(mut useen, mut useen_dup, 16u64); sb = sb.wrapping_add(doc_str_len(uf.value)?) },
+                            _ => {},
+                        }
+                    }
+                    if useen_dup != 0u64 { fail doc_bad_dup() }
+                    if useen != 31u64 { fail doc_bad("UserMention") }
+                }
+            },
+            _ => {},
+        }
+    }
+    if seen_dup != 0u64 { fail doc_bad_dup() }
+    if (seen & 15u64) != 15u64 { fail doc_bad("StatusEntities") }
+}
+
+priv fn doc_sum_status(s: std.json.DocNode, mut scnt: u64, mut ecnt: u64, mut isum: u64, mut sb: u64) fails { std.json.Bad } {
+    if !s.is_object() { fail doc_bad("Status") }
+    scnt = scnt.wrapping_add(1u64)
+    let si: std.json.DocFields = s.fields()
+    let seen: u64 = 0u64
+    let seen_dup: u64 = 0u64
+    let i_acc: u64 = isum
+    let s_acc: u64 = sb
+    while si.next(s) is .Some(f) {
+        let k: [u8] = f.key()
+        let v: std.json.DocNode = f.value
+        match k.len {
+            2u64 => if k[0] == 'i' && k[1] == 'd' { doc_seen(mut seen, mut seen_dup, 1u64 << 0u64); i_acc = i_acc.wrapping_add(doc_req_u64(v)?) },
+            3u64 => if f.key_eq("geo") { doc_seen(mut seen, mut seen_dup, 1u64 << 1u64); if !v.is_null() { fail doc_bad("null") } },
+            4u64 => {
+                let c0: u8 = k[0]
+                if c0 == 't' && f.key_eq("text") { doc_seen(mut seen, mut seen_dup, 1u64 << 2u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+                else if c0 == 'u' && f.key_eq("user") { doc_seen(mut seen, mut seen_dup, 1u64 << 3u64); doc_sum_user(v, mut ecnt, mut i_acc, mut s_acc)? }
+                else if c0 == 'l' && f.key_eq("lang") { doc_seen(mut seen, mut seen_dup, 1u64 << 4u64); i_acc = i_acc.wrapping_add(doc_lang_id(v)?) }
+            },
+            5u64 => if f.key_eq("place") { doc_seen(mut seen, mut seen_dup, 1u64 << 5u64); if !v.is_null() { fail doc_bad("null") } },
+            6u64 => if k[0] == 'i' && f.key_eq("id_str") { doc_seen(mut seen, mut seen_dup, 1u64 << 6u64); i_acc = i_acc.wrapping_add(doc_parse_uint_str(v, std.u64.MAX)?) }
+                else if k[0] == 's' && f.key_eq("source") { doc_seen(mut seen, mut seen_dup, 1u64 << 7u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) },
+            8u64 => if k[0] == 'e' && f.key_eq("entities") { doc_seen(mut seen, mut seen_dup, 1u64 << 8u64); doc_sum_entities(v, mut ecnt, mut i_acc, mut s_acc)? }
+                else if k[0] == 'm' && f.key_eq("metadata") {
+                    doc_seen(mut seen, mut seen_dup, 1u64 << 9u64)
+                    if !v.is_object() { fail doc_bad("Metadata") }
+                    let mdi: std.json.DocFields = v.fields()
+                    let mseen: u64 = 0u64
+                    let mseen_dup: u64 = 0u64
+                    while mdi.next(v) is .Some(mf) {
+                        if mf.key_eq("result_type") {
+                            doc_seen(mut mseen, mut mseen_dup, 1u64)
+                            let .Some(rb) = mf.value.as_str_bytes() else { fail doc_bad("ResultType") }
+                            if !std.bytes.eq(rb, b"recent") { fail doc_bad("ResultType") }
+                        } else if std.bytes.eq(mf.key(), b"iso_language_code") {
+                            doc_seen(mut mseen, mut mseen_dup, 2u64)
+                            i_acc = i_acc.wrapping_add(doc_lang_id(mf.value)?)
+                        }
+                    }
+                    if mseen_dup != 0u64 { fail doc_bad_dup() }
+                    if mseen != 3u64 { fail doc_bad("Metadata") }
+                },
+            9u64 => {
+                let c0: u8 = k[0]
+                if c0 == 't' && f.key_eq("truncated") { doc_seen(mut seen, mut seen_dup, 1u64 << 10u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(1u64) } }
+                else if c0 == 'f' && f.key_eq("favorited") { doc_seen(mut seen, mut seen_dup, 1u64 << 11u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(2u64) } }
+                else if c0 == 'r' && f.key_eq("retweeted") { doc_seen(mut seen, mut seen_dup, 1u64 << 12u64); if doc_req_bool(v)? { i_acc = i_acc.wrapping_add(4u64) } }
+            },
+            10u64 => if f.key_eq("created_at") { doc_seen(mut seen, mut seen_dup, 1u64 << 13u64); s_acc = s_acc.wrapping_add(doc_str_len(v)?) },
+            11u64 => if f.key_eq("coordinates") { doc_seen(mut seen, mut seen_dup, 1u64 << 14u64); if !v.is_null() { fail doc_bad("null") } },
+            12u64 => if f.key_eq("contributors") { doc_seen(mut seen, mut seen_dup, 1u64 << 15u64); if !v.is_null() { fail doc_bad("null") } },
+            13u64 => if f.key_eq("retweet_count") { doc_seen(mut seen, mut seen_dup, 1u64 << 16u64); i_acc = i_acc.wrapping_add(doc_req_u32(v)?) },
+            14u64 => if f.key_eq("favorite_count") { doc_seen(mut seen, mut seen_dup, 1u64 << 17u64); i_acc = i_acc.wrapping_add(doc_req_u32(v)?) },
+            16u64 => if f.key_eq("retweeted_status") {
+                doc_seen(mut seen, mut seen_dup, 1u64 << 18u64)
+                if !v.is_null() { doc_sum_status(v, mut scnt, mut ecnt, mut i_acc, mut s_acc)? }
+            },
+            18u64 => if std.bytes.eq(k, b"possibly_sensitive") {
+                doc_seen(mut seen, mut seen_dup, 1u64 << 19u64)
+                if !v.is_null() { i_acc = i_acc.wrapping_add(if doc_req_bool(v)? { 8u64 } else { 16u64 }) }
+            },
+            19u64 => if std.bytes.eq(k, b"in_reply_to_user_id") {
+                doc_seen(mut seen, mut seen_dup, 1u64 << 20u64)
+                if !v.is_null() { i_acc = i_acc.wrapping_add(doc_req_u32(v)?) }
+            },
+            21u64 => if std.bytes.eq(k, b"in_reply_to_status_id") {
+                doc_seen(mut seen, mut seen_dup, 1u64 << 21u64)
+                if !v.is_null() { i_acc = i_acc.wrapping_add(doc_req_u64(v)?) }
+            },
+            23u64 => if std.bytes.eq(k, b"in_reply_to_screen_name") {
+                doc_seen(mut seen, mut seen_dup, 1u64 << 22u64)
+                if !v.is_null() { s_acc = s_acc.wrapping_add(doc_str_len(v)?) }
+            } else if std.bytes.eq(k, b"in_reply_to_user_id_str") {
+                doc_seen(mut seen, mut seen_dup, 1u64 << 23u64)
+                if !v.is_null() { i_acc = i_acc.wrapping_add(doc_parse_uint_str(v, 4294967295u64)?) }
+            },
+            25u64 => if std.bytes.eq(k, b"in_reply_to_status_id_str") {
+                doc_seen(mut seen, mut seen_dup, 1u64 << 24u64)
+                if !v.is_null() { i_acc = i_acc.wrapping_add(doc_parse_uint_str(v, std.u64.MAX)?) }
+            },
+            _ => {},
+        }
+    }
+    let req: u64 = (1u64 << 18u64) - 1u64
+    if seen_dup != 0u64 { fail doc_bad_dup() }
+    if (seen & req) != req { fail doc_bad("Status") }
+    isum = i_acc
+    sb = s_acc
+}
+
+priv fn doc_sum_search_metadata(sm: std.json.DocNode, mut isum: u64, mut sb: u64) fails { std.json.Bad } {
+    if !sm.is_object() { fail doc_bad("SearchMetadata") }
+    let smi: std.json.DocFields = sm.fields()
+    let seen: u64 = 0u64
+    let seen_dup: u64 = 0u64
+    while smi.next(sm) is .Some(sf) {
+        let v: std.json.DocNode = sf.value
+        match sf.key().len {
+            5u64 => if sf.key_eq("count") { doc_seen(mut seen, mut seen_dup, 1u64); isum = isum.wrapping_add(doc_req_u8(v)?) }
+                else if sf.key_eq("query") { doc_seen(mut seen, mut seen_dup, 2u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+            6u64 => if sf.key_eq("max_id") { doc_seen(mut seen, mut seen_dup, 4u64); isum = isum.wrapping_add(doc_req_u64(v)?) },
+            8u64 => if sf.key_eq("since_id") { doc_seen(mut seen, mut seen_dup, 8u64); isum = isum.wrapping_add(doc_req_u64(v)?) },
+            10u64 => if sf.key_eq("max_id_str") { doc_seen(mut seen, mut seen_dup, 16u64); isum = isum.wrapping_add(doc_parse_uint_str(v, std.u64.MAX)?) },
+            11u64 => if sf.key_eq("refresh_url") { doc_seen(mut seen, mut seen_dup, 32u64); sb = sb.wrapping_add(doc_str_len(v)?) },
+            12u64 => if sf.key_eq("completed_in") {
+                    doc_seen(mut seen, mut seen_dup, 64u64)
+                    let ci: f64 = v.as_f64() ?? fail doc_bad("f32")
+                    let cf: f32 = ci.to_f32()
+                    if !std.f32.is_finite(cf) { fail doc_bad("f32") }
+                    isum = isum.wrapping_add(cf.to_bits().to_u64())
+                }
+                else if sf.key_eq("next_results") { doc_seen(mut seen, mut seen_dup, 128u64); sb = sb.wrapping_add(doc_str_len(v)?) }
+                else if sf.key_eq("since_id_str") { doc_seen(mut seen, mut seen_dup, 256u64); isum = isum.wrapping_add(doc_parse_uint_str(v, std.u64.MAX)?) },
+            _ => {},
+        }
+    }
+    if seen_dup != 0u64 { fail doc_bad_dup() }
+    if seen != 511u64 { fail doc_bad("SearchMetadata") }
+}
+
+priv fn run_typed_twitter_extract(data: [u8], iters: u64) -> str fails { std.json.Bad } {
+    let scnt: u64 = 0u64
+    let ecnt: u64 = 0u64
+    let isum: u64 = 0u64
+    let sb: u64 = 0u64
+    let doc: std.json.Doc = std.json.Doc.new()
+    for _ in 0u64..iters {
+        doc.parse_bytes_into(data)?
+        let root: std.json.DocNode = doc.root()
+        if !root.is_object() { fail doc_bad("Twitter") }
+        let ri: std.json.DocFields = root.fields()
+        let seen: u64 = 0u64
+        let seen_dup: u64 = 0u64
+        while ri.next(root) is .Some(rf) {
+            if rf.key_eq("statuses") {
+                doc_seen(mut seen, mut seen_dup, 1u64)
+                let sarr: std.json.DocNode = rf.value
+                if !sarr.is_array() { fail doc_bad("a list") }
+                let sit: std.json.DocElems = sarr.elems()
+                while sit.next(sarr) is .Some(s) {
+                    doc_sum_status(s, mut scnt, mut ecnt, mut isum, mut sb)?
+                }
+            } else if rf.key_eq("search_metadata") {
+                doc_seen(mut seen, mut seen_dup, 2u64)
+                doc_sum_search_metadata(rf.value, mut isum, mut sb)?
+            }
+        }
+        if seen_dup != 0u64 { fail doc_bad_dup() }
+        if seen != 3u64 { fail doc_bad("Twitter") }
+    }
+    let out: str = "iters=${iters} statuses=${scnt} entities=${ecnt} str_b=${sb} isum="
+    std.text.push_hex_u64(mut out, isum, 16u64)
+    out.push("\n")
+    out
+}
+
+priv fn run(mode: str, path: str, iters: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let data: Vec<u8> = std.sys.Fs.read(path)?
+    if mode == "dom" {
+        let st: Stats = Stats {}
+        for _ in 0u64..iters {
+            let doc: std.json.Doc = std.json.Doc.parse_bytes(data)?
+            walk_doc(doc.root(), mut st)?
+        }
+        return format_stats(iters, st)
+    }
+    if mode == "value" {
+        let st: Stats = Stats {}
+        for _ in 0u64..iters {
+            let v: std.json.Value = std.json.decode_bytes<std.json.Value>(data)?
+            walk_value(v, mut st)?
+        }
+        return format_stats(iters, st)
+    }
+    if mode == "pull" {
+        let st: Stats = Stats {}
+        let scratch = std.bytes.Bytes.new()
+        for _ in 0u64..iters {
+            let p: std.json.Pull = std.json.Pull.new(data)
+            let k: std.json.Kind = p.peek_kind()?
+            walk_pull_kind(mut p, k, mut st, mut scratch)?
+            if !p.at_end() {
+                fail std.json.Bad { at: p.offset(), field: .None, expected: "eof", found: .Other }
+            }
+        }
+        return format_stats(iters, st)
+    }
+    if mode == "typed-canada" { return run_typed_canada(data, iters)? }
+    if mode == "typed-citm" { return run_typed_citm(data, iters)? }
+    if mode == "typed-twitter" { return run_typed_twitter(data, iters)? }
+    if mode == "typed-twitter-extract" { return run_typed_twitter_extract(data, iters)? }
+    fail std.json.Bad { at: 0u64, field: .None, expected: "valid mode", found: .Other }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args: Vec<str> = std.os.args()
+        if args.len() != 3u64 {
+            std.sys.Stdio.eprintln("usage: blood-json <mode> <path> <iters>")
+            return 2u8
+        }
+        let iters: u64 = std.num.parse_u64(args[2]) ?? 0u64
+        if iters == 0u64 {
+            std.sys.Stdio.eprintln("error: iters must be >= 1")
+            return 2u8
+        }
+        try {
+            let out: str = run(args[0], args[1], iters)?
+            std.sys.Stdio.write_out(out)?
+            0u8
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("io error")
+                1u8
+            },
+            std.json.Bad { at, expected, .. } => {
+                std.sys.Stdio.eprintln("json error at ${at}: expected ${expected}")
+                1u8
+            },
+        }
+    }
+}

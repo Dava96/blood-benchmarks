@@ -1,0 +1,493 @@
+/// CLI entrypoint for `bzoekt`: `index`, `search`, `batch`, and `info`.
+namespace bzoekt
+
+const USAGE: str = "usage: bzoekt <command> [options]\n\ncommands:\n  index   -o <dir> [--file-limit N] [--shard-limit N] [--max-trigram-count N] [-j N] <repo>...\n  search  [-index_dir <dir>] [--shard <file>] [-r] [--files|-l] [--lines] [--count] [--limit N] <dir?> <query...>\n  batch   <shard-dir> <queries.txt> [--repeat N] [--dump-files] [--dump-lines]\n  info    [--verify] <shard-dir-or-file>...\n"
+
+enum CliError {
+    Msg { text: str },
+    Usage { text: str },
+}
+
+priv fn open_validate(data: [u8], full: bool) -> ShardHeader fails { ShardError } {
+    if full { validate_shard(data)? } else { validate_shard_opts(data, false)? }
+}
+
+priv fn write_stdout(buf: [u8]) needs { std.sys.Stdio } fails { CliError } {
+    if buf.len == 0u64 { return () }
+    std.sys.Stdio.write_out(buf) catch {
+        err => fail CliError.Msg { text: "stdout write failed: $err" },
+    }
+}
+
+priv fn list_shard_files(dir: str) -> Vec<str> needs { std.sys.Fs } fails { CliError } {
+    let entries = std.sys.Fs.list(dir) catch {
+        err => fail CliError.Msg { text: "cannot list shard directory '$dir': $err" },
+    }
+    let paths: Vec<str> = Vec.new()
+    for i: u64 in 0..entries.len() {
+        let name = entries[i].name.clone()
+        if name.ends_with(".bzoekt") {
+            let full = if dir.len() > 0u64 && dir.byte(dir.len() - 1u64) == 47u8 {
+                "$dir$name"
+            } else {
+                "$dir/$name"
+            }
+            paths.push(move full)
+        }
+    }
+    paths.sort_unstable_by(|a, b| std.bytes.cmp(a, b))
+    paths
+}
+
+priv fn parse_u64_opt(flag: str, val: str) -> u64 fails { CliError } {
+    std.num.parse_u64(val) catch {
+        _ => fail CliError.Usage { text: "invalid integer for $flag: '$val'" },
+    }
+}
+
+priv fn cmd_index(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let out_dir = ""
+    let opts = default_index_opts()
+    let repos: Vec<str> = Vec.new()
+    let quiet = false
+    let i: u64 = 1u64
+    while i < args.len {
+        let a = args[i]
+        if a == "-o" || a == "--index" || a == "-index" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            out_dir = args[i].clone()
+        } else if a == "--file-limit" || a == "-file_limit" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            opts.file_limit = parse_u64_opt(a, args[i])?
+        } else if a == "--shard-limit" || a == "-shard_limit" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            opts.shard_limit = clamp_shard_limit(parse_u64_opt(a, args[i])?)
+        } else if a == "--max-trigram-count" || a == "-max_trigram_count" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            let v = parse_u64_opt(a, args[i])?
+            opts.max_trigram_count = if v > 4294967295u64 { 4294967295u32 } else { v.to_u32() }
+        } else if a == "-j" || a == "--jobs" || a == "-parallelism" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            let _ = parse_u64_opt(a, args[i])?
+        } else if a == "-q" || a == "--quiet" {
+            quiet = true
+        } else if a.len() > 0u64 && a.byte(0u64) == 45u8 {
+            fail CliError.Usage { text: "unknown index option '$a'\n$USAGE" }
+        } else {
+            repos.push(a.clone())
+        }
+        i += 1u64
+    }
+    if out_dir.len() == 0u64 || repos.is_empty() {
+        fail CliError.Usage { text: "index requires -o <out-dir> and at least one repo path\n$USAGE" }
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch {
+        err => fail CliError.Msg { text: "cannot create output dir '$out_dir': $err" },
+    }
+    let stats = IndexStats {
+        shards_written: 0u32,
+        files_total: 0u64,
+        files_indexed: 0u64,
+        files_skipped_large: 0u64,
+        files_skipped_binary: 0u64,
+        files_skipped_small: 0u64,
+        files_skipped_trigrams: 0u64,
+        raw_content_bytes: 0u64,
+        shard_bytes: 0u64,
+    }
+    let repo_names = disambiguate_repo_names(repos.view_of())
+    for r: u64 in 0..repos.len() {
+        index_repo_named(repos[r], repo_names[r], out_dir, opts, mut stats) catch {
+            std.sys.IoError { .. } => fail CliError.Msg { text: "I/O error indexing '${repos[r]}'" },
+            ShardError.LimitExceeded { msg } => fail CliError.Msg { text: "failed indexing '${repos[r]}': $msg" },
+            _ => fail CliError.Msg { text: "shard error indexing '${repos[r]}'" },
+        }
+    }
+    if !quiet {
+        let line = "indexed ${stats.files_indexed}/${stats.files_total} files into ${stats.shards_written} shards (raw=${stats.raw_content_bytes} bytes, index=${stats.shard_bytes} bytes, skipped: large=${stats.files_skipped_large} binary=${stats.files_skipped_binary} small=${stats.files_skipped_small} trigrams=${stats.files_skipped_trigrams})\n"
+        write_stdout(line)?
+    }
+}
+
+priv fn format_search_output(res: SearchResults, mode: u8, with_repo: bool, limit: u64, mut out: std.bytes.Bytes) {
+    if mode == MODE_COUNT {
+        out.push_str("${res.total_files} files, ${res.total_lines} lines\n")
+        return ()
+    }
+    let n = res.hits.len()
+    let shown: u64 = 0u64
+    for i: u64 in 0..n {
+        if limit > 0u64 && shown >= limit {
+            break
+        }
+        let repo = res.hits[i].repo
+        let name = res.hits[i].name
+        if mode == MODE_FILES {
+            if with_repo {
+                out.push_str(repo)
+                out.push_byte(47u8)
+            }
+            out.push_str(name)
+            out.push_byte(10u8)
+            shown += 1u64
+        } else {
+            let lo = res.hits[i].line_off.to_u64()
+            let ll = res.hits[i].line_len.to_u64()
+            for j: u64 in 0..ll {
+                if limit > 0u64 && shown >= limit {
+                    break
+                }
+                let lnum = res.line_nums[lo + j]
+                if with_repo {
+                    out.push_str(repo)
+                    out.push_byte(47u8)
+                }
+                out.push_str(name)
+                out.push_byte(58u8)
+                out.push_u64(lnum.to_u64())
+                if mode == MODE_DEFAULT {
+                    out.push_byte(58u8)
+                    out.push_str(res.line_texts[lo + j])
+                }
+                out.push_byte(10u8)
+                shown += 1u64
+            }
+        }
+    }
+}
+
+priv fn cmd_search(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let index_dir = ""
+    let single_shard = ""
+    let with_repo = false
+    let mode = MODE_DEFAULT
+    let limit: u64 = 0u64
+    let full_validate = false
+    let pos_args: Vec<str> = Vec.new()
+    let i: u64 = 1u64
+    while i < args.len {
+        let a = args[i]
+        if a == "-index_dir" || a == "--index-dir" || a == "-d" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            index_dir = args[i].clone()
+        } else if a == "--shard" || a == "-shard" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            single_shard = args[i].clone()
+        } else if a == "-r" || a == "--with-repo" {
+            with_repo = true
+        } else if a == "--files" || a == "-l" {
+            mode = MODE_FILES
+        } else if a == "--lines" {
+            mode = MODE_LINES
+        } else if a == "--count" {
+            mode = MODE_COUNT
+        } else if a == "--limit" || a == "-n" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            limit = parse_u64_opt(a, args[i])?
+        } else if a == "--full-validate" {
+            full_validate = true
+        } else {
+            pos_args.push(a.clone())
+        }
+        i += 1u64
+    }
+    let query_start: u64 = 0u64
+    if index_dir.len() == 0u64 && single_shard.len() == 0u64 {
+        if pos_args.len() < 2u64 {
+            fail CliError.Usage { text: "search requires <shard-dir> <query>\n$USAGE" }
+        }
+        index_dir = pos_args[0u64].clone()
+        query_start = 1u64
+    }
+    if query_start >= pos_args.len() {
+        fail CliError.Usage { text: "missing search query\n$USAGE" }
+    }
+    let q_buf = std.bytes.Bytes.new()
+    for k: u64 in query_start..pos_args.len() {
+        if k > query_start { q_buf.push_byte(32u8) }
+        q_buf.push_str(pos_args[k])
+    }
+    let query_str = q_buf.to_str() catch { _ => fail CliError.Usage { text: "invalid UTF-8 query" } }
+    let q = parse_query(query_str) catch {
+        err => fail CliError.Usage { text: query_error_msg(err) },
+    }
+
+    let paths: Vec<str> = if single_shard.len() > 0u64 {
+        let v: Vec<str> = Vec.new()
+        v.push(move single_shard)
+        v
+    } else {
+        list_shard_files(index_dir)?
+    }
+
+    let sc = search_scratch_new()
+    let res = search_results_new()
+    let shard_buf = std.bytes.Bytes.with_capacity(4194304u64)
+    for p: u64 in 0..paths.len() {
+        shard_buf.clear()
+        std.sys.Fs.read_into(paths[p], mut shard_buf) catch {
+            err => fail CliError.Msg { text: "cannot open shard '${paths[p]}': $err" },
+        }
+        let data = shard_buf.view_of()
+        let h = open_validate(data, full_validate) catch {
+            err => fail CliError.Msg { text: "shard '${paths[p]}': ${shard_error_msg(err)}" },
+        }
+        search_shard(data, h, q, mode, mut sc, mut res) catch {
+            err => fail CliError.Msg { text: "shard '${paths[p]}': ${shard_error_msg(err)}" },
+        }
+    }
+    sort_results(mut res, mode)
+    let out = std.bytes.Bytes.with_capacity(8192u64)
+    format_search_output(res, mode, with_repo, limit, mut out)
+    write_stdout(out.view_of())?
+}
+
+priv fn cmd_batch(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let shard_dir = ""
+    let query_file = ""
+    let repeat: u64 = 1u64
+    let dump_files = false
+    let dump_lines = false
+    let full_validate = false
+    let pos_idx: u64 = 0u64
+    let i: u64 = 1u64
+    while i < args.len {
+        let a = args[i]
+        if a == "--repeat" || a == "-repeat" || a == "-r" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            repeat = parse_u64_opt(a, args[i])?
+            if repeat == 0u64 { repeat = 1u64 }
+        } else if a == "--dump-files" || a == "-dump-files" {
+            dump_files = true
+        } else if a == "--dump-lines" || a == "-dump-lines" {
+            dump_lines = true
+        } else if a == "--full-validate" {
+            full_validate = true
+        } else if a == "-index_dir" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            shard_dir = args[i].clone()
+        } else if a == "-queries" {
+            i += 1u64
+            if i >= args.len { fail CliError.Usage { text: "missing value for $a" } }
+            query_file = args[i].clone()
+        } else if pos_idx == 0u64 && shard_dir.len() == 0u64 {
+            shard_dir = a.clone()
+            pos_idx += 1u64
+        } else if query_file.len() == 0u64 {
+            query_file = a.clone()
+            pos_idx += 1u64
+        } else {
+            fail CliError.Usage { text: "unexpected batch argument '$a'\n$USAGE" }
+        }
+        i += 1u64
+    }
+    if shard_dir.len() == 0u64 || query_file.len() == 0u64 {
+        fail CliError.Usage { text: "batch requires <shard-dir> <queries.txt>\n$USAGE" }
+    }
+
+    let qtext = std.sys.Fs.read_text(query_file) catch {
+        std.sys.IoError { .. } => fail CliError.Msg { text: "cannot read queries file '$query_file'" },
+        std.Malformed { .. } => fail CliError.Msg { text: "queries file is not valid UTF-8" },
+    }
+    let raw_lines = qtext.lines()
+    let queries: Vec<str> = Vec.new()
+    for k: u64 in 0..raw_lines.len() {
+        let trimmed = raw_lines[k].trim()
+        if trimmed.len() > 0u64 && trimmed.byte(0u64) != 35u8 {
+            queries.push(move trimmed)
+        }
+    }
+
+    let paths = list_shard_files(shard_dir)?
+    let shards: Vec<LoadedShard> = Vec.with_capacity(paths.len())
+    for p: u64 in 0..paths.len() {
+        let vec = std.sys.Fs.read(paths[p]) catch {
+            err => fail CliError.Msg { text: "cannot read shard '${paths[p]}': $err" },
+        }
+        let bytes = std.bytes.Bytes.from_vec(move vec)
+        let hdr = open_validate(bytes.view_of(), full_validate) catch {
+            err => fail CliError.Msg { text: "invalid shard '${paths[p]}': ${shard_error_msg(err)}" },
+        }
+        shards.push(LoadedShard { bytes: move bytes, hdr: move hdr })
+    }
+
+    let sc = search_scratch_new()
+    let out = std.bytes.Bytes.with_capacity(8192u64)
+
+    if dump_files || dump_lines {
+        let mode = if dump_files { MODE_FILES } else { MODE_LINES }
+        for qi: u64 in 0..queries.len() {
+            let q = parse_query(queries[qi]) catch {
+                err => fail CliError.Msg { text: "query $qi '${queries[qi]}': ${query_error_msg(err)}" },
+            }
+            let res = search_results_new()
+            for si: u64 in 0..shards.len() {
+                search_shard(shards[si].bytes.view_of(), shards[si].hdr, q, mode, mut sc, mut res) catch {
+                    err => fail CliError.Msg { text: shard_error_msg(err) },
+                }
+            }
+            sort_results(mut res, mode)
+            out.push_str("=== Q $qi ${queries[qi]} ===\n")
+            format_search_output(res, mode, true, 0u64, mut out)
+        }
+        write_stdout(out.view_of())?
+        return ()
+    }
+
+    // Batch timing mode: parse + search each query `repeat` times (matching Go harness).
+    let nq = queries.len()
+    let q_files: Vec<u64> = Vec.filled(nq, 0u64)
+    let q_lines: Vec<u64> = Vec.filled(nq, 0u64)
+    let q_csum: Vec<u64> = Vec.filled(nq, 0u64)
+
+    for rep: u64 in 0..repeat {
+        for qi: u64 in 0..nq {
+            let q = parse_query(queries[qi]) catch {
+                err => fail CliError.Msg { text: "query $qi '${queries[qi]}': ${query_error_msg(err)}" },
+            }
+            sc.rank_keys.clear()
+            let res = search_results_new()
+            for si: u64 in 0..shards.len() {
+                search_shard(shards[si].bytes.view_of(), shards[si].hdr, q, MODE_BATCH, mut sc, mut res) catch {
+                    err => fail CliError.Msg { text: shard_error_msg(err) },
+                }
+            }
+            if sc.rank_keys.len() > 1u64 {
+                sc.rank_keys.sort_u64()
+            }
+            if rep == 0u64 {
+                q_files[qi] = res.total_files
+                q_lines[qi] = res.total_lines
+                q_csum[qi] = res.checksum
+            } else if q_csum[qi] != res.checksum || q_files[qi] != res.total_files {
+                fail CliError.Msg { text: "non-deterministic checksum on query $qi" }
+            }
+        }
+    }
+
+    for qi: u64 in 0..nq {
+        out.push_u64(qi)
+        out.push_byte(9u8)
+        out.push_u64(q_files[qi])
+        out.push_byte(9u8)
+        out.push_u64(q_lines[qi])
+        out.push_byte(9u8)
+        push_hex_u64(mut out, q_csum[qi])
+        out.push_byte(9u8)
+        out.push_str(queries[qi])
+        out.push_byte(10u8)
+    }
+    write_stdout(out.view_of())?
+}
+
+priv fn cmd_info(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let verify = false
+    let targets: Vec<str> = Vec.new()
+    for i: u64 in 1..args.len {
+        let a = args[i]
+        if a == "--verify" {
+            verify = true
+        } else {
+            targets.push(a.clone())
+        }
+    }
+    if targets.is_empty() {
+        fail CliError.Usage { text: "info requires at least one shard file or directory\n$USAGE" }
+    }
+    let out = std.bytes.Bytes.new()
+    for t: u64 in 0..targets.len() {
+        let path = targets[t]
+        let st = std.sys.Fs.stat(path) catch {
+            err => fail CliError.Msg { text: "cannot stat '$path': $err" },
+        }
+        let files: Vec<str> = match st.kind {
+            std.sys.FileKind.Dir => list_shard_files(path)?,
+            _ => {
+                let v: Vec<str> = Vec.new()
+                v.push(path.clone())
+                v
+            },
+        }
+        let shard_buf = std.bytes.Bytes.with_capacity(4194304u64)
+        for f: u64 in 0..files.len() {
+            shard_buf.clear()
+            std.sys.Fs.read_into(files[f], mut shard_buf) catch {
+                err => fail CliError.Msg { text: "cannot open '${files[f]}': $err" },
+            }
+            let data = shard_buf.view_of()
+            let hdr = open_validate(data, verify) catch {
+                err => fail CliError.Msg { text: "${files[f]}: INVALID (${shard_error_msg(err)})" },
+            }
+            let repo = std.text.from_utf8_slice(data[hdr.repo_off..(hdr.repo_off + hdr.repo_len)]) catch { std.Malformed { .. } => "?" }
+            let indexed: u64 = 0u64
+            for d: u32 in 0..hdr.doc_count {
+                if (shard_doc_flags(data, hdr, d) & DOC_FLAG_NO_CONTENT) == 0u8 {
+                    indexed += 1u64
+                }
+            }
+            out.push_str("${files[f]}: repo=$repo docs=${hdr.doc_count} indexed=$indexed raw=${hdr.contents_len} names=${hdr.names_len} content_tris=${hdr.content_tri.tri_count} name_tris=${hdr.name_tri.tri_count} size=${hdr.total_size}\n")
+        }
+    }
+    write_stdout(out.view_of())?
+}
+
+priv fn run_main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { CliError } {
+    let args = std.os.args()
+    if args.is_empty() {
+        write_stdout(USAGE)?
+        return 0u8
+    }
+    let cmd = args[0u64]
+    if cmd == "-h" || cmd == "--help" || cmd == "help" {
+        write_stdout(USAGE)?
+        return 0u8
+    }
+    if cmd == "--version" {
+        write_stdout("bzoekt 0.1.0\n")?
+        return 0u8
+    }
+    if cmd == "index" {
+        cmd_index(args.view_of())?
+        return 0u8
+    }
+    if cmd == "search" {
+        cmd_search(args.view_of())?
+        return 0u8
+    }
+    if cmd == "batch" {
+        cmd_batch(args.view_of())?
+        return 0u8
+    }
+    if cmd == "info" {
+        cmd_info(args.view_of())?
+        return 0u8
+    }
+    fail CliError.Usage { text: "unknown command '$cmd'\n$USAGE" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run_main()?
+        } catch {
+            CliError.Msg { text } => {
+                std.sys.Stdio.eprintln("bzoekt: error: $text")
+                1u8
+            },
+            CliError.Usage { text } => {
+                std.sys.Stdio.eprintln(text)
+                2u8
+            },
+        }
+    }
+}

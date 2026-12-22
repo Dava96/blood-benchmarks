@@ -1,0 +1,188 @@
+namespace bninja
+
+const USAGE: str = "usage: bninja [options] [targets...]\noptions:\n  -C DIR       change to DIR before doing anything else\n  -f FILE      specify input build file [default=build.ninja]\n  -j N         run N jobs in parallel [default=8, 0=unlimited]\n  -k N         keep going until N jobs fail [default=1, 0=infinity]\n  -n           dry run (don't run commands)\n  -t TOOL      run a subtool (all/depth/rule via targets, compdb, commands, list)\n  -v,--verbose show all command lines while building\n  -d MODE      debugging mode (explain, keeprsp, keepdepfile)\n  -w FLAG      warning flag (dupbuild=warn, dupbuild=err)\n  --version    print ninja version\n  -h,--help    show this help\n"
+
+fn take_opt_val(arg: str, rest_start: u64, mut idx: u64) -> str needs { std.sys.Env } fails { NinjaErr } {
+    if rest_start < arg.len() {
+        return arg[rest_start..arg.len()].clone()
+    }
+    idx += 1u64
+    match std.sys.Env.arg(idx) {
+        .Some(v) => v,
+        .None => fail fail_usage("missing argument for option '$arg'\n$USAGE"),
+    }
+}
+
+fn run_main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } fails { NinjaErr } {
+    let base_dir = ""
+    let manifest = "build.ninja"
+    let max_jobs: u64 = 8u64
+    let max_fail: u64 = 1u64
+    let dry_run = false
+    let verbose = false
+    let explain = false
+    let keep_rsp = false
+    let dupbuild_warn = false
+    let tool_name = ""
+    let tool_args: Vec<str> = Vec.new()
+    let targets: Vec<str> = Vec.new()
+    let in_tool = false
+    let end_opts = false
+
+    let i: u64 = 0u64
+    loop () {
+        let .Some(arg) = std.sys.Env.arg(i) else { break }
+        if in_tool {
+            tool_args.push(arg)
+            i += 1u64
+            continue()
+        }
+        if end_opts || arg.len() <= 1u64 || arg.byte(0u64) != '-' {
+            targets.push(arg)
+            i += 1u64
+            continue()
+        }
+        if arg == "--" {
+            end_opts = true
+            i += 1u64
+            continue()
+        }
+        if arg == "--version" {
+            write_out_checked(b"1.14.0\n"[..])?
+            return 0u8
+        }
+        if arg == "--verbose" {
+            verbose = true
+            i += 1u64
+            continue()
+        }
+        if arg == "--help" {
+            write_out_checked(std.bytes.of_str(USAGE))?
+            return 0u8
+        }
+        // Short option(s), possibly bundled (`-nv`, `-j4`, `-fbuild.ninja`).
+        let j: u64 = 1u64
+        while j < arg.len() {
+            let c = arg.byte(j)
+            if c == 'C' {
+                base_dir = take_opt_val(arg, j + 1u64, mut i)?
+                break
+            } else if c == 'f' {
+                manifest = take_opt_val(arg, j + 1u64, mut i)?
+                break
+            } else if c == 'j' {
+                let v = take_opt_val(arg, j + 1u64, mut i)?
+                max_jobs = std.num.parse_u64(v) catch {
+                    _ => fail fail_msg("invalid -j parameter '$v'"),
+                }
+                break
+            } else if c == 'k' {
+                let v = take_opt_val(arg, j + 1u64, mut i)?
+                max_fail = std.num.parse_u64(v) catch {
+                    _ => fail fail_msg("invalid -k parameter '$v'"),
+                }
+                break
+            } else if c == 'l' {
+                let _ = take_opt_val(arg, j + 1u64, mut i)?
+                break
+            } else if c == 'n' {
+                dry_run = true
+                j += 1u64
+            } else if c == 'v' {
+                verbose = true
+                j += 1u64
+            } else if c == 'h' {
+                write_out_checked(std.bytes.of_str(USAGE))?
+                return 0u8
+            } else if c == 't' {
+                tool_name = take_opt_val(arg, j + 1u64, mut i)?
+                in_tool = true
+                break
+            } else if c == 'd' {
+                let v = take_opt_val(arg, j + 1u64, mut i)?
+                if v == "explain" {
+                    explain = true
+                } else if v == "keeprsp" {
+                    keep_rsp = true
+                } else if v == "keepdepfile" {
+                    ()
+                } else if v == "list" {
+                    write_out_checked(b"debugging modes:\n  explain      explain what caused a command to execute\n  keepdepfile  don't delete depfiles after they're read\n  keeprsp      don't delete @response files on success\n"[..])?
+                    return 0u8
+                } else {
+                    fail fail_msg("unknown debug flag '$v'")
+                }
+                break
+            } else if c == 'w' {
+                let v = take_opt_val(arg, j + 1u64, mut i)?
+                if v == "dupbuild=warn" {
+                    dupbuild_warn = true
+                } else if v == "dupbuild=err" {
+                    dupbuild_warn = false
+                } else if v == "list" {
+                    write_out_checked(b"warning flags:\n  dupbuild={err,warn}  multiple build lines for one target\n"[..])?
+                    return 0u8
+                } else {
+                    fail fail_msg("unknown warning flag '$v'")
+                }
+                break
+            } else {
+                fail fail_usage("unknown option '$arg'\n$USAGE")
+            }
+        }
+        i += 1u64
+        continue()
+    }
+
+    let status_fmt = std.sys.Env.var("NINJA_STATUS") ?? "[%s/%t] "
+    let g = graph_new()
+    let parse_opts = ParseOpts { dupbuild_warn, base_dir: base_dir.clone() }
+    parse_manifest(manifest, parse_opts, mut g)?
+
+    if in_tool {
+        if tool_name == "targets" {
+            run_tool_targets(g, tool_args)?
+            return 0u8
+        } else if tool_name == "compdb" {
+            run_tool_compdb(g, tool_args, base_dir)?
+            return 0u8
+        } else if tool_name == "commands" {
+            run_tool_commands(g, tool_args)?
+            return 0u8
+        } else if tool_name == "list" {
+            run_tool_list()?
+            return 0u8
+        } else {
+            fail fail_msg("unknown tool '$tool_name'")
+        }
+    }
+
+    let build_opts = BuildOpts {
+        max_jobs,
+        max_fail,
+        dry_run,
+        verbose,
+        explain,
+        keep_rsp,
+        base_dir,
+        status_fmt,
+    }
+    run_build(g, targets, build_opts)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run_main()?
+        } catch {
+            NinjaErr.Msg { text } => {
+                std.sys.Stdio.eprintln("ninja: error: $text")
+                1u8
+            },
+            NinjaErr.Usage { text } => {
+                std.sys.Stdio.eprintln(text)
+                2u8
+            },
+        }
+    }
+}

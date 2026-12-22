@@ -1,0 +1,374 @@
+/// CLI entrypoint for `bparquet`: `info`, `count`, `sum`, `stats`, and `filter-sum`.
+namespace bparquet
+
+const USAGE: str = "usage: bparquet <info|count|sum|stats|filter-sum> [options] <file>\n"
+
+struct RawPred {
+    col: str,
+    op: CmpOp,
+    val: str,
+}
+
+fn find_sub(hay: [u8], needle: [u8]) -> Option<u64> {
+    if needle.len() == 0 || needle.len() > hay.len() {
+        return .None
+    }
+    let lim: u64 = hay.len() - needle.len() + 1
+    for i in 0..lim {
+        let ok: bool = true
+        for j in 0..needle.len() {
+            if hay[i + j] != needle[j] {
+                ok = false
+                break
+            }
+        }
+        if ok {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn parse_raw_pred(spec: str) -> RawPred fails { ParquetError } {
+    let b: [u8] = spec
+    let found: Option<(u64, u64, CmpOp)> = if find_sub(b, b"!=") is .Some(i) {
+        .Some((i, 2, .Ne))
+    } else if find_sub(b, b"<=") is .Some(i) {
+        .Some((i, 2, .Le))
+    } else if find_sub(b, b">=") is .Some(i) {
+        .Some((i, 2, .Ge))
+    } else if find_sub(b, b"==") is .Some(i) {
+        .Some((i, 2, .Eq))
+    } else if find_sub(b, b"=") is .Some(i) {
+        .Some((i, 1, .Eq))
+    } else if find_sub(b, b"<") is .Some(i) {
+        .Some((i, 1, .Lt))
+    } else if find_sub(b, b">") is .Some(i) {
+        .Some((i, 1, .Gt))
+    } else {
+        .None
+    }
+    let (idx, tlen, op) = match found {
+        .Some(t) => t,
+        .None => fail .InvalidQuery { msg: "invalid predicate: $spec" },
+    }
+    let col: str = std.bytes.to_str(b[0..idx]) catch {
+        _ => fail .InvalidQuery { msg: "invalid predicate utf-8" },
+    }
+    let val: str = std.bytes.to_str(b[idx + tlen..b.len()]) catch {
+        _ => fail .InvalidQuery { msg: "invalid predicate utf-8" },
+    }
+    if col.len() == 0 {
+        fail .InvalidQuery { msg: "empty column in predicate: $spec" }
+    }
+    RawPred { col: move col, op: op, val: move val }
+}
+
+fn resolve_preds(meta: FileMetaData, raws: Vec<RawPred>) -> Vec<Predicate> fails { ParquetError } {
+    let out: Vec<Predicate> = Vec.with_capacity(raws.len())
+    for i in 0..raws.len() {
+        let ci: u64 = find_column(meta, raws[i].col)?
+        let pt: PhysicalType = meta.leaves[ci].phys_type
+        let pv: PredValue = if pt == .Int32 || pt == .Int64 {
+            let v: i64 = std.num.parse_i64(raws[i].val) catch {
+                _ => fail .InvalidQuery { msg: "invalid integer: ${raws[i].val}" },
+            }
+            .Int { v: v }
+        } else if pt == .Double || pt == .Float {
+            let v: f64 = std.num.parse_f64(raws[i].val) catch {
+                _ => fail .InvalidQuery { msg: "invalid float: ${raws[i].val}" },
+            }
+            .Float { v: v }
+        } else if pt == .ByteArray {
+            let vb: Vec<u8> = Vec.new()
+            vb.push_bytes(raws[i].val)
+            .Bytes { v: move vb }
+        } else {
+            fail .UnsupportedType { code: 0 }
+        }
+        out.push(Predicate { col_index: ci, op: raws[i].op, value: move pv })
+    }
+    out
+}
+
+fn write_out(buf: [u8]) needs { std.sys.Stdio } fails { ParquetError } {
+    std.sys.Stdio.write_out(buf) catch {
+        err => fail .Io { msg: "$err" },
+    }
+}
+
+fn run_info(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { ParquetError } {
+    let fd = std.sys.Fs.open(path, .Read) catch { err => fail .Io { msg: "$err" } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let flen: u64 = std.sys.Fs.size(fd) catch { err => fail .Io { msg: "$err" } }
+    let meta = read_metadata_fd(fd, flen)?
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("rows=${meta.num_rows} row_groups=${meta.row_groups.len()} columns=${meta.leaves.len()} version=${meta.version}\n")
+    for i in 0..meta.leaves.len() {
+        out.push_str("col=${meta.leaves[i].name} type=${meta.leaves[i].phys_type.label()} rep=${meta.leaves[i].repetition.label()}\n")
+    }
+    write_out(out)?
+}
+
+fn run_count(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { ParquetError } {
+    let fd = std.sys.Fs.open(path, .Read) catch { err => fail .Io { msg: "$err" } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let flen: u64 = std.sys.Fs.size(fd) catch { err => fail .Io { msg: "$err" } }
+    let meta = read_metadata_fd(fd, flen)?
+    let out = std.bytes.Bytes.with_capacity(64)
+    out.push_str("count=${meta.num_rows}\n")
+    write_out(out)?
+}
+
+fn close_map(move rm: std.ReadMap) {
+    rm.close() catch {
+        err => {
+            let _ = err
+        },
+    }
+}
+
+fn run_sum(path: str, col_name: str, mode: IoMode) needs { std.sys.Fs, std.sys.Stdio } fails { ParquetError } {
+    let fd = std.sys.Fs.open(path, .Read) catch { err => fail .Io { msg: "$err" } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let res: SumResult = match mode {
+        .ReadAt => {
+            let flen: u64 = std.sys.Fs.size(fd) catch { err => fail .Io { msg: "$err" } }
+            let meta = read_metadata_fd(fd, flen)?
+            let ci: u64 = find_column(meta, col_name)?
+            sum_column_fd(fd, flen, meta, ci)?
+        },
+        .Mmap => {
+            let rm = std.sys.Fs.mmap_ro_fd(fd) catch { err => fail .Io { msg: "$err" } }
+            defer close_map(move rm)
+            let data: [u8] = rm.view_of()
+            let meta = read_metadata_slice(data)?
+            let ci: u64 = find_column(meta, col_name)?
+            sum_column_slice(data, meta, ci)?
+        },
+    }
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_str("col=$col_name count=${res.count} sum=")
+    res.sum.push_decimal(mut out)
+    out.push_byte('\n')
+    write_out(out)?
+}
+
+fn run_stats(path: str, col_opt: Option<str>, mode: IoMode) needs { std.sys.Fs, std.sys.Stdio } fails { ParquetError } {
+    let fd = std.sys.Fs.open(path, .Read) catch { err => fail .Io { msg: "$err" } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let flen: u64 = std.sys.Fs.size(fd) catch { err => fail .Io { msg: "$err" } }
+    let out = std.bytes.Bytes.with_capacity(256)
+    let .Some(col_name) = col_opt else {
+        let meta = read_metadata_fd(fd, flen)?
+        for i in 0..meta.row_groups.len() {
+            out.push_str("rg=$i rows=${meta.row_groups[i].num_rows} bytes=${meta.row_groups[i].total_byte_size}\n")
+        }
+        write_out(out)?
+        return
+    }
+    let st: ColStatsResult = match mode {
+        .ReadAt => {
+            let meta = read_metadata_fd(fd, flen)?
+            let ci: u64 = find_column(meta, col_name)?
+            stats_column_fd(fd, flen, meta, ci)?
+        },
+        .Mmap => {
+            let rm = std.sys.Fs.mmap_ro_fd(fd) catch { err => fail .Io { msg: "$err" } }
+            defer close_map(move rm)
+            let data: [u8] = rm.view_of()
+            let meta = read_metadata_slice(data)?
+            let ci: u64 = find_column(meta, col_name)?
+            stats_column_slice(data, meta, ci)?
+        },
+    }
+    if st.has_int {
+        out.push_str("col=$col_name count=${st.count} nulls=${st.nulls} min=${st.min_int} max=${st.max_int}\n")
+    } else if st.has_bytes {
+        out.push_str("col=$col_name count=${st.count} nulls=${st.nulls} min=")
+        out.push_bytes(st.min_bytes)
+        out.push_str(" max=")
+        out.push_bytes(st.max_bytes)
+        out.push_byte('\n')
+    } else if st.has_float {
+        out.push_str("col=$col_name count=${st.count} nulls=${st.nulls} min=${st.min_float} max=${st.max_float}\n")
+    } else {
+        out.push_str("col=$col_name count=0 nulls=${st.nulls} min=null max=null\n")
+    }
+    write_out(out)?
+}
+
+fn run_filter_sum(
+    path: str,
+    raw_preds: Vec<RawPred>,
+    sum_names: Vec<str>,
+    mode: IoMode,
+) needs { std.sys.Fs, std.sys.Stdio } fails { ParquetError } {
+    let fd = std.sys.Fs.open(path, .Read) catch { err => fail .Io { msg: "$err" } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let res: FilterSumResult = match mode {
+        .ReadAt => {
+            let flen: u64 = std.sys.Fs.size(fd) catch { err => fail .Io { msg: "$err" } }
+            let meta = read_metadata_fd(fd, flen)?
+            let preds = resolve_preds(meta, raw_preds)?
+            let sum_cols: Vec<u64> = Vec.with_capacity(sum_names.len())
+            for i in 0..sum_names.len() {
+                sum_cols.push(find_column(meta, sum_names[i])?)
+            }
+            filter_sum_fd(fd, flen, meta, preds, sum_cols)?
+        },
+        .Mmap => {
+            let rm = std.sys.Fs.mmap_ro_fd(fd) catch { err => fail .Io { msg: "$err" } }
+            defer close_map(move rm)
+            let data: [u8] = rm.view_of()
+            let meta = read_metadata_slice(data)?
+            let preds = resolve_preds(meta, raw_preds)?
+            let sum_cols: Vec<u64> = Vec.with_capacity(sum_names.len())
+            for i in 0..sum_names.len() {
+                sum_cols.push(find_column(meta, sum_names[i])?)
+            }
+            filter_sum_slice(data, meta, preds, sum_cols)?
+        },
+    }
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_str("count=${res.count}")
+    for i in 0..sum_names.len() {
+        out.push_byte(' ')
+        out.push_str(sum_names[i])
+        out.push_byte('=')
+        if res.has_val[i] {
+            res.sums[i].push_decimal(mut out)
+        } else {
+            out.push_str("null")
+        }
+    }
+    out.push_byte('\n')
+    write_out(out)?
+}
+
+fn collect_args() -> Vec<str> needs { std.sys.Env } {
+    let args: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) {
+        args.push(move a)
+        i += 1
+    }
+    args
+}
+
+fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { ParquetError } {
+    if args.is_empty() {
+        fail .InvalidQuery { msg: USAGE }
+    }
+    let cmd: str = args[0]
+    let mode: IoMode = .ReadAt
+    if cmd == "info" || cmd == "count" {
+        let file: Option<str> = .None
+        for i in 1..args.len() {
+            if args[i] == "--mmap" { mode = .Mmap }
+            else { file = .Some(args[i].clone()) }
+        }
+        let .Some(path) = file else { fail .InvalidQuery { msg: USAGE } }
+        if cmd == "info" { run_info(path)? } else { run_count(path)? }
+        return
+    }
+    if cmd == "sum" {
+        let col: Option<str> = .None
+        let file: Option<str> = .None
+        let i: u64 = 1
+        while i < args.len() {
+            if args[i] == "--col" && i + 1 < args.len() {
+                col = .Some(args[i + 1].clone())
+                i += 2
+            } else if args[i] == "--mmap" {
+                mode = .Mmap
+                i += 1
+            } else {
+                file = .Some(args[i].clone())
+                i += 1
+            }
+        }
+        let .Some(path) = file else { fail .InvalidQuery { msg: "sum requires <file>" } }
+        let .Some(cname) = col else { fail .InvalidQuery { msg: "sum requires --col <name>" } }
+        run_sum(path, cname, mode)?
+        return
+    }
+    if cmd == "stats" {
+        let col: Option<str> = .None
+        let file: Option<str> = .None
+        let i: u64 = 1
+        while i < args.len() {
+            if args[i] == "--col" && i + 1 < args.len() {
+                col = .Some(args[i + 1].clone())
+                i += 2
+            } else if args[i] == "--mmap" {
+                mode = .Mmap
+                i += 1
+            } else {
+                file = .Some(args[i].clone())
+                i += 1
+            }
+        }
+        let .Some(path) = file else { fail .InvalidQuery { msg: "stats requires <file>" } }
+        run_stats(path, col, mode)?
+        return
+    }
+    if cmd == "filter-sum" {
+        let preds: Vec<RawPred> = Vec.new()
+        let sum_names: Vec<str> = Vec.new()
+        let file: Option<str> = .None
+        let i: u64 = 1
+        while i < args.len() {
+            if args[i] == "--where" && i + 1 < args.len() {
+                preds.push(parse_raw_pred(args[i + 1])?)
+                i += 2
+            } else if args[i] == "--sum" && i + 1 < args.len() {
+                sum_names.push(args[i + 1].clone())
+                i += 2
+            } else if args[i] == "--query" && i + 1 < args.len() {
+                let q: str = args[i + 1]
+                if q == "q1" {
+                    preds.push(RawPred { col: "vendor", op: .Eq, val: "3" })
+                    preds.push(RawPred { col: "flag", op: .Eq, val: "1" })
+                    sum_names.push("amount_cents")
+                    sum_names.push("tip_cents")
+                } else if q == "q2" {
+                    preds.push(RawPred { col: "distance", op: .Gt, val: "10.0" })
+                    preds.push(RawPred { col: "amount_cents", op: .Ge, val: "2500" })
+                    sum_names.push("amount_cents")
+                    sum_names.push("tip_cents")
+                } else {
+                    fail .InvalidQuery { msg: "unknown query: $q" }
+                }
+                i += 2
+            } else if args[i] == "--mmap" {
+                mode = .Mmap
+                i += 1
+            } else {
+                file = .Some(args[i].clone())
+                i += 1
+            }
+        }
+        if preds.is_empty() && sum_names.is_empty() {
+            preds.push(RawPred { col: "vendor", op: .Eq, val: "3" })
+            preds.push(RawPred { col: "flag", op: .Eq, val: "1" })
+            sum_names.push("amount_cents")
+            sum_names.push("tip_cents")
+        }
+        let .Some(path) = file else { fail .InvalidQuery { msg: "filter-sum requires <file>" } }
+        run_filter_sum(path, preds, sum_names, mode)?
+        return
+    }
+    fail .InvalidQuery { msg: "unknown command: $cmd\n$USAGE" }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = collect_args()
+    dispatch(args) catch {
+        err => {
+            std.sys.Stdio.eprintln("error: $err")
+            return 1
+        },
+    }
+    0
+}

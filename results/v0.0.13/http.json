@@ -1,0 +1,3307 @@
+{
+  "schema": "blood-benchmarks.http.v1",
+  "benchmark": "http",
+  "tier": "idiomatic-safe",
+  "unsafe_count": 0,
+  "zmm_instructions_blood": 0,
+  "zmm_instructions_c": 0,
+  "zmm_instructions_go_runtime": 496,
+  "zmm_instructions_go_note": "All 496 %zmm instructions in both Go 1.27.4 binaries are CPUID-dispatched runtime symbols (internal/runtime/gc/scan.*AVX512*: 421, runtime.asyncPreempt.abi0: 64, hash/crc32.ieeeCLMUL.abi0: 11); both Go binaries ran with GODEBUG=cpu.avx512=off.",
+  "zmm_instructions_glibc": 654,
+  "zmm_instructions_glibc_note": "Runtime-dispatched IFUNC instructions inside system libc.so.6 (2.39-0ubuntu8.9), shared by Blood and C.",
+  "date": "2026-12-20",
+  "host": {
+    "os": "Linux",
+    "kernel": "6.12.115",
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 9554P 64-Core Processor",
+    "vcpus": 8,
+    "ram_kib": 32854140,
+    "l1d_cache": "128 KiB (4 x 32 KiB)",
+    "l1i_cache": "128 KiB (4 x 32 KiB)",
+    "l2_cache": "4 MiB (4 x 1 MiB)",
+    "l3_cache": "32 MiB (1 x 32 MiB)"
+  },
+  "toolchains": {
+    "blood_version": "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)",
+    "blood_compiler_sha256": "a945b9eb93c109ed34b1b42d400f4e12ad163fc620a23a1443b95b2215cd41eb",
+    "blood_compiler_zmm": 0,
+    "blood_repo": "anomalyco/blood",
+    "blood_commit": "d55636d4ce536d48b0efaa3c3886f1fe924b7641",
+    "blood_env": "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 LC_ALL=C",
+    "blood_overflow_checks": true,
+    "clang_version": "Ubuntu clang version 23.1.6",
+    "go_version": "go version go1.27.4 linux/amd64",
+    "go_env": "GOAMD64=v3 GODEBUG=cpu.avx512=off",
+    "go_overflow_checks": false,
+    "glibc": "2.39-0ubuntu8.9",
+    "bbench": "bbench 0.1.0",
+    "wrk": "wrk debian/4.1.0-4build2 [epoll] (distro package)",
+    "pmu_counters": "enabled (kernel.perf_event_paranoid=1)"
+  },
+  "rivals": {
+    "go_nethttp": {
+      "tier": "idiomatic-safe",
+      "version": "Go 1.27.4 stdlib net/http"
+    },
+    "go_fasthttp": {
+      "tier": "idiomatic-safe",
+      "fasthttp_version": "v1.83.0",
+      "router_version": "v1.5.4",
+      "note": "Uses unsafe internally for zero-copy byte/string conversions."
+    },
+    "c_picohttpparser": {
+      "tier": "unchecked",
+      "repo": "https://github.com/h2o/picohttpparser",
+      "commit": "066d2b1e9ab820703db0837a7255d92d30f0c9f5",
+      "picohttpparser_h_sha256": "0113b9f8c6237f7163d99b320a2390983b27c6d56e32700682b73302e183b347",
+      "picohttpparser_c_sha256": "177196a72fb3b480de80485a17b5509578f3e2c1e4343dcb1f2b2cf94255065a"
+    }
+  },
+  "build_artifacts": {
+    "blood-0.0.13-release": {
+      "tier": "idiomatic-safe",
+      "flags": "--release (defaults to --lto=off in 0.0.13; byte-identical to --release --lto=off verified before 0-lint edit)",
+      "file_bytes": 623512,
+      "stripped_bytes_strip_unneeded": 623504,
+      "stripped_bytes_bbench": 623440,
+      "text_bytes": 519626,
+      "sha256": "a5cf5c8ba6de45357161d8c3fbae2c291cacb7033bb56ff1412d6e0cff68843e",
+      "zmm_instructions": 0,
+      "lint_findings": 0
+    },
+    "blood-0.0.13-thin-lto": {
+      "tier": "idiomatic-safe",
+      "flags": "--release --lto=thin",
+      "file_bytes": 666664,
+      "stripped_bytes_strip_unneeded": 666656,
+      "stripped_bytes_bbench": 666592,
+      "text_bytes": 571442,
+      "sha256": "3c0da745e38d22048b4c850c85e416ff8433c406ab7692926cf9aa6d70b91cbd",
+      "zmm_instructions": 0,
+      "lint_findings": 0
+    },
+    "go-nethttp": {
+      "tier": "idiomatic-safe",
+      "flags": "GOAMD64=v3 go build -trimpath -ldflags=\"-s -w\"",
+      "file_bytes": 6652167,
+      "stripped_bytes_strip_unneeded": 6652032,
+      "stripped_bytes_bbench": 6652167,
+      "text_bytes": 3107121,
+      "sha256": "0f7a8220a6aa22aff0bf1b2efca5eae82ca8f268dfe298867d4d2fab761f6135",
+      "zmm_instructions": 496
+    },
+    "go-fasthttp": {
+      "tier": "idiomatic-safe",
+      "flags": "GOAMD64=v3 go build -trimpath -ldflags=\"-s -w\"",
+      "file_bytes": 7061767,
+      "stripped_bytes_strip_unneeded": 7061632,
+      "stripped_bytes_bbench": 7061767,
+      "text_bytes": 3230929,
+      "sha256": "2b7ff97760d464d0fd0f221f94217312018459f3adff2e3fef9762fa53214af5",
+      "zmm_instructions": 496
+    },
+    "c-picohttpparser": {
+      "tier": "unchecked",
+      "flags": "clang-23 -O3 -march=x86-64-v3 -flto=thin -pthread",
+      "file_bytes": 26400,
+      "stripped_bytes_strip_unneeded": 23032,
+      "stripped_bytes_bbench": 23055,
+      "text_bytes": 10067,
+      "sha256": "e240605064998d5d35035cee6327cd92d33911e364bd406f754e47578c2115af",
+      "zmm_instructions": 0
+    }
+  },
+  "verification": {
+    "blood_check": "ok: check",
+    "blood_lint": "ok: 0 lint findings",
+    "scrub_selftest_release": "PASS (selftest ok (6/6), BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1)",
+    "scrub_selftest_thin": "PASS (selftest ok (6/6), BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1)",
+    "scrub_parse_10k_release": "PASS (ok=10000 r0=3000 r1=3000 r2=2000 nf=1000 wm=1000 hdrs=33000 hash=a752cdfe2a9c35e1)",
+    "scrub_parse_10k_thin": "PASS (ok=10000 r0=3000 r1=3000 r2=2000 nf=1000 wm=1000 hdrs=33000 hash=a752cdfe2a9c35e1)",
+    "scrub_serve_1t_loopback": "PASS (all routes + HEAD/404/405 verified under BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1)",
+    "parse_500k_parity_blake3": "95509ed07dde51eb25224e307f1be46674477a7045cd538260a3afeac52e2ac5",
+    "parse_500k_stdout_bytes": 93,
+    "parse_500k_all_match": true,
+    "http_body_parity": {
+      "/plaintext": {
+        "status": 200,
+        "content_type": "text/plain",
+        "bytes": 13,
+        "sha256": "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f"
+      },
+      "/json": {
+        "status": 200,
+        "content_type": "application/json",
+        "bytes": 27,
+        "sha256": "8811a6f55cb434d10921bccf7108016db61792083bb929eef0e592e376a0db9a"
+      },
+      "/users/42/posts/100": {
+        "status": 200,
+        "content_type": "application/json",
+        "bytes": 26,
+        "sha256": "9a8db1bf9fd9855e038e33b132eccfb6022bf5a39f508267ba51b01b075be12a"
+      },
+      "HEAD /plaintext": {
+        "status": 200
+      },
+      "/missing": {
+        "status": 404
+      },
+      "POST /plaintext": {
+        "status": 405
+      },
+      "all_servers_match": true,
+      "date_and_server_headers_verified": true
+    },
+    "wrk_total_non_2xx": 0,
+    "wrk_total_socket_errors": 0
+  },
+  "caveats": [
+    "Host load during parse-route-500k and the start of 1T wrk: an unrelated compiler lint/check job was running on the shared 8-vCPU host (parse-route-500k ran under --max-load 2.0 at load_1m=1.95; wall-clock CV was 12.1-21.7%, while user-space hardware instructions:u are deterministic and immune to noisy neighbors). Before and after 4T wrk, zero unrelated CPU-heavy processes were running; the load_1m=6.25-7.26 observed during 4T is produced by our own 4 server shards + 4 wrk threads on 8 vCPUs.",
+    "Non-pipelined 4T loopback throughput (~370-405k req/s) for both Blood and c-picohttpparser is bounded by Linux TCP loopback + 4 wrk client cores rather than user-space HTTP parsing, which is why plaintext, json, and users-param cluster tightly and why Blood ties c-picohttpparser on 4T.",
+    "Semantic difference vs c-picohttpparser (unchecked tier): pkg/http scan_head + parse_head validates RFC 9112 origin-form targets, Host header presence, Content-Length, Transfer-Encoding, Connection tokens, and header limits; phr_parse_request slices headers without enforcing Host or parsing Content-Length/Transfer-Encoding.",
+    "Semantic difference on Handler output validation: pkg/http conn.blood:529 calls answer_closes -> scan_wire_head -> scan_head on every keep-alive response produced by a raw Handler (even PreparedReply) to verify RFC 9112 response framing; c-picohttpparser and fasthttp do not re-parse their own output. This is the primary driver of the 2.04x gap on pipelined plaintext-p16-1t (742k vs 1.52M req/s).",
+    "wrk 4.1.0 is the prebuilt Ubuntu 24.04 distro binary (wrk debian/4.1.0-4build2 [epoll]), identical for every server."
+  ],
+  "parse_route_500k": {
+    "corpus_bytes": 98783,
+    "corpus_sha256": "d8ff37aec04fe954bdba9c8c7f75fdde5ccfe820de9f06e5c2ea43079232d500",
+    "requests_per_corpus": 1000,
+    "iterations": 500,
+    "total_requests": 500000,
+    "core_pinned": "2",
+    "bbench_schema": "bbench.v1",
+    "bbench_version": "bbench 0.1.0",
+    "load_1m": 1.9453125,
+    "config": {
+      "warmup": 3,
+      "runs": 10,
+      "order": "ABBA",
+      "seed": null,
+      "shell": "none",
+      "verify": true,
+      "verify_sort": false,
+      "ignore_failure": false,
+      "cwd": null,
+      "stdin_file": null,
+      "hw": true,
+      "max_load": 2,
+      "locked": true
+    },
+    "parity_checked": true,
+    "parity_ok": true,
+    "comparisons": {
+      "idiomatic_safe": {
+        "blood_release_vs_go_nethttp_wall": 14.48,
+        "blood_thin_vs_go_nethttp_wall": 15.04,
+        "blood_release_vs_go_fasthttp_wall": 4.27,
+        "blood_thin_vs_go_fasthttp_wall": 4.44,
+        "blood_release_vs_go_nethttp_insns": 8.52,
+        "blood_thin_vs_go_nethttp_insns": 9.46,
+        "blood_release_vs_go_fasthttp_insns": 2.59,
+        "blood_thin_vs_go_fasthttp_insns": 2.88,
+        "blood_thin_vs_blood_release_insns": 1.11
+      },
+      "cross_tier_reference_unchecked": {
+        "note": "Reference only; c-picohttpparser is in the unchecked tier and skips Host/Content-Length/Transfer-Encoding validation.",
+        "c_pico_vs_blood_release_wall": 2.07,
+        "c_pico_vs_blood_thin_wall": 1.99,
+        "c_pico_vs_blood_release_insns": 2.55,
+        "c_pico_vs_blood_thin_insns": 2.29
+      },
+      "insns_per_request": {
+        "blood-0.0.13-release": 2278,
+        "blood-0.0.13-thin-lto": 2052,
+        "go-nethttp": 19410,
+        "go-fasthttp": 5909,
+        "c-picohttpparser": 895
+      }
+    },
+    "results": [
+      {
+        "name": "blood-0.0.13-release",
+        "tier": "idiomatic-safe",
+        "command": "taskset -c 2 ./bin/httpbench-blood-rel parse ./corpus.bin 500",
+        "is_baseline": true,
+        "parity": {
+          "checked": true,
+          "status": "BASELINE",
+          "matches_baseline": true,
+          "exit_code": 0,
+          "stdout_bytes": 93,
+          "stdout_blake3": "95509ed07dde51eb25224e307f1be46674477a7045cd538260a3afeac52e2ac5",
+          "sorted": false,
+          "reason": ""
+        },
+        "binary": {
+          "path": "./bin/httpbench-blood-rel",
+          "format": "ELF64",
+          "arch": "x86_64",
+          "file_bytes": 623512,
+          "stripped_bytes": 623440,
+          "text_bytes": 519626,
+          "is_stripped": true,
+          "linkage": "dynamic",
+          "needed_libs": [
+            "libc.so.6"
+          ]
+        },
+        "stats": {
+          "runs": 10,
+          "median_s": 0.084355464,
+          "mad_s": 0.0144628285,
+          "ci95_low_s": 0.071537299,
+          "ci95_high_s": 0.099132989,
+          "mean_s": 0.0851318136,
+          "stddev_s": 0.013561114256832816,
+          "min_s": 0.06809178,
+          "max_s": 0.100216149,
+          "iqr_s": 0.02475006225,
+          "p25_s": 0.0742255785,
+          "p75_s": 0.09897564075,
+          "p95_s": 0.09989551185,
+          "cv_pct": 15.929549346324295,
+          "outliers_low": 0,
+          "outliers_high": 0
+        },
+        "resources": {
+          "peak_rss_median_bytes": 2248704,
+          "peak_rss_kib": 2196,
+          "peak_rss_mib": 2.14453125,
+          "peak_rss_min_bytes": 2248704,
+          "peak_rss_max_bytes": 2248704,
+          "max_rss_kb": 2196,
+          "user_median_ms": 84.0825,
+          "sys_median_ms": 0,
+          "minor_faults_median": 159,
+          "major_faults_median": 0,
+          "voluntary_csw_median": 2,
+          "involuntary_csw_median": 0,
+          "peak_rss_floor_bytes": null
+        },
+        "hw": {
+          "instructions_median": 1138956483,
+          "cycles_median": 302117410,
+          "branch_misses_median": 43471,
+          "ipc": 3.7699134353098023,
+          "instructions_ratio": null
+        },
+        "speedup": null,
+        "welch": null,
+        "warnings": [
+          "NOISY: coefficient of variation is 15.9% (> 10%); rerun on a quieter host or add --runs"
+        ],
+        "samples_s": [
+          0.099503622,
+          0.098503596,
+          0.074648892,
+          0.068425706,
+          0.074084474,
+          0.079685706,
+          0.089025222,
+          0.099132989,
+          0.100216149,
+          0.06809178
+        ]
+      },
+      {
+        "name": "blood-0.0.13-thin-lto",
+        "tier": "idiomatic-safe",
+        "command": "taskset -c 2 ./bin/httpbench-blood-thin parse ./corpus.bin 500",
+        "is_baseline": false,
+        "parity": {
+          "checked": true,
+          "status": "PASS",
+          "matches_baseline": true,
+          "exit_code": 0,
+          "stdout_bytes": 93,
+          "stdout_blake3": "95509ed07dde51eb25224e307f1be46674477a7045cd538260a3afeac52e2ac5",
+          "sorted": false,
+          "reason": ""
+        },
+        "binary": {
+          "path": "./bin/httpbench-blood-thin",
+          "format": "ELF64",
+          "arch": "x86_64",
+          "file_bytes": 666664,
+          "stripped_bytes": 666592,
+          "text_bytes": 571442,
+          "is_stripped": true,
+          "linkage": "dynamic",
+          "needed_libs": [
+            "libc.so.6"
+          ]
+        },
+        "stats": {
+          "runs": 10,
+          "median_s": 0.081193651,
+          "mad_s": 0.012953992,
+          "ci95_low_s": 0.062569285,
+          "ci95_high_s": 0.094065872,
+          "mean_s": 0.07912344140000001,
+          "stddev_s": 0.0147465176720526,
+          "min_s": 0.058883998,
+          "max_s": 0.095316271,
+          "iqr_s": 0.027395341,
+          "p25_s": 0.06549193475,
+          "p75_s": 0.09288727575,
+          "p95_s": 0.09482718535,
+          "cv_pct": 18.637356276635103,
+          "outliers_low": 0,
+          "outliers_high": 0
+        },
+        "resources": {
+          "peak_rss_median_bytes": 2355200,
+          "peak_rss_kib": 2300,
+          "peak_rss_mib": 2.24609375,
+          "peak_rss_min_bytes": 2355200,
+          "peak_rss_max_bytes": 2355200,
+          "max_rss_kb": 2300,
+          "user_median_ms": 78.9175,
+          "sys_median_ms": 0,
+          "minor_faults_median": 159,
+          "major_faults_median": 0,
+          "voluntary_csw_median": 2,
+          "involuntary_csw_median": 0,
+          "peak_rss_floor_bytes": null
+        },
+        "hw": {
+          "instructions_median": 1026210858,
+          "cycles_median": 290834003,
+          "branch_misses_median": 27228,
+          "ipc": 3.5285105847819316,
+          "instructions_ratio": 1.1098659443340249
+        },
+        "speedup": {
+          "Faster": {
+            "ratio": 1.119808743386846,
+            "ci_lo": 1.0635336117021803,
+            "ci_hi": 1.1599807727408948
+          }
+        },
+        "welch": {
+          "t_stat": 0.9483918965103799,
+          "df": 17.875057297094234,
+          "p_value": 0.355576665984081,
+          "significant": false,
+          "n_a": 10,
+          "n_b": 10
+        },
+        "warnings": [
+          "NOISY: coefficient of variation is 18.6% (> 10%); rerun on a quieter host or add --runs"
+        ],
+        "samples_s": [
+          0.094065872,
+          0.089351487,
+          0.095316271,
+          0.060170901,
+          0.062569285,
+          0.074259884,
+          0.075547808,
+          0.086839494,
+          0.094229414,
+          0.058883998
+        ]
+      },
+      {
+        "name": "go-nethttp",
+        "tier": "idiomatic-safe",
+        "command": "env GOMAXPROCS=1 GODEBUG=cpu.avx512=off taskset -c 2 ./bin/httpbench-nethttp parse ./corpus.bin 500",
+        "is_baseline": false,
+        "parity": {
+          "checked": true,
+          "status": "PASS",
+          "matches_baseline": true,
+          "exit_code": 0,
+          "stdout_bytes": 93,
+          "stdout_blake3": "95509ed07dde51eb25224e307f1be46674477a7045cd538260a3afeac52e2ac5",
+          "sorted": false,
+          "reason": ""
+        },
+        "binary": {
+          "path": "./bin/httpbench-nethttp",
+          "format": "ELF64",
+          "arch": "x86_64",
+          "file_bytes": 6652167,
+          "stripped_bytes": 6652167,
+          "text_bytes": 3107121,
+          "is_stripped": true,
+          "linkage": "dynamic",
+          "needed_libs": [
+            "libc.so.6"
+          ]
+        },
+        "stats": {
+          "runs": 10,
+          "median_s": 1.2211876015,
+          "mad_s": 0.047698951,
+          "ci95_low_s": 1.189215408,
+          "ci95_high_s": 1.457392499,
+          "mean_s": 1.2930530124000001,
+          "stddev_s": 0.15683468996344896,
+          "min_s": 1.116558581,
+          "max_s": 1.572360956,
+          "iqr_s": 0.2041966545,
+          "p25_s": 1.204255345,
+          "p75_s": 1.4084519995,
+          "p95_s": 1.5398767569499998,
+          "cv_pct": 12.12902243445939,
+          "outliers_low": 0,
+          "outliers_high": 0
+        },
+        "resources": {
+          "peak_rss_median_bytes": 13455360,
+          "peak_rss_kib": 13140,
+          "peak_rss_mib": 12.83203125,
+          "peak_rss_min_bytes": 13455360,
+          "peak_rss_max_bytes": 13455360,
+          "max_rss_kb": 13140,
+          "user_median_ms": 1186.0235,
+          "sys_median_ms": 38.67,
+          "minor_faults_median": 3679,
+          "major_faults_median": 0,
+          "voluntary_csw_median": 199,
+          "involuntary_csw_median": 197,
+          "peak_rss_floor_bytes": null
+        },
+        "hw": {
+          "instructions_median": 9704775918,
+          "cycles_median": 4308695255,
+          "branch_misses_median": 6849380,
+          "ipc": 2.2523699968657915,
+          "instructions_ratio": 0.11736041023755249
+        },
+        "speedup": {
+          "Inconclusive": {
+            "ratio": 0.066958494121007,
+            "ci_lo": 0.05666722908815264,
+            "ci_hi": 0.07514532788074696,
+            "reason": "Bimodal"
+          }
+        },
+        "welch": {
+          "t_stat": -24.26492653433929,
+          "df": 9.134572003837143,
+          "p_value": 1.3136618465284406e-9,
+          "significant": true,
+          "n_a": 10,
+          "n_b": 10
+        },
+        "warnings": [
+          "NOISY: coefficient of variation is 12.1% (> 10%); rerun on a quieter host or add --runs"
+        ],
+        "samples_s": [
+          1.500173847,
+          1.457392499,
+          1.572360956,
+          1.212198217,
+          1.261630501,
+          1.166232599,
+          1.219678326,
+          1.116558581,
+          1.222696877,
+          1.201607721
+        ]
+      },
+      {
+        "name": "go-fasthttp",
+        "tier": "idiomatic-safe",
+        "command": "env GOMAXPROCS=1 GODEBUG=cpu.avx512=off taskset -c 2 ./bin/httpbench-fasthttp parse ./corpus.bin 500",
+        "is_baseline": false,
+        "parity": {
+          "checked": true,
+          "status": "PASS",
+          "matches_baseline": true,
+          "exit_code": 0,
+          "stdout_bytes": 93,
+          "stdout_blake3": "95509ed07dde51eb25224e307f1be46674477a7045cd538260a3afeac52e2ac5",
+          "sorted": false,
+          "reason": ""
+        },
+        "binary": {
+          "path": "./bin/httpbench-fasthttp",
+          "format": "ELF64",
+          "arch": "x86_64",
+          "file_bytes": 7061767,
+          "stripped_bytes": 7061767,
+          "text_bytes": 3230929,
+          "is_stripped": true,
+          "linkage": "dynamic",
+          "needed_libs": [
+            "libc.so.6"
+          ]
+        },
+        "stats": {
+          "runs": 10,
+          "median_s": 0.360142663,
+          "mad_s": 0.0711863975,
+          "ci95_low_s": 0.269531306,
+          "ci95_high_s": 0.415108872,
+          "mean_s": 0.3426823622,
+          "stddev_s": 0.07436146775204239,
+          "min_s": 0.238947493,
+          "max_s": 0.448168745,
+          "iqr_s": 0.12157687025,
+          "p25_s": 0.28011019025,
+          "p75_s": 0.4016870605,
+          "p95_s": 0.43744429954999997,
+          "cv_pct": 21.699823496793435,
+          "outliers_low": 0,
+          "outliers_high": 0
+        },
+        "resources": {
+          "peak_rss_median_bytes": 12914688,
+          "peak_rss_kib": 12612,
+          "peak_rss_mib": 12.31640625,
+          "peak_rss_min_bytes": 12914688,
+          "peak_rss_max_bytes": 12914688,
+          "max_rss_kb": 12612,
+          "user_median_ms": 342.693,
+          "sys_median_ms": 16.0985,
+          "minor_faults_median": 1798,
+          "major_faults_median": 0,
+          "voluntary_csw_median": 98,
+          "involuntary_csw_median": 94,
+          "peak_rss_floor_bytes": null
+        },
+        "hw": {
+          "instructions_median": 2954253399,
+          "cycles_median": 1165838692,
+          "branch_misses_median": 658125,
+          "ipc": 2.5340155711696006,
+          "instructions_ratio": 0.3855310730574199
+        },
+        "speedup": {
+          "Inconclusive": {
+            "ratio": 0.23170899171270892,
+            "ci_lo": 0.19196338930573376,
+            "ci_hi": 0.35289496278652377,
+            "reason": "Bimodal"
+          }
+        },
+        "welch": {
+          "t_stat": -10.774823341392858,
+          "df": 9.597980808618269,
+          "p_value": 0.0000011288168626194018,
+          "significant": true,
+          "n_a": 10,
+          "n_b": 10
+        },
+        "warnings": [
+          "NOISY: coefficient of variation is 21.7% (> 10%); rerun on a quieter host or add --runs"
+        ],
+        "samples_s": [
+          0.281963849,
+          0.448168745,
+          0.424336644,
+          0.361421626,
+          0.36043584,
+          0.415108872,
+          0.238947493,
+          0.257098763,
+          0.359849486,
+          0.279492304
+        ]
+      },
+      {
+        "name": "c-picohttpparser",
+        "tier": "unchecked",
+        "command": "taskset -c 2 ./bin/httpbench-cpico parse ./corpus.bin 500",
+        "is_baseline": false,
+        "parity": {
+          "checked": true,
+          "status": "PASS",
+          "matches_baseline": true,
+          "exit_code": 0,
+          "stdout_bytes": 93,
+          "stdout_blake3": "95509ed07dde51eb25224e307f1be46674477a7045cd538260a3afeac52e2ac5",
+          "sorted": false,
+          "reason": ""
+        },
+        "binary": {
+          "path": "./bin/httpbench-cpico",
+          "format": "ELF64",
+          "arch": "x86_64",
+          "file_bytes": 26400,
+          "stripped_bytes": 23055,
+          "text_bytes": 10067,
+          "is_stripped": false,
+          "linkage": "dynamic",
+          "needed_libs": [
+            "libc.so.6"
+          ]
+        },
+        "stats": {
+          "runs": 10,
+          "median_s": 0.0407338165,
+          "mad_s": 0.005384286,
+          "ci95_low_s": 0.032209727,
+          "ci95_high_s": 0.045062483,
+          "mean_s": 0.039096963799999995,
+          "stddev_s": 0.006368473079448912,
+          "min_s": 0.030789136,
+          "max_s": 0.046337869,
+          "iqr_s": 0.01206702375,
+          "p25_s": 0.03258252325,
+          "p75_s": 0.044649547,
+          "p95_s": 0.04614007915,
+          "cv_pct": 16.28891980468548,
+          "outliers_low": 0,
+          "outliers_high": 0
+        },
+        "resources": {
+          "peak_rss_median_bytes": 1900544,
+          "peak_rss_kib": 1856,
+          "peak_rss_mib": 1.8125,
+          "peak_rss_min_bytes": 1900544,
+          "peak_rss_max_bytes": 1900544,
+          "max_rss_kb": 1856,
+          "user_median_ms": 40.248,
+          "sys_median_ms": 0,
+          "minor_faults_median": 148,
+          "major_faults_median": 0,
+          "voluntary_csw_median": 2,
+          "involuntary_csw_median": 0,
+          "peak_rss_floor_bytes": null
+        },
+        "hw": {
+          "instructions_median": 447337965,
+          "cycles_median": 129021238,
+          "branch_misses_median": 30453,
+          "ipc": 3.4671653437397647,
+          "instructions_ratio": 2.5460760590709084
+        },
+        "speedup": {
+          "Inconclusive": {
+            "ratio": 2.1748531837244887,
+            "ci_lo": 1.6263964776413682,
+            "ci_hi": 2.891449178697317,
+            "reason": "Bimodal"
+          }
+        },
+        "welch": {
+          "t_stat": 9.71663800487237,
+          "df": 12.785537367489699,
+          "p_value": 2.885644551690078e-7,
+          "significant": true,
+          "n_a": 10,
+          "n_b": 10
+        },
+        "warnings": [
+          "NOISY: coefficient of variation is 16.3% (> 10%); rerun on a quieter host or add --runs"
+        ],
+        "samples_s": [
+          0.033700912,
+          0.046337869,
+          0.045898336,
+          0.043410739,
+          0.032092803,
+          0.03826974,
+          0.030789136,
+          0.032209727,
+          0.045062483,
+          0.043197893
+        ]
+      }
+    ]
+  },
+  "loopback_wrk": {
+    "warmup_s": 2,
+    "burst_s": 5,
+    "bursts": 3,
+    "order": "abba",
+    "workloads": {
+      "plaintext-1t": {
+        "path": "/plaintext",
+        "server_cores": "0",
+        "client_cores": "4-7",
+        "wrk_threads": 4,
+        "wrk_connections": 64,
+        "pipeline_depth": 1,
+        "schedule": [
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser",
+          "c-picohttpparser",
+          "go-fasthttp",
+          "go-nethttp",
+          "blood-0.0.13-thin-lto",
+          "blood-0.0.13-release",
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser"
+        ],
+        "load_1m_start": 1.75,
+        "load_1m_end": 6.44,
+        "results": {
+          "blood-0.0.13-release": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 114837.98,
+            "min_rps": 109109.38,
+            "max_rps": 124744.38,
+            "rps_samples": [
+              109109.38,
+              124744.38,
+              114837.98
+            ],
+            "median_latency_avg_us": 767.39,
+            "median_latency_p50_us": 443,
+            "median_latency_p99_us": 5020,
+            "peak_rss_kib_max": 2084,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 109109.38,
+                "total_requests": 548274,
+                "transfer_mib_s": 16.02,
+                "latency_avg_us": 767.39,
+                "latency_stdev_us": 1150,
+                "latency_max_us": 22580,
+                "latency_p50_us": 475,
+                "latency_p75_us": 663,
+                "latency_p90_us": 1380,
+                "latency_p99_us": 5020,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2084
+              },
+              {
+                "requests_per_sec": 124744.38,
+                "total_requests": 631300,
+                "transfer_mib_s": 18.32,
+                "latency_avg_us": 622.88,
+                "latency_stdev_us": 880,
+                "latency_max_us": 31300,
+                "latency_p50_us": 437,
+                "latency_p75_us": 531,
+                "latency_p90_us": 930,
+                "latency_p99_us": 3990,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2024
+              },
+              {
+                "requests_per_sec": 114837.98,
+                "total_requests": 581965,
+                "transfer_mib_s": 16.87,
+                "latency_avg_us": 900,
+                "latency_stdev_us": 1700,
+                "latency_max_us": 30490,
+                "latency_p50_us": 443,
+                "latency_p75_us": 612,
+                "latency_p90_us": 1830,
+                "latency_p99_us": 8330,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 1968
+              }
+            ]
+          },
+          "blood-0.0.13-thin-lto": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 131200.41,
+            "min_rps": 74080.73,
+            "max_rps": 133013.45,
+            "rps_samples": [
+              131200.41,
+              133013.45,
+              74080.73
+            ],
+            "median_latency_avg_us": 579.79,
+            "median_latency_p50_us": 434,
+            "median_latency_p99_us": 3820,
+            "peak_rss_kib_max": 2112,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 131200.41,
+                "total_requests": 668480,
+                "transfer_mib_s": 19.27,
+                "latency_avg_us": 501.43,
+                "latency_stdev_us": 332.93,
+                "latency_max_us": 7210,
+                "latency_p50_us": 434,
+                "latency_p75_us": 509,
+                "latency_p90_us": 643,
+                "latency_p99_us": 2130,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2112
+              },
+              {
+                "requests_per_sec": 133013.45,
+                "total_requests": 669920,
+                "transfer_mib_s": 19.54,
+                "latency_avg_us": 579.79,
+                "latency_stdev_us": 821.19,
+                "latency_max_us": 26830,
+                "latency_p50_us": 425,
+                "latency_p75_us": 499,
+                "latency_p90_us": 816,
+                "latency_p99_us": 3820,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2060
+              },
+              {
+                "requests_per_sec": 74080.73,
+                "total_requests": 377445,
+                "transfer_mib_s": 10.88,
+                "latency_avg_us": 1870,
+                "latency_stdev_us": 3390,
+                "latency_max_us": 47530,
+                "latency_p50_us": 497,
+                "latency_p75_us": 1900,
+                "latency_p90_us": 5060,
+                "latency_p99_us": 17220,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2056
+              }
+            ]
+          },
+          "go-nethttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 56575.11,
+            "min_rps": 37773.08,
+            "max_rps": 57263.5,
+            "rps_samples": [
+              56575.11,
+              57263.5,
+              37773.08
+            ],
+            "median_latency_avg_us": 1340,
+            "median_latency_p50_us": 1100,
+            "median_latency_p99_us": 8750,
+            "peak_rss_kib_max": 14064,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 56575.11,
+                "total_requests": 285148,
+                "transfer_mib_s": 6.85,
+                "latency_avg_us": 1270,
+                "latency_stdev_us": 1430,
+                "latency_max_us": 27800,
+                "latency_p50_us": 1100,
+                "latency_p75_us": 1610,
+                "latency_p90_us": 2050,
+                "latency_p99_us": 6620,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14064
+              },
+              {
+                "requests_per_sec": 57263.5,
+                "total_requests": 288068,
+                "transfer_mib_s": 6.94,
+                "latency_avg_us": 1340,
+                "latency_stdev_us": 1570,
+                "latency_max_us": 23720,
+                "latency_p50_us": 1080,
+                "latency_p75_us": 1570,
+                "latency_p90_us": 2180,
+                "latency_p99_us": 8750,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 13520
+              },
+              {
+                "requests_per_sec": 37773.08,
+                "total_requests": 191716,
+                "transfer_mib_s": 4.57,
+                "latency_avg_us": 2520,
+                "latency_stdev_us": 4170,
+                "latency_max_us": 68890,
+                "latency_p50_us": 1400,
+                "latency_p75_us": 2830,
+                "latency_p90_us": 5270,
+                "latency_p99_us": 20180,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 13992
+              }
+            ]
+          },
+          "go-fasthttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 71912.35,
+            "min_rps": 63274.67,
+            "max_rps": 91683.89,
+            "rps_samples": [
+              63274.67,
+              91683.89,
+              71912.35
+            ],
+            "median_latency_avg_us": 1760,
+            "median_latency_p50_us": 752,
+            "median_latency_p99_us": 12640,
+            "peak_rss_kib_max": 9728,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 63274.67,
+                "total_requests": 321594,
+                "transfer_mib_s": 8.03,
+                "latency_avg_us": 1760,
+                "latency_stdev_us": 2880,
+                "latency_max_us": 93740,
+                "latency_p50_us": 787,
+                "latency_p75_us": 2030,
+                "latency_p90_us": 4600,
+                "latency_p99_us": 12640,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 9728
+              },
+              {
+                "requests_per_sec": 91683.89,
+                "total_requests": 463866,
+                "transfer_mib_s": 11.63,
+                "latency_avg_us": 1060,
+                "latency_stdev_us": 1710,
+                "latency_max_us": 28090,
+                "latency_p50_us": 618,
+                "latency_p75_us": 1020,
+                "latency_p90_us": 2420,
+                "latency_p99_us": 8650,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 9088
+              },
+              {
+                "requests_per_sec": 71912.35,
+                "total_requests": 364178,
+                "transfer_mib_s": 9.12,
+                "latency_avg_us": 1790,
+                "latency_stdev_us": 4450,
+                "latency_max_us": 71660,
+                "latency_p50_us": 752,
+                "latency_p75_us": 1390,
+                "latency_p90_us": 3230,
+                "latency_p99_us": 24770,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 9304
+              }
+            ]
+          },
+          "c-picohttpparser": {
+            "tier": "unchecked",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 132805.74,
+            "min_rps": 97666.97,
+            "max_rps": 142756.64,
+            "rps_samples": [
+              132805.74,
+              142756.64,
+              97666.97
+            ],
+            "median_latency_avg_us": 870,
+            "median_latency_p50_us": 368,
+            "median_latency_p99_us": 7220,
+            "peak_rss_kib_max": 3268,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 132805.74,
+                "total_requests": 671282,
+                "transfer_mib_s": 19.63,
+                "latency_avg_us": 870,
+                "latency_stdev_us": 1600,
+                "latency_max_us": 32010,
+                "latency_p50_us": 368,
+                "latency_p75_us": 593,
+                "latency_p90_us": 2290,
+                "latency_p99_us": 7220,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3236
+              },
+              {
+                "requests_per_sec": 142756.64,
+                "total_requests": 721139,
+                "transfer_mib_s": 21.1,
+                "latency_avg_us": 754.47,
+                "latency_stdev_us": 2160,
+                "latency_max_us": 48010,
+                "latency_p50_us": 363,
+                "latency_p75_us": 514,
+                "latency_p90_us": 1120,
+                "latency_p99_us": 6300,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3268
+              },
+              {
+                "requests_per_sec": 97666.97,
+                "total_requests": 496639,
+                "transfer_mib_s": 14.44,
+                "latency_avg_us": 1300,
+                "latency_stdev_us": 2400,
+                "latency_max_us": 33120,
+                "latency_p50_us": 404,
+                "latency_p75_us": 1040,
+                "latency_p90_us": 3290,
+                "latency_p99_us": 12940,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3260
+              }
+            ]
+          }
+        },
+        "comparisons": {
+          "idiomatic_safe": {
+            "blood_release_vs_go_nethttp": 2.03,
+            "blood_thin_vs_go_nethttp": 2.32,
+            "blood_release_vs_go_fasthttp": 1.6,
+            "blood_thin_vs_go_fasthttp": 1.82,
+            "blood_thin_vs_blood_release": 1.14
+          },
+          "cross_tier_reference_unchecked": {
+            "note": "Reference only; c-picohttpparser is in the unchecked tier and is not mixed into idiomatic-safe rankings.",
+            "blood_release_vs_c_pico": 0.86,
+            "blood_thin_vs_c_pico": 0.99
+          },
+          "best_blood_variant": "blood-0.0.13-thin-lto",
+          "best_blood_median_rps": 131200.41
+        }
+      },
+      "json-1t": {
+        "path": "/json",
+        "server_cores": "0",
+        "client_cores": "4-7",
+        "wrk_threads": 4,
+        "wrk_connections": 64,
+        "pipeline_depth": 1,
+        "schedule": [
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser",
+          "c-picohttpparser",
+          "go-fasthttp",
+          "go-nethttp",
+          "blood-0.0.13-thin-lto",
+          "blood-0.0.13-release",
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser"
+        ],
+        "load_1m_start": 6.44,
+        "load_1m_end": 6.83,
+        "results": {
+          "blood-0.0.13-release": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 112261.78,
+            "min_rps": 108737.88,
+            "max_rps": 118772.39,
+            "rps_samples": [
+              118772.39,
+              112261.78,
+              108737.88
+            ],
+            "median_latency_avg_us": 817.65,
+            "median_latency_p50_us": 453,
+            "median_latency_p99_us": 6390,
+            "peak_rss_kib_max": 2060,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 118772.39,
+                "total_requests": 601249,
+                "transfer_mib_s": 16.99,
+                "latency_avg_us": 775.14,
+                "latency_stdev_us": 1230,
+                "latency_max_us": 23380,
+                "latency_p50_us": 442,
+                "latency_p75_us": 610,
+                "latency_p90_us": 1660,
+                "latency_p99_us": 6110,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2028
+              },
+              {
+                "requests_per_sec": 112261.78,
+                "total_requests": 568549,
+                "transfer_mib_s": 16.06,
+                "latency_avg_us": 860,
+                "latency_stdev_us": 1580,
+                "latency_max_us": 33660,
+                "latency_p50_us": 455,
+                "latency_p75_us": 657,
+                "latency_p90_us": 1670,
+                "latency_p99_us": 8000,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2060
+              },
+              {
+                "requests_per_sec": 108737.88,
+                "total_requests": 551975,
+                "transfer_mib_s": 15.56,
+                "latency_avg_us": 817.65,
+                "latency_stdev_us": 1250,
+                "latency_max_us": 24450,
+                "latency_p50_us": 453,
+                "latency_p75_us": 750,
+                "latency_p90_us": 1810,
+                "latency_p99_us": 6390,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2028
+              }
+            ]
+          },
+          "blood-0.0.13-thin-lto": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 112217.14,
+            "min_rps": 100602.92,
+            "max_rps": 117533.55,
+            "rps_samples": [
+              100602.92,
+              117533.55,
+              112217.14
+            ],
+            "median_latency_avg_us": 774.96,
+            "median_latency_p50_us": 447,
+            "median_latency_p99_us": 6410,
+            "peak_rss_kib_max": 2164,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 100602.92,
+                "total_requests": 508068,
+                "transfer_mib_s": 14.39,
+                "latency_avg_us": 1290,
+                "latency_stdev_us": 2800,
+                "latency_max_us": 50150,
+                "latency_p50_us": 449,
+                "latency_p75_us": 817,
+                "latency_p90_us": 2950,
+                "latency_p99_us": 14220,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2064
+              },
+              {
+                "requests_per_sec": 117533.55,
+                "total_requests": 591379,
+                "transfer_mib_s": 16.81,
+                "latency_avg_us": 759.07,
+                "latency_stdev_us": 1290,
+                "latency_max_us": 23630,
+                "latency_p50_us": 439,
+                "latency_p75_us": 552,
+                "latency_p90_us": 1250,
+                "latency_p99_us": 6410,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2116
+              },
+              {
+                "requests_per_sec": 112217.14,
+                "total_requests": 569346,
+                "transfer_mib_s": 16.05,
+                "latency_avg_us": 774.96,
+                "latency_stdev_us": 1020,
+                "latency_max_us": 16630,
+                "latency_p50_us": 447,
+                "latency_p75_us": 700,
+                "latency_p90_us": 1730,
+                "latency_p99_us": 5130,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2164
+              }
+            ]
+          },
+          "go-nethttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 43738.73,
+            "min_rps": 38622.6,
+            "max_rps": 48005.28,
+            "rps_samples": [
+              43738.73,
+              38622.6,
+              48005.28
+            ],
+            "median_latency_avg_us": 1670,
+            "median_latency_p50_us": 1390,
+            "median_latency_p99_us": 8220,
+            "peak_rss_kib_max": 14404,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 43738.73,
+                "total_requests": 220463,
+                "transfer_mib_s": 6.13,
+                "latency_avg_us": 1670,
+                "latency_stdev_us": 1720,
+                "latency_max_us": 37400,
+                "latency_p50_us": 1390,
+                "latency_p75_us": 2080,
+                "latency_p90_us": 3060,
+                "latency_p99_us": 8220,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14208
+              },
+              {
+                "requests_per_sec": 38622.6,
+                "total_requests": 196084,
+                "transfer_mib_s": 5.41,
+                "latency_avg_us": 2110,
+                "latency_stdev_us": 2630,
+                "latency_max_us": 31510,
+                "latency_p50_us": 1470,
+                "latency_p75_us": 2370,
+                "latency_p90_us": 4160,
+                "latency_p99_us": 14570,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 13912
+              },
+              {
+                "requests_per_sec": 48005.28,
+                "total_requests": 242012,
+                "transfer_mib_s": 6.73,
+                "latency_avg_us": 1530,
+                "latency_stdev_us": 1510,
+                "latency_max_us": 23580,
+                "latency_p50_us": 1270,
+                "latency_p75_us": 1880,
+                "latency_p90_us": 2740,
+                "latency_p99_us": 7920,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14404
+              }
+            ]
+          },
+          "go-fasthttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 59808.58,
+            "min_rps": 51864.68,
+            "max_rps": 73076.2,
+            "rps_samples": [
+              73076.2,
+              51864.68,
+              59808.58
+            ],
+            "median_latency_avg_us": 1800,
+            "median_latency_p50_us": 860,
+            "median_latency_p99_us": 12080,
+            "peak_rss_kib_max": 14456,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 73076.2,
+                "total_requests": 369738,
+                "transfer_mib_s": 10.66,
+                "latency_avg_us": 1360,
+                "latency_stdev_us": 2420,
+                "latency_max_us": 39920,
+                "latency_p50_us": 760,
+                "latency_p75_us": 1310,
+                "latency_p90_us": 3000,
+                "latency_p99_us": 12080,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14188
+              },
+              {
+                "requests_per_sec": 51864.68,
+                "total_requests": 262898,
+                "transfer_mib_s": 7.57,
+                "latency_avg_us": 1800,
+                "latency_stdev_us": 2330,
+                "latency_max_us": 38320,
+                "latency_p50_us": 930,
+                "latency_p75_us": 2390,
+                "latency_p90_us": 4520,
+                "latency_p99_us": 10940,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 13940
+              },
+              {
+                "requests_per_sec": 59808.58,
+                "total_requests": 304123,
+                "transfer_mib_s": 8.73,
+                "latency_avg_us": 2050,
+                "latency_stdev_us": 4060,
+                "latency_max_us": 81880,
+                "latency_p50_us": 860,
+                "latency_p75_us": 1950,
+                "latency_p90_us": 4530,
+                "latency_p99_us": 20060,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14456
+              }
+            ]
+          },
+          "c-picohttpparser": {
+            "tier": "unchecked",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 111676.03,
+            "min_rps": 108151.94,
+            "max_rps": 117564.51,
+            "rps_samples": [
+              108151.94,
+              117564.51,
+              111676.03
+            ],
+            "median_latency_avg_us": 850,
+            "median_latency_p50_us": 404,
+            "median_latency_p99_us": 6820,
+            "peak_rss_kib_max": 3412,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 108151.94,
+                "total_requests": 548323,
+                "transfer_mib_s": 15.57,
+                "latency_avg_us": 850,
+                "latency_stdev_us": 1330,
+                "latency_max_us": 17970,
+                "latency_p50_us": 404,
+                "latency_p75_us": 835,
+                "latency_p90_us": 1860,
+                "latency_p99_us": 7290,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3412
+              },
+              {
+                "requests_per_sec": 117564.51,
+                "total_requests": 593517,
+                "transfer_mib_s": 16.93,
+                "latency_avg_us": 880,
+                "latency_stdev_us": 1350,
+                "latency_max_us": 19340,
+                "latency_p50_us": 389,
+                "latency_p75_us": 779,
+                "latency_p90_us": 2290,
+                "latency_p99_us": 6820,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3328
+              },
+              {
+                "requests_per_sec": 111676.03,
+                "total_requests": 564474,
+                "transfer_mib_s": 16.08,
+                "latency_avg_us": 849.01,
+                "latency_stdev_us": 1340,
+                "latency_max_us": 25850,
+                "latency_p50_us": 424,
+                "latency_p75_us": 755,
+                "latency_p90_us": 1970,
+                "latency_p99_us": 6110,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3292
+              }
+            ]
+          }
+        },
+        "comparisons": {
+          "idiomatic_safe": {
+            "blood_release_vs_go_nethttp": 2.57,
+            "blood_thin_vs_go_nethttp": 2.57,
+            "blood_release_vs_go_fasthttp": 1.88,
+            "blood_thin_vs_go_fasthttp": 1.88,
+            "blood_thin_vs_blood_release": 1
+          },
+          "cross_tier_reference_unchecked": {
+            "note": "Reference only; c-picohttpparser is in the unchecked tier and is not mixed into idiomatic-safe rankings.",
+            "blood_release_vs_c_pico": 1.01,
+            "blood_thin_vs_c_pico": 1
+          },
+          "best_blood_variant": "blood-0.0.13-release",
+          "best_blood_median_rps": 112261.78
+        }
+      },
+      "users-param-1t": {
+        "path": "/users/42/posts/100",
+        "server_cores": "0",
+        "client_cores": "4-7",
+        "wrk_threads": 4,
+        "wrk_connections": 64,
+        "pipeline_depth": 1,
+        "schedule": [
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser",
+          "c-picohttpparser",
+          "go-fasthttp",
+          "go-nethttp",
+          "blood-0.0.13-thin-lto",
+          "blood-0.0.13-release",
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser"
+        ],
+        "load_1m_start": 6.83,
+        "load_1m_end": 3.98,
+        "results": {
+          "blood-0.0.13-release": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 97070.06,
+            "min_rps": 81560.86,
+            "max_rps": 110073.7,
+            "rps_samples": [
+              81560.86,
+              110073.7,
+              97070.06
+            ],
+            "median_latency_avg_us": 950,
+            "median_latency_p50_us": 512,
+            "median_latency_p99_us": 7850,
+            "peak_rss_kib_max": 2088,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 81560.86,
+                "total_requests": 416048,
+                "transfer_mib_s": 11.59,
+                "latency_avg_us": 1510,
+                "latency_stdev_us": 2320,
+                "latency_max_us": 30290,
+                "latency_p50_us": 492,
+                "latency_p75_us": 1860,
+                "latency_p90_us": 4230,
+                "latency_p99_us": 10850,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2060
+              },
+              {
+                "requests_per_sec": 110073.7,
+                "total_requests": 555631,
+                "transfer_mib_s": 15.64,
+                "latency_avg_us": 730.15,
+                "latency_stdev_us": 1600,
+                "latency_max_us": 37200,
+                "latency_p50_us": 512,
+                "latency_p75_us": 596,
+                "latency_p90_us": 890,
+                "latency_p99_us": 4140,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2088
+              },
+              {
+                "requests_per_sec": 97070.06,
+                "total_requests": 489449,
+                "transfer_mib_s": 13.79,
+                "latency_avg_us": 950,
+                "latency_stdev_us": 1450,
+                "latency_max_us": 20070,
+                "latency_p50_us": 512,
+                "latency_p75_us": 744,
+                "latency_p90_us": 1960,
+                "latency_p99_us": 7850,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2064
+              }
+            ]
+          },
+          "blood-0.0.13-thin-lto": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 109607.68,
+            "min_rps": 101178.82,
+            "max_rps": 120969.14,
+            "rps_samples": [
+              120969.14,
+              101178.82,
+              109607.68
+            ],
+            "median_latency_avg_us": 950,
+            "median_latency_p50_us": 471,
+            "median_latency_p99_us": 12020,
+            "peak_rss_kib_max": 2100,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 120969.14,
+                "total_requests": 614234,
+                "transfer_mib_s": 17.19,
+                "latency_avg_us": 920,
+                "latency_stdev_us": 1650,
+                "latency_max_us": 37570,
+                "latency_p50_us": 417,
+                "latency_p75_us": 648,
+                "latency_p90_us": 2470,
+                "latency_p99_us": 7040,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2064
+              },
+              {
+                "requests_per_sec": 101178.82,
+                "total_requests": 512599,
+                "transfer_mib_s": 14.38,
+                "latency_avg_us": 1110,
+                "latency_stdev_us": 3130,
+                "latency_max_us": 61610,
+                "latency_p50_us": 496,
+                "latency_p75_us": 734,
+                "latency_p90_us": 1790,
+                "latency_p99_us": 14280,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2100
+              },
+              {
+                "requests_per_sec": 109607.68,
+                "total_requests": 556531,
+                "transfer_mib_s": 15.57,
+                "latency_avg_us": 950,
+                "latency_stdev_us": 2100,
+                "latency_max_us": 35770,
+                "latency_p50_us": 471,
+                "latency_p75_us": 632,
+                "latency_p90_us": 1570,
+                "latency_p99_us": 12020,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2092
+              }
+            ]
+          },
+          "go-nethttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 40018.71,
+            "min_rps": 38603.22,
+            "max_rps": 43047.7,
+            "rps_samples": [
+              40018.71,
+              38603.22,
+              43047.7
+            ],
+            "median_latency_avg_us": 2090,
+            "median_latency_p50_us": 1430,
+            "median_latency_p99_us": 12950,
+            "peak_rss_kib_max": 14192,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 40018.71,
+                "total_requests": 202031,
+                "transfer_mib_s": 5.57,
+                "latency_avg_us": 2090,
+                "latency_stdev_us": 2520,
+                "latency_max_us": 35800,
+                "latency_p50_us": 1430,
+                "latency_p75_us": 2430,
+                "latency_p90_us": 4540,
+                "latency_p99_us": 12950,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14160
+              },
+              {
+                "requests_per_sec": 38603.22,
+                "total_requests": 194591,
+                "transfer_mib_s": 5.37,
+                "latency_avg_us": 3640,
+                "latency_stdev_us": 12230,
+                "latency_max_us": 145340,
+                "latency_p50_us": 1550,
+                "latency_p75_us": 2340,
+                "latency_p90_us": 3870,
+                "latency_p99_us": 76750,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14192
+              },
+              {
+                "requests_per_sec": 43047.7,
+                "total_requests": 216806,
+                "transfer_mib_s": 5.99,
+                "latency_avg_us": 1620,
+                "latency_stdev_us": 1280,
+                "latency_max_us": 11750,
+                "latency_p50_us": 1420,
+                "latency_p75_us": 2110,
+                "latency_p90_us": 3130,
+                "latency_p99_us": 6260,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14004
+              }
+            ]
+          },
+          "go-fasthttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 76518.26,
+            "min_rps": 69289.19,
+            "max_rps": 89143.62,
+            "rps_samples": [
+              76518.26,
+              89143.62,
+              69289.19
+            ],
+            "median_latency_avg_us": 960,
+            "median_latency_p50_us": 782,
+            "median_latency_p99_us": 4800,
+            "peak_rss_kib_max": 14468,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 76518.26,
+                "total_requests": 390400,
+                "transfer_mib_s": 11.09,
+                "latency_avg_us": 960,
+                "latency_stdev_us": 960,
+                "latency_max_us": 15470,
+                "latency_p50_us": 782,
+                "latency_p75_us": 1180,
+                "latency_p90_us": 1780,
+                "latency_p99_us": 4800,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14468
+              },
+              {
+                "requests_per_sec": 89143.62,
+                "total_requests": 448615,
+                "transfer_mib_s": 12.92,
+                "latency_avg_us": 846.26,
+                "latency_stdev_us": 980,
+                "latency_max_us": 21660,
+                "latency_p50_us": 686,
+                "latency_p75_us": 1010,
+                "latency_p90_us": 1390,
+                "latency_p99_us": 4670,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14328
+              },
+              {
+                "requests_per_sec": 69289.19,
+                "total_requests": 348985,
+                "transfer_mib_s": 10.04,
+                "latency_avg_us": 1280,
+                "latency_stdev_us": 1830,
+                "latency_max_us": 28670,
+                "latency_p50_us": 831,
+                "latency_p75_us": 1340,
+                "latency_p90_us": 2720,
+                "latency_p99_us": 9380,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14288
+              }
+            ]
+          },
+          "c-picohttpparser": {
+            "tier": "unchecked",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 132441.25,
+            "min_rps": 122658.36,
+            "max_rps": 137195.59,
+            "rps_samples": [
+              137195.59,
+              132441.25,
+              122658.36
+            ],
+            "median_latency_avg_us": 736.73,
+            "median_latency_p50_us": 405,
+            "median_latency_p99_us": 5550,
+            "peak_rss_kib_max": 3284,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 137195.59,
+                "total_requests": 691744,
+                "transfer_mib_s": 19.63,
+                "latency_avg_us": 573.7,
+                "latency_stdev_us": 792.73,
+                "latency_max_us": 15200,
+                "latency_p50_us": 413,
+                "latency_p75_us": 466,
+                "latency_p90_us": 782,
+                "latency_p99_us": 4350,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3148
+              },
+              {
+                "requests_per_sec": 132441.25,
+                "total_requests": 673241,
+                "transfer_mib_s": 18.95,
+                "latency_avg_us": 736.73,
+                "latency_stdev_us": 1980,
+                "latency_max_us": 58120,
+                "latency_p50_us": 385,
+                "latency_p75_us": 528,
+                "latency_p90_us": 1140,
+                "latency_p99_us": 5550,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3284
+              },
+              {
+                "requests_per_sec": 122658.36,
+                "total_requests": 619403,
+                "transfer_mib_s": 17.55,
+                "latency_avg_us": 1100,
+                "latency_stdev_us": 3490,
+                "latency_max_us": 55960,
+                "latency_p50_us": 405,
+                "latency_p75_us": 595,
+                "latency_p90_us": 1370,
+                "latency_p99_us": 17920,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3264
+              }
+            ]
+          }
+        },
+        "comparisons": {
+          "idiomatic_safe": {
+            "blood_release_vs_go_nethttp": 2.43,
+            "blood_thin_vs_go_nethttp": 2.74,
+            "blood_release_vs_go_fasthttp": 1.27,
+            "blood_thin_vs_go_fasthttp": 1.43,
+            "blood_thin_vs_blood_release": 1.13
+          },
+          "cross_tier_reference_unchecked": {
+            "note": "Reference only; c-picohttpparser is in the unchecked tier and is not mixed into idiomatic-safe rankings.",
+            "blood_release_vs_c_pico": 0.73,
+            "blood_thin_vs_c_pico": 0.83
+          },
+          "best_blood_variant": "blood-0.0.13-thin-lto",
+          "best_blood_median_rps": 109607.68
+        }
+      },
+      "plaintext-p16-1t": {
+        "path": "/plaintext",
+        "server_cores": "0",
+        "client_cores": "4-7",
+        "wrk_threads": 4,
+        "wrk_connections": 64,
+        "pipeline_depth": 16,
+        "schedule": [
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser",
+          "c-picohttpparser",
+          "go-fasthttp",
+          "go-nethttp",
+          "blood-0.0.13-thin-lto",
+          "blood-0.0.13-release",
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser"
+        ],
+        "load_1m_start": 3.98,
+        "load_1m_end": 2.82,
+        "results": {
+          "blood-0.0.13-release": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 742212.07,
+            "min_rps": 680240.09,
+            "max_rps": 839146.71,
+            "rps_samples": [
+              839146.71,
+              742212.07,
+              680240.09
+            ],
+            "median_latency_avg_us": 1430,
+            "median_latency_p50_us": 766,
+            "median_latency_p99_us": 10410,
+            "peak_rss_kib_max": 2068,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 839146.71,
+                "total_requests": 4230272,
+                "transfer_mib_s": 123.24,
+                "latency_avg_us": 1080,
+                "latency_stdev_us": 1540,
+                "latency_max_us": 28040,
+                "latency_p50_us": 667,
+                "latency_p75_us": 1100,
+                "latency_p90_us": 2340,
+                "latency_p99_us": 7320,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2044
+              },
+              {
+                "requests_per_sec": 742212.07,
+                "total_requests": 3744880,
+                "transfer_mib_s": 109.01,
+                "latency_avg_us": 1430,
+                "latency_stdev_us": 2380,
+                "latency_max_us": 52530,
+                "latency_p50_us": 766,
+                "latency_p75_us": 1470,
+                "latency_p90_us": 3150,
+                "latency_p99_us": 12250,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2040
+              },
+              {
+                "requests_per_sec": 680240.09,
+                "total_requests": 3463088,
+                "transfer_mib_s": 99.9,
+                "latency_avg_us": 1540,
+                "latency_stdev_us": 2030,
+                "latency_max_us": 22860,
+                "latency_p50_us": 837,
+                "latency_p75_us": 1710,
+                "latency_p90_us": 3770,
+                "latency_p99_us": 10410,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2068
+              }
+            ]
+          },
+          "blood-0.0.13-thin-lto": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 740360.04,
+            "min_rps": 735748.38,
+            "max_rps": 764362.14,
+            "rps_samples": [
+              764362.14,
+              740360.04,
+              735748.38
+            ],
+            "median_latency_avg_us": 1490,
+            "median_latency_p50_us": 784,
+            "median_latency_p99_us": 11990,
+            "peak_rss_kib_max": 2100,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 764362.14,
+                "total_requests": 3884480,
+                "transfer_mib_s": 112.26,
+                "latency_avg_us": 1490,
+                "latency_stdev_us": 2810,
+                "latency_max_us": 45060,
+                "latency_p50_us": 741,
+                "latency_p75_us": 1430,
+                "latency_p90_us": 3270,
+                "latency_p99_us": 11990,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 1988
+              },
+              {
+                "requests_per_sec": 740360.04,
+                "total_requests": 3732688,
+                "transfer_mib_s": 108.73,
+                "latency_avg_us": 1350,
+                "latency_stdev_us": 1670,
+                "latency_max_us": 28110,
+                "latency_p50_us": 795,
+                "latency_p75_us": 1620,
+                "latency_p90_us": 3220,
+                "latency_p99_us": 7830,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2100
+              },
+              {
+                "requests_per_sec": 735748.38,
+                "total_requests": 3769392,
+                "transfer_mib_s": 108.06,
+                "latency_avg_us": 1630,
+                "latency_stdev_us": 3840,
+                "latency_max_us": 64780,
+                "latency_p50_us": 784,
+                "latency_p75_us": 1550,
+                "latency_p90_us": 3250,
+                "latency_p99_us": 15310,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2092
+              }
+            ]
+          },
+          "go-nethttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 54931.7,
+            "min_rps": 52766.8,
+            "max_rps": 57701.5,
+            "rps_samples": [
+              57701.5,
+              54931.7,
+              52766.8
+            ],
+            "median_latency_avg_us": 12920,
+            "median_latency_p50_us": 10620,
+            "median_latency_p99_us": 54880,
+            "peak_rss_kib_max": 14056,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 57701.5,
+                "total_requests": 291442,
+                "transfer_mib_s": 6.99,
+                "latency_avg_us": 11500,
+                "latency_stdev_us": 7820,
+                "latency_max_us": 97530,
+                "latency_p50_us": 10080,
+                "latency_p75_us": 15940,
+                "latency_p90_us": 21780,
+                "latency_p99_us": 35990,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 13868
+              },
+              {
+                "requests_per_sec": 54931.7,
+                "total_requests": 278760,
+                "transfer_mib_s": 6.65,
+                "latency_avg_us": 12920,
+                "latency_stdev_us": 10390,
+                "latency_max_us": 96800,
+                "latency_p50_us": 10620,
+                "latency_p75_us": 17100,
+                "latency_p90_us": 24520,
+                "latency_p99_us": 54880,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14056
+              },
+              {
+                "requests_per_sec": 52766.8,
+                "total_requests": 266431,
+                "transfer_mib_s": 6.39,
+                "latency_avg_us": 14440,
+                "latency_stdev_us": 13120,
+                "latency_max_us": 122840,
+                "latency_p50_us": 11190,
+                "latency_p75_us": 18380,
+                "latency_p90_us": 27870,
+                "latency_p99_us": 69830,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 13828
+              }
+            ]
+          },
+          "go-fasthttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 438087.71,
+            "min_rps": 370753.5,
+            "max_rps": 558742.9,
+            "rps_samples": [
+              438087.71,
+              370753.5,
+              558742.9
+            ],
+            "median_latency_avg_us": 2550,
+            "median_latency_p50_us": 1590,
+            "median_latency_p99_us": 14190,
+            "peak_rss_kib_max": 9136,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 438087.71,
+                "total_requests": 2230432,
+                "transfer_mib_s": 55.57,
+                "latency_avg_us": 2550,
+                "latency_stdev_us": 2950,
+                "latency_max_us": 33660,
+                "latency_p50_us": 1590,
+                "latency_p75_us": 3150,
+                "latency_p90_us": 5840,
+                "latency_p99_us": 14190,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 9068
+              },
+              {
+                "requests_per_sec": 370753.5,
+                "total_requests": 1878496,
+                "transfer_mib_s": 47.03,
+                "latency_avg_us": 7130,
+                "latency_stdev_us": 17070,
+                "latency_max_us": 189670,
+                "latency_p50_us": 1950,
+                "latency_p75_us": 4440,
+                "latency_p90_us": 15400,
+                "latency_p99_us": 88320,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 9136
+              },
+              {
+                "requests_per_sec": 558742.9,
+                "total_requests": 2831024,
+                "transfer_mib_s": 70.87,
+                "latency_avg_us": 1680,
+                "latency_stdev_us": 1810,
+                "latency_max_us": 25530,
+                "latency_p50_us": 1180,
+                "latency_p75_us": 2100,
+                "latency_p90_us": 3570,
+                "latency_p99_us": 9190,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 9068
+              }
+            ]
+          },
+          "c-picohttpparser": {
+            "tier": "unchecked",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 1517560.96,
+            "min_rps": 1477044.62,
+            "max_rps": 1553194.88,
+            "rps_samples": [
+              1517560.96,
+              1477044.62,
+              1553194.88
+            ],
+            "median_latency_avg_us": 970,
+            "median_latency_p50_us": 365,
+            "median_latency_p99_us": 10040,
+            "peak_rss_kib_max": 3300,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 1517560.96,
+                "total_requests": 7668448,
+                "transfer_mib_s": 224.33,
+                "latency_avg_us": 900,
+                "latency_stdev_us": 1920,
+                "latency_max_us": 37680,
+                "latency_p50_us": 365,
+                "latency_p75_us": 745,
+                "latency_p90_us": 1970,
+                "latency_p99_us": 9910,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3292
+              },
+              {
+                "requests_per_sec": 1477044.62,
+                "total_requests": 7517200,
+                "transfer_mib_s": 218.34,
+                "latency_avg_us": 970,
+                "latency_stdev_us": 2070,
+                "latency_max_us": 38280,
+                "latency_p50_us": 374,
+                "latency_p75_us": 793,
+                "latency_p90_us": 2240,
+                "latency_p99_us": 10040,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3248
+              },
+              {
+                "requests_per_sec": 1553194.88,
+                "total_requests": 7910976,
+                "transfer_mib_s": 229.59,
+                "latency_avg_us": 1110,
+                "latency_stdev_us": 3500,
+                "latency_max_us": 57200,
+                "latency_p50_us": 354,
+                "latency_p75_us": 680,
+                "latency_p90_us": 1950,
+                "latency_p99_us": 19190,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 3300
+              }
+            ]
+          }
+        },
+        "comparisons": {
+          "idiomatic_safe": {
+            "blood_release_vs_go_nethttp": 13.51,
+            "blood_thin_vs_go_nethttp": 13.48,
+            "blood_release_vs_go_fasthttp": 1.69,
+            "blood_thin_vs_go_fasthttp": 1.69,
+            "blood_thin_vs_blood_release": 1
+          },
+          "cross_tier_reference_unchecked": {
+            "note": "Reference only; c-picohttpparser is in the unchecked tier and is not mixed into idiomatic-safe rankings.",
+            "blood_release_vs_c_pico": 0.49,
+            "blood_thin_vs_c_pico": 0.49
+          },
+          "best_blood_variant": "blood-0.0.13-release",
+          "best_blood_median_rps": 742212.07
+        }
+      },
+      "plaintext-4t": {
+        "path": "/plaintext",
+        "server_cores": "0-3",
+        "client_cores": "4-7",
+        "wrk_threads": 4,
+        "wrk_connections": 256,
+        "pipeline_depth": 1,
+        "schedule": [
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser",
+          "c-picohttpparser",
+          "go-fasthttp",
+          "go-nethttp",
+          "blood-0.0.13-thin-lto",
+          "blood-0.0.13-release",
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser"
+        ],
+        "load_1m_start": 2.39,
+        "load_1m_end": 6.25,
+        "results": {
+          "blood-0.0.13-release": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 369985.92,
+            "min_rps": 358714.1,
+            "max_rps": 376331.53,
+            "rps_samples": [
+              358714.1,
+              369985.92,
+              376331.53
+            ],
+            "median_latency_avg_us": 550.13,
+            "median_latency_p50_us": 336,
+            "median_latency_p99_us": 3960,
+            "peak_rss_kib_max": 2632,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 358714.1,
+                "total_requests": 1822584,
+                "transfer_mib_s": 52.68,
+                "latency_avg_us": 584.66,
+                "latency_stdev_us": 1390,
+                "latency_max_us": 44940,
+                "latency_p50_us": 350,
+                "latency_p75_us": 561,
+                "latency_p90_us": 765,
+                "latency_p99_us": 4030,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2560
+              },
+              {
+                "requests_per_sec": 369985.92,
+                "total_requests": 1868063,
+                "transfer_mib_s": 54.34,
+                "latency_avg_us": 529.87,
+                "latency_stdev_us": 1120,
+                "latency_max_us": 35150,
+                "latency_p50_us": 336,
+                "latency_p75_us": 522,
+                "latency_p90_us": 681,
+                "latency_p99_us": 3960,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2632
+              },
+              {
+                "requests_per_sec": 376331.53,
+                "total_requests": 1912063,
+                "transfer_mib_s": 55.27,
+                "latency_avg_us": 550.13,
+                "latency_stdev_us": 2180,
+                "latency_max_us": 76610,
+                "latency_p50_us": 325,
+                "latency_p75_us": 481,
+                "latency_p90_us": 651,
+                "latency_p99_us": 3290,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2632
+              }
+            ]
+          },
+          "blood-0.0.13-thin-lto": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 356493.86,
+            "min_rps": 347986.83,
+            "max_rps": 371922.79,
+            "rps_samples": [
+              347986.83,
+              371922.79,
+              356493.86
+            ],
+            "median_latency_avg_us": 576.46,
+            "median_latency_p50_us": 330,
+            "median_latency_p99_us": 4700,
+            "peak_rss_kib_max": 2768,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 347986.83,
+                "total_requests": 1764486,
+                "transfer_mib_s": 51.11,
+                "latency_avg_us": 576.46,
+                "latency_stdev_us": 1000,
+                "latency_max_us": 31800,
+                "latency_p50_us": 346,
+                "latency_p75_us": 548,
+                "latency_p90_us": 755,
+                "latency_p99_us": 4700,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2628
+              },
+              {
+                "requests_per_sec": 371922.79,
+                "total_requests": 1883009,
+                "transfer_mib_s": 54.62,
+                "latency_avg_us": 404.58,
+                "latency_stdev_us": 460.74,
+                "latency_max_us": 27190,
+                "latency_p50_us": 330,
+                "latency_p75_us": 382,
+                "latency_p90_us": 624,
+                "latency_p99_us": 1340,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2768
+              },
+              {
+                "requests_per_sec": 356493.86,
+                "total_requests": 1814696,
+                "transfer_mib_s": 52.36,
+                "latency_avg_us": 1350,
+                "latency_stdev_us": 7050,
+                "latency_max_us": 128390,
+                "latency_p50_us": 329,
+                "latency_p75_us": 403,
+                "latency_p90_us": 692,
+                "latency_p99_us": 32190,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2656
+              }
+            ]
+          },
+          "go-nethttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 125281.15,
+            "min_rps": 106796.35,
+            "max_rps": 158520.6,
+            "rps_samples": [
+              106796.35,
+              158520.6,
+              125281.15
+            ],
+            "median_latency_avg_us": 3500,
+            "median_latency_p50_us": 1650,
+            "median_latency_p99_us": 25050,
+            "peak_rss_kib_max": 20796,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 106796.35,
+                "total_requests": 541791,
+                "transfer_mib_s": 12.93,
+                "latency_avg_us": 3500,
+                "latency_stdev_us": 5210,
+                "latency_max_us": 90190,
+                "latency_p50_us": 1940,
+                "latency_p75_us": 4250,
+                "latency_p90_us": 8080,
+                "latency_p99_us": 25050,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20796
+              },
+              {
+                "requests_per_sec": 158520.6,
+                "total_requests": 805262,
+                "transfer_mib_s": 19.2,
+                "latency_avg_us": 1970,
+                "latency_stdev_us": 2190,
+                "latency_max_us": 37770,
+                "latency_p50_us": 1420,
+                "latency_p75_us": 2490,
+                "latency_p90_us": 4130,
+                "latency_p99_us": 10970,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20056
+              },
+              {
+                "requests_per_sec": 125281.15,
+                "total_requests": 638160,
+                "transfer_mib_s": 15.17,
+                "latency_avg_us": 3570,
+                "latency_stdev_us": 7930,
+                "latency_max_us": 126010,
+                "latency_p50_us": 1650,
+                "latency_p75_us": 3600,
+                "latency_p90_us": 7610,
+                "latency_p99_us": 32660,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20416
+              }
+            ]
+          },
+          "go-fasthttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 260878.68,
+            "min_rps": 240629,
+            "max_rps": 264347.2,
+            "rps_samples": [
+              240629,
+              260878.68,
+              264347.2
+            ],
+            "median_latency_avg_us": 1110,
+            "median_latency_p50_us": 870,
+            "median_latency_p99_us": 6050,
+            "peak_rss_kib_max": 14600,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 240629,
+                "total_requests": 1224137,
+                "transfer_mib_s": 30.52,
+                "latency_avg_us": 1410,
+                "latency_stdev_us": 2370,
+                "latency_max_us": 73220,
+                "latency_p50_us": 920,
+                "latency_p75_us": 1480,
+                "latency_p90_us": 2390,
+                "latency_p99_us": 11000,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14600
+              },
+              {
+                "requests_per_sec": 260878.68,
+                "total_requests": 1317915,
+                "transfer_mib_s": 33.09,
+                "latency_avg_us": 1110,
+                "latency_stdev_us": 1190,
+                "latency_max_us": 31360,
+                "latency_p50_us": 870,
+                "latency_p75_us": 1370,
+                "latency_p90_us": 2000,
+                "latency_p99_us": 6050,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14016
+              },
+              {
+                "requests_per_sec": 264347.2,
+                "total_requests": 1345021,
+                "transfer_mib_s": 33.53,
+                "latency_avg_us": 1100,
+                "latency_stdev_us": 1120,
+                "latency_max_us": 22800,
+                "latency_p50_us": 870,
+                "latency_p75_us": 1350,
+                "latency_p90_us": 1980,
+                "latency_p99_us": 6030,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 14212
+              }
+            ]
+          },
+          "c-picohttpparser": {
+            "tier": "unchecked",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 368339.32,
+            "min_rps": 277935.52,
+            "max_rps": 390283.04,
+            "rps_samples": [
+              277935.52,
+              368339.32,
+              390283.04
+            ],
+            "median_latency_avg_us": 521.96,
+            "median_latency_p50_us": 330,
+            "median_latency_p99_us": 5010,
+            "peak_rss_kib_max": 7972,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 277935.52,
+                "total_requests": 1413592,
+                "transfer_mib_s": 41.08,
+                "latency_avg_us": 2570,
+                "latency_stdev_us": 11370,
+                "latency_max_us": 179790,
+                "latency_p50_us": 346,
+                "latency_p75_us": 677,
+                "latency_p90_us": 3390,
+                "latency_p99_us": 61020,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7972
+              },
+              {
+                "requests_per_sec": 368339.32,
+                "total_requests": 1856130,
+                "transfer_mib_s": 54.45,
+                "latency_avg_us": 447.3,
+                "latency_stdev_us": 641.97,
+                "latency_max_us": 22420,
+                "latency_p50_us": 330,
+                "latency_p75_us": 383,
+                "latency_p90_us": 628,
+                "latency_p99_us": 3100,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7740
+              },
+              {
+                "requests_per_sec": 390283.04,
+                "total_requests": 1970059,
+                "transfer_mib_s": 57.69,
+                "latency_avg_us": 521.96,
+                "latency_stdev_us": 1400,
+                "latency_max_us": 50320,
+                "latency_p50_us": 303,
+                "latency_p75_us": 372,
+                "latency_p90_us": 604,
+                "latency_p99_us": 5010,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7872
+              }
+            ]
+          }
+        },
+        "comparisons": {
+          "idiomatic_safe": {
+            "blood_release_vs_go_nethttp": 2.95,
+            "blood_thin_vs_go_nethttp": 2.85,
+            "blood_release_vs_go_fasthttp": 1.42,
+            "blood_thin_vs_go_fasthttp": 1.37,
+            "blood_thin_vs_blood_release": 0.96
+          },
+          "cross_tier_reference_unchecked": {
+            "note": "Reference only; c-picohttpparser is in the unchecked tier and is not mixed into idiomatic-safe rankings.",
+            "blood_release_vs_c_pico": 1,
+            "blood_thin_vs_c_pico": 0.97
+          },
+          "best_blood_variant": "blood-0.0.13-release",
+          "best_blood_median_rps": 369985.92
+        }
+      },
+      "json-4t": {
+        "path": "/json",
+        "server_cores": "0-3",
+        "client_cores": "4-7",
+        "wrk_threads": 4,
+        "wrk_connections": 256,
+        "pipeline_depth": 1,
+        "schedule": [
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser",
+          "c-picohttpparser",
+          "go-fasthttp",
+          "go-nethttp",
+          "blood-0.0.13-thin-lto",
+          "blood-0.0.13-release",
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser"
+        ],
+        "load_1m_start": 6.25,
+        "load_1m_end": 6.94,
+        "results": {
+          "blood-0.0.13-release": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 357993.31,
+            "min_rps": 349249.38,
+            "max_rps": 378654.74,
+            "rps_samples": [
+              378654.74,
+              349249.38,
+              357993.31
+            ],
+            "median_latency_avg_us": 584.88,
+            "median_latency_p50_us": 364,
+            "median_latency_p99_us": 4340,
+            "peak_rss_kib_max": 2592,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 378654.74,
+                "total_requests": 1913818,
+                "transfer_mib_s": 54.17,
+                "latency_avg_us": 510.96,
+                "latency_stdev_us": 1080,
+                "latency_max_us": 37860,
+                "latency_p50_us": 345,
+                "latency_p75_us": 532,
+                "latency_p90_us": 676,
+                "latency_p99_us": 3410,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2572
+              },
+              {
+                "requests_per_sec": 349249.38,
+                "total_requests": 1769143,
+                "transfer_mib_s": 49.96,
+                "latency_avg_us": 584.88,
+                "latency_stdev_us": 960,
+                "latency_max_us": 27460,
+                "latency_p50_us": 370,
+                "latency_p75_us": 574,
+                "latency_p90_us": 793,
+                "latency_p99_us": 4340,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2592
+              },
+              {
+                "requests_per_sec": 357993.31,
+                "total_requests": 1811681,
+                "transfer_mib_s": 51.21,
+                "latency_avg_us": 599.4,
+                "latency_stdev_us": 920,
+                "latency_max_us": 24330,
+                "latency_p50_us": 364,
+                "latency_p75_us": 595,
+                "latency_p90_us": 847,
+                "latency_p99_us": 4420,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2516
+              }
+            ]
+          },
+          "blood-0.0.13-thin-lto": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 340364.57,
+            "min_rps": 311433.33,
+            "max_rps": 349875.87,
+            "rps_samples": [
+              311433.33,
+              349875.87,
+              340364.57
+            ],
+            "median_latency_avg_us": 773.18,
+            "median_latency_p50_us": 360,
+            "median_latency_p99_us": 10600,
+            "peak_rss_kib_max": 2752,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 311433.33,
+                "total_requests": 1585361,
+                "transfer_mib_s": 44.55,
+                "latency_avg_us": 1200,
+                "latency_stdev_us": 3790,
+                "latency_max_us": 92320,
+                "latency_p50_us": 360,
+                "latency_p75_us": 627,
+                "latency_p90_us": 1930,
+                "latency_p99_us": 17120,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2664
+              },
+              {
+                "requests_per_sec": 349875.87,
+                "total_requests": 1776931,
+                "transfer_mib_s": 50.05,
+                "latency_avg_us": 773.18,
+                "latency_stdev_us": 2580,
+                "latency_max_us": 68680,
+                "latency_p50_us": 343,
+                "latency_p75_us": 551,
+                "latency_p90_us": 755,
+                "latency_p99_us": 10600,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2524
+              },
+              {
+                "requests_per_sec": 340364.57,
+                "total_requests": 1717707,
+                "transfer_mib_s": 48.69,
+                "latency_avg_us": 766.56,
+                "latency_stdev_us": 2420,
+                "latency_max_us": 67470,
+                "latency_p50_us": 376,
+                "latency_p75_us": 612,
+                "latency_p90_us": 900,
+                "latency_p99_us": 7660,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2752
+              }
+            ]
+          },
+          "go-nethttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 137868.18,
+            "min_rps": 84575.98,
+            "max_rps": 150674.76,
+            "rps_samples": [
+              84575.98,
+              137868.18,
+              150674.76
+            ],
+            "median_latency_avg_us": 2490,
+            "median_latency_p50_us": 1610,
+            "median_latency_p99_us": 15160,
+            "peak_rss_kib_max": 21612,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 84575.98,
+                "total_requests": 430409,
+                "transfer_mib_s": 11.86,
+                "latency_avg_us": 4690,
+                "latency_stdev_us": 6550,
+                "latency_max_us": 138830,
+                "latency_p50_us": 2280,
+                "latency_p75_us": 5960,
+                "latency_p90_us": 12250,
+                "latency_p99_us": 30520,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 21612
+              },
+              {
+                "requests_per_sec": 137868.18,
+                "total_requests": 695813,
+                "transfer_mib_s": 19.33,
+                "latency_avg_us": 2490,
+                "latency_stdev_us": 3030,
+                "latency_max_us": 41150,
+                "latency_p50_us": 1610,
+                "latency_p75_us": 3030,
+                "latency_p90_us": 5740,
+                "latency_p99_us": 15160,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20360
+              },
+              {
+                "requests_per_sec": 150674.76,
+                "total_requests": 767310,
+                "transfer_mib_s": 21.12,
+                "latency_avg_us": 2200,
+                "latency_stdev_us": 2590,
+                "latency_max_us": 40850,
+                "latency_p50_us": 1500,
+                "latency_p75_us": 2730,
+                "latency_p90_us": 4810,
+                "latency_p99_us": 12690,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20512
+              }
+            ]
+          },
+          "go-fasthttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 212058.95,
+            "min_rps": 177770.48,
+            "max_rps": 255556.38,
+            "rps_samples": [
+              177770.48,
+              212058.95,
+              255556.38
+            ],
+            "median_latency_avg_us": 1960,
+            "median_latency_p50_us": 980,
+            "median_latency_p99_us": 15380,
+            "peak_rss_kib_max": 21272,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 177770.48,
+                "total_requests": 905520,
+                "transfer_mib_s": 25.94,
+                "latency_avg_us": 2040,
+                "latency_stdev_us": 3160,
+                "latency_max_us": 62660,
+                "latency_p50_us": 1140,
+                "latency_p75_us": 2170,
+                "latency_p90_us": 4530,
+                "latency_p99_us": 15380,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 21272
+              },
+              {
+                "requests_per_sec": 212058.95,
+                "total_requests": 1080315,
+                "transfer_mib_s": 30.94,
+                "latency_avg_us": 1960,
+                "latency_stdev_us": 3600,
+                "latency_max_us": 60020,
+                "latency_p50_us": 980,
+                "latency_p75_us": 1780,
+                "latency_p90_us": 4100,
+                "latency_p99_us": 19310,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20756
+              },
+              {
+                "requests_per_sec": 255556.38,
+                "total_requests": 1294207,
+                "transfer_mib_s": 37.29,
+                "latency_avg_us": 1150,
+                "latency_stdev_us": 1240,
+                "latency_max_us": 29270,
+                "latency_p50_us": 900,
+                "latency_p75_us": 1410,
+                "latency_p90_us": 2070,
+                "latency_p99_us": 6420,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20572
+              }
+            ]
+          },
+          "c-picohttpparser": {
+            "tier": "unchecked",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 353304.71,
+            "min_rps": 332266.57,
+            "max_rps": 382733.39,
+            "rps_samples": [
+              332266.57,
+              353304.71,
+              382733.39
+            ],
+            "median_latency_avg_us": 691.46,
+            "median_latency_p50_us": 327,
+            "median_latency_p99_us": 7840,
+            "peak_rss_kib_max": 7936,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 332266.57,
+                "total_requests": 1689949,
+                "transfer_mib_s": 47.85,
+                "latency_avg_us": 691.46,
+                "latency_stdev_us": 1630,
+                "latency_max_us": 35620,
+                "latency_p50_us": 332,
+                "latency_p75_us": 418,
+                "latency_p90_us": 843,
+                "latency_p99_us": 7840,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7732
+              },
+              {
+                "requests_per_sec": 353304.71,
+                "total_requests": 1774374,
+                "transfer_mib_s": 50.88,
+                "latency_avg_us": 1200,
+                "latency_stdev_us": 6720,
+                "latency_max_us": 157680,
+                "latency_p50_us": 327,
+                "latency_p75_us": 390,
+                "latency_p90_us": 713,
+                "latency_p99_us": 23600,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7936
+              },
+              {
+                "requests_per_sec": 382733.39,
+                "total_requests": 1934839,
+                "transfer_mib_s": 55.12,
+                "latency_avg_us": 425.54,
+                "latency_stdev_us": 613.37,
+                "latency_max_us": 21150,
+                "latency_p50_us": 304,
+                "latency_p75_us": 417,
+                "latency_p90_us": 604,
+                "latency_p99_us": 2710,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7880
+              }
+            ]
+          }
+        },
+        "comparisons": {
+          "idiomatic_safe": {
+            "blood_release_vs_go_nethttp": 2.6,
+            "blood_thin_vs_go_nethttp": 2.47,
+            "blood_release_vs_go_fasthttp": 1.69,
+            "blood_thin_vs_go_fasthttp": 1.61,
+            "blood_thin_vs_blood_release": 0.95
+          },
+          "cross_tier_reference_unchecked": {
+            "note": "Reference only; c-picohttpparser is in the unchecked tier and is not mixed into idiomatic-safe rankings.",
+            "blood_release_vs_c_pico": 1.01,
+            "blood_thin_vs_c_pico": 0.96
+          },
+          "best_blood_variant": "blood-0.0.13-release",
+          "best_blood_median_rps": 357993.31
+        }
+      },
+      "users-param-4t": {
+        "path": "/users/42/posts/100",
+        "server_cores": "0-3",
+        "client_cores": "4-7",
+        "wrk_threads": 4,
+        "wrk_connections": 256,
+        "pipeline_depth": 1,
+        "schedule": [
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser",
+          "c-picohttpparser",
+          "go-fasthttp",
+          "go-nethttp",
+          "blood-0.0.13-thin-lto",
+          "blood-0.0.13-release",
+          "blood-0.0.13-release",
+          "blood-0.0.13-thin-lto",
+          "go-nethttp",
+          "go-fasthttp",
+          "c-picohttpparser"
+        ],
+        "load_1m_start": 6.94,
+        "load_1m_end": 7.26,
+        "results": {
+          "blood-0.0.13-release": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 400972.55,
+            "min_rps": 393530.35,
+            "max_rps": 409882.93,
+            "rps_samples": [
+              409882.93,
+              393530.35,
+              400972.55
+            ],
+            "median_latency_avg_us": 482.97,
+            "median_latency_p50_us": 341,
+            "median_latency_p99_us": 2560,
+            "peak_rss_kib_max": 2796,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 409882.93,
+                "total_requests": 2073153,
+                "transfer_mib_s": 58.24,
+                "latency_avg_us": 423.94,
+                "latency_stdev_us": 360.67,
+                "latency_max_us": 8470,
+                "latency_p50_us": 327,
+                "latency_p75_us": 516,
+                "latency_p90_us": 617,
+                "latency_p99_us": 1900,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2560
+              },
+              {
+                "requests_per_sec": 393530.35,
+                "total_requests": 1988220,
+                "transfer_mib_s": 55.92,
+                "latency_avg_us": 498.77,
+                "latency_stdev_us": 819.21,
+                "latency_max_us": 36340,
+                "latency_p50_us": 341,
+                "latency_p75_us": 534,
+                "latency_p90_us": 675,
+                "latency_p99_us": 3560,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2616
+              },
+              {
+                "requests_per_sec": 400972.55,
+                "total_requests": 2026065,
+                "transfer_mib_s": 56.98,
+                "latency_avg_us": 482.97,
+                "latency_stdev_us": 575.19,
+                "latency_max_us": 17700,
+                "latency_p50_us": 392,
+                "latency_p75_us": 540,
+                "latency_p90_us": 677,
+                "latency_p99_us": 2560,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2796
+              }
+            ]
+          },
+          "blood-0.0.13-thin-lto": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 382962.9,
+            "min_rps": 346150.08,
+            "max_rps": 391262.89,
+            "rps_samples": [
+              346150.08,
+              391262.89,
+              382962.9
+            ],
+            "median_latency_avg_us": 639.95,
+            "median_latency_p50_us": 331,
+            "median_latency_p99_us": 5490,
+            "peak_rss_kib_max": 2776,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 346150.08,
+                "total_requests": 1763977,
+                "transfer_mib_s": 49.19,
+                "latency_avg_us": 680.23,
+                "latency_stdev_us": 1240,
+                "latency_max_us": 27510,
+                "latency_p50_us": 349,
+                "latency_p75_us": 561,
+                "latency_p90_us": 970,
+                "latency_p99_us": 5490,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2612
+              },
+              {
+                "requests_per_sec": 391262.89,
+                "total_requests": 1976603,
+                "transfer_mib_s": 55.6,
+                "latency_avg_us": 440.88,
+                "latency_stdev_us": 612.39,
+                "latency_max_us": 25140,
+                "latency_p50_us": 317,
+                "latency_p75_us": 480,
+                "latency_p90_us": 645,
+                "latency_p99_us": 2660,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2776
+              },
+              {
+                "requests_per_sec": 382962.9,
+                "total_requests": 1936612,
+                "transfer_mib_s": 54.42,
+                "latency_avg_us": 639.95,
+                "latency_stdev_us": 2100,
+                "latency_max_us": 60170,
+                "latency_p50_us": 331,
+                "latency_p75_us": 511,
+                "latency_p90_us": 672,
+                "latency_p99_us": 7380,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 2740
+              }
+            ]
+          },
+          "go-nethttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 129178.19,
+            "min_rps": 112874.51,
+            "max_rps": 162989.23,
+            "rps_samples": [
+              129178.19,
+              112874.51,
+              162989.23
+            ],
+            "median_latency_avg_us": 2680,
+            "median_latency_p50_us": 1680,
+            "median_latency_p99_us": 15760,
+            "peak_rss_kib_max": 21648,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 129178.19,
+                "total_requests": 654967,
+                "transfer_mib_s": 17.99,
+                "latency_avg_us": 2680,
+                "latency_stdev_us": 3250,
+                "latency_max_us": 73050,
+                "latency_p50_us": 1680,
+                "latency_p75_us": 3260,
+                "latency_p90_us": 6360,
+                "latency_p99_us": 15760,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20644
+              },
+              {
+                "requests_per_sec": 112874.51,
+                "total_requests": 575374,
+                "transfer_mib_s": 15.72,
+                "latency_avg_us": 4020,
+                "latency_stdev_us": 8070,
+                "latency_max_us": 115220,
+                "latency_p50_us": 1850,
+                "latency_p75_us": 3940,
+                "latency_p90_us": 8570,
+                "latency_p99_us": 44100,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20144
+              },
+              {
+                "requests_per_sec": 162989.23,
+                "total_requests": 830849,
+                "transfer_mib_s": 22.69,
+                "latency_avg_us": 1990,
+                "latency_stdev_us": 2230,
+                "latency_max_us": 28880,
+                "latency_p50_us": 1390,
+                "latency_p75_us": 2520,
+                "latency_p90_us": 4390,
+                "latency_p99_us": 11080,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 21648
+              }
+            ]
+          },
+          "go-fasthttp": {
+            "tier": "idiomatic-safe",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 264145.83,
+            "min_rps": 249239.52,
+            "max_rps": 269117.72,
+            "rps_samples": [
+              269117.72,
+              264145.83,
+              249239.52
+            ],
+            "median_latency_avg_us": 1190,
+            "median_latency_p50_us": 870,
+            "median_latency_p99_us": 8390,
+            "peak_rss_kib_max": 21300,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 269117.72,
+                "total_requests": 1362529,
+                "transfer_mib_s": 39.01,
+                "latency_avg_us": 1180,
+                "latency_stdev_us": 1540,
+                "latency_max_us": 22070,
+                "latency_p50_us": 870,
+                "latency_p75_us": 1340,
+                "latency_p90_us": 1940,
+                "latency_p99_us": 9200,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20868
+              },
+              {
+                "requests_per_sec": 264145.83,
+                "total_requests": 1339549,
+                "transfer_mib_s": 38.29,
+                "latency_avg_us": 1190,
+                "latency_stdev_us": 1540,
+                "latency_max_us": 35060,
+                "latency_p50_us": 860,
+                "latency_p75_us": 1360,
+                "latency_p90_us": 2040,
+                "latency_p99_us": 8390,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 20976
+              },
+              {
+                "requests_per_sec": 249239.52,
+                "total_requests": 1259183,
+                "transfer_mib_s": 36.13,
+                "latency_avg_us": 1210,
+                "latency_stdev_us": 1370,
+                "latency_max_us": 18810,
+                "latency_p50_us": 930,
+                "latency_p75_us": 1440,
+                "latency_p90_us": 2090,
+                "latency_p99_us": 7720,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 21300
+              }
+            ]
+          },
+          "c-picohttpparser": {
+            "tier": "unchecked",
+            "status": "ok",
+            "bursts_ok": 3,
+            "median_rps": 404627.99,
+            "min_rps": 399209.1,
+            "max_rps": 421272.32,
+            "rps_samples": [
+              421272.32,
+              404627.99,
+              399209.1
+            ],
+            "median_latency_avg_us": 390.02,
+            "median_latency_p50_us": 302,
+            "median_latency_p99_us": 1210,
+            "peak_rss_kib_max": 7944,
+            "total_non_2xx": 0,
+            "samples": [
+              {
+                "requests_per_sec": 421272.32,
+                "total_requests": 2128791,
+                "transfer_mib_s": 60.26,
+                "latency_avg_us": 320.47,
+                "latency_stdev_us": 143.36,
+                "latency_max_us": 8850,
+                "latency_p50_us": 292,
+                "latency_p75_us": 338,
+                "latency_p90_us": 425,
+                "latency_p99_us": 692,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7872
+              },
+              {
+                "requests_per_sec": 404627.99,
+                "total_requests": 2052713,
+                "transfer_mib_s": 57.88,
+                "latency_avg_us": 390.02,
+                "latency_stdev_us": 900,
+                "latency_max_us": 37380,
+                "latency_p50_us": 302,
+                "latency_p75_us": 357,
+                "latency_p90_us": 540,
+                "latency_p99_us": 1210,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7944
+              },
+              {
+                "requests_per_sec": 399209.1,
+                "total_requests": 2018505,
+                "transfer_mib_s": 57.11,
+                "latency_avg_us": 417.1,
+                "latency_stdev_us": 1140,
+                "latency_max_us": 42700,
+                "latency_p50_us": 303,
+                "latency_p75_us": 358,
+                "latency_p90_us": 547,
+                "latency_p99_us": 1410,
+                "socket_errors": null,
+                "non_2xx": 0,
+                "peak_rss_kib": 7788
+              }
+            ]
+          }
+        },
+        "comparisons": {
+          "idiomatic_safe": {
+            "blood_release_vs_go_nethttp": 3.1,
+            "blood_thin_vs_go_nethttp": 2.96,
+            "blood_release_vs_go_fasthttp": 1.52,
+            "blood_thin_vs_go_fasthttp": 1.45,
+            "blood_thin_vs_blood_release": 0.96
+          },
+          "cross_tier_reference_unchecked": {
+            "note": "Reference only; c-picohttpparser is in the unchecked tier and is not mixed into idiomatic-safe rankings.",
+            "blood_release_vs_c_pico": 0.99,
+            "blood_thin_vs_c_pico": 0.95
+          },
+          "best_blood_variant": "blood-0.0.13-release",
+          "best_blood_median_rps": 400972.55
+        }
+      }
+    }
+  }
+}

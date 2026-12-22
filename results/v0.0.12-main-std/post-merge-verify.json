@@ -1,0 +1,2777 @@
+{
+  "schema": "blood-benchmarks.post-merge-verify.v1",
+  "date": "2026-12-20",
+  "purpose": "Post-merge verification of latest origin/main std/ (commit 64f52b28 for wireguard, adding PRs #4503 and #4626 on top of PRs #4375, #4397, #4402, #4428, #4450, #4466, #4495; compiler-only PR #4442 is noted as inactive under the blood 0.0.12 binary; float-url preserved unchanged from 1b55ba15 and temporal-mini from 754fa62) against blood 0.0.12 bundled std-store across wireguard, float-url, and temporal-mini.",
+  "blood_compiler": {
+    "version": "blood 0.0.12 (#c289a641, store vintage #6d46aeab)",
+    "cpu_target": "x86-64-v3",
+    "env": "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3",
+    "overflow_checks": true,
+    "avx512_zmm_instructions": 0
+  },
+  "std_revisions": {
+    "baseline": {
+      "label": "0.0.12-bundled-std-store",
+      "sysroot_k2_sha256": "1871f3ff229f335563cb212d78abbec564d29089d900f60e7ee605e935fb6543"
+    },
+    "candidate": {
+      "label": "origin/main",
+      "commit": "64f52b283ff0396162fe22dd97ba7295676cae64",
+      "sysroot_source_files": 240,
+      "sysroot_k2_sha256": "5df44b5ecd0956643353ee4d0911d316772c7f0d1a4ba96166d9459719776961",
+      "mount_method": "Sealed K2 std-store built from sparse origin/main std/ checkout (with Workspace { members: [\"std\"] }) via `blood-0.0.12 build --std-store` (with BLOOD_STD_STORE=0 BLOOD_OBJ_CACHE=0) and mounted via BLOOD_STD_STORE.",
+      "prior_candidate_commit": "1b55ba15598f150d4b298201a75ffd817f825a9c",
+      "prior_candidate_sysroot_k2_sha256": "d142694e650554cf421f966e27d33ff43bfbbfa9072a4e02f23a62b94c00ee47",
+      "suite_commits": {
+        "wireguard": "64f52b283ff0396162fe22dd97ba7295676cae64",
+        "float_url": "1b55ba15598f150d4b298201a75ffd817f825a9c",
+        "temporal_mini": "754fa62bba6da45293522abd391b1572632bc1a4"
+      },
+      "tracked_prs": [
+        {
+          "pr": 4375,
+          "commit": "e75245dbc882377c2994874845a2c585bc0f71e2",
+          "scope": "std",
+          "title": "std/crypto: branchless Poly1305 limb carries and a byte-limb differential oracle"
+        },
+        {
+          "pr": 4397,
+          "commit": "ebca7f848aae449d2458c38c458cdb6e9df5d7ca",
+          "scope": "std",
+          "title": "perf(std): use slicing-by-8 for CRC-32 inputs under 64 bytes"
+        },
+        {
+          "pr": 4402,
+          "commit": "b1336714bc5f12e188e65797cd65c7f5ad348b55",
+          "scope": "std",
+          "title": "perf(crypto): batch ChaCha20 4-8 block tails and slice XOR with SIMD"
+        },
+        {
+          "pr": 4428,
+          "commit": "99a39551c916d5e025ae002651b2bd47e9ce34e4",
+          "scope": "std",
+          "title": "perf(std): add zero-copy Bytes.into_str and use it in read_text"
+        },
+        {
+          "pr": 4442,
+          "commit": "fa53efe2fe1ef3e3d48703c1977016d07578f671",
+          "scope": "compiler",
+          "active_in_this_run": false,
+          "title": "perf(llvm): share wide mul across paired mul_hi and wrapping_mul"
+        },
+        {
+          "pr": 4450,
+          "commit": "4c5c31fbd7c1a0df02584847b09dc8248327f6ea",
+          "scope": "std",
+          "title": "perf(std): fuse radix sort histograms into one pass and skip constant bytes"
+        },
+        {
+          "pr": 4466,
+          "commit": "96b9f4960a88b690ee727645c7e886f15a85223f",
+          "scope": "std",
+          "title": "perf(std/url): add parse_bytes, parse_view, and `from {}` on parse"
+        },
+        {
+          "pr": 4495,
+          "commit": "e7725c23cf4af03f92abef383f4e9698d34a6dcb",
+          "scope": "std",
+          "title": "perf(crypto): lower ct_add_carry_u64 to branchless hardware add/adc"
+        },
+        {
+          "pr": 4503,
+          "commit": "0621f05617c9238f6a5732fedeca89c6c6d92c84",
+          "scope": "std",
+          "title": "perf(crypto): mark Poly1305 cc_poly_mac and cc_poly_reduce5 alwaysinline"
+        },
+        {
+          "pr": 4626,
+          "commit": "468858c079c41e2f54b261509131a7619de5a912",
+          "scope": "std",
+          "title": "perf(crypto): stitch ChaCha20-Poly1305 with 8x8 transpose and folded block 0"
+        }
+      ]
+    }
+  },
+  "rival_toolchains": {
+    "c": "Ubuntu clang version 18.1.3 (1ubuntu1), -O3 -march=x86-64-v3, OpenSSL 3.0.13",
+    "c_openssl_avx2_mask": "OPENSSL_ia32cap=:~0x00005842d0230000 (verified via `openssl version -c`: clears AVX-512 bits from 0x415fdef1bf07ab to 0x41079c219c07ab while keeping AVX2); invoked via /usr/bin/env under bbench --no-shell (adds ~79 minor faults and ~0.5 ms sys).",
+    "go": "go1.27.4 linux/amd64, GOAMD64=v3 (golang.org/x/crypto v0.62.0 for wireguard)"
+  },
+  "environment": {
+    "os": "Linux",
+    "kernel": "7.0.0-1018-exe",
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 9554P 64-Core Processor",
+    "cores": 8,
+    "harness": "bbench 0.1.0",
+    "pmu_available": true,
+    "perf_event_paranoid": 1,
+    "pmu_note": "kernel.perf_event_paranoid confirmed at 1 via sysctl so user-space instructions:u, cycles:u, and branch-misses:u are recorded deterministically. WireGuard runs were pinned to CPU core 2 via `taskset -c 2` (bbench 0.1.0 lacks `--pin`, so it reports 1 visible core out of 8 host vCPUs). A companion `perf_event_open` probe confirmed time_enabled == time_running (100.0000% PMU residency) for all 3 simultaneous `:u` events across all 7 targets x 2 workloads.",
+    "pinned_core": 2
+  },
+  "verification": {
+    "wireguard_blood_test_main_std": "PASS (9/9 passed, 0 failed, 0 skipped, 0 refused; native and BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1)",
+    "wireguard_scrub_load_main_std": "PASS (ok: load under BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1)",
+    "wireguard_lint_main_std": "PASS (0 lint findings)",
+    "wireguard_scrub_self_test": "PASS (BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 on main --release and --release --lto=thin self-test plus 10,000 x 1,420 B bench)",
+    "wireguard_pmu_residency": "PASS (100.0000% time_enabled == time_running for instructions:u, cycles:u, branch-misses:u across all 7 targets x 2 workloads via companion perf_event_open probe under taskset -c 2)",
+    "float_url_lint_main_std": "PASS (0 lint findings on unmodified url/blood and temporary parse_bytes/parse_view harness)",
+    "float_url_scrub_all_modes": "PASS (BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 across --read-text, --parse-bytes, --parse-bytes-raw, --parse-view, --chunked; exact stdout parity)",
+    "static_hygiene_blood_benches": "PASS (0 unsafe code, 0 @intrinsic(\"rt_...\"), 0 dbg(, 0 TODO/FIXME)",
+    "avx512_zmm_blood_binaries": "PASS (0 %zmm across all 4 WireGuard Blood binaries, blood 0.0.12 compiler, and wg-c-openssl wrapper; 0 %zmm across preserved float-url/temporal-mini Blood binaries; 485 %zmm in wg-go [0 in crypto/chacha/poly, all in runtime/GC]; 73,175 %zmm in libcrypto.so.3 runtime dispatch)",
+    "temporal_mini_stdcrc_blood_test_main_std": "PASS (8/8 passed, 0 failed, 0 refused)",
+    "temporal_mini_stdcrc_scrub_conformance": "PASS (8/8 passed, 0 failed, BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1)",
+    "all_bbench_stdout_blake3_parity": true
+  },
+  "benchmarks": {
+    "wireguard": {
+      "verdict": "pass_4626_stitched_beats_openssl_ties_go_on_1420",
+      "commit": "64f52b283ff0396162fe22dd97ba7295676cae64",
+      "summary": "PR #4626 (stitched ChaCha20-Poly1305 with 8x8 SIMD transpose and folded block 0) plus PR #4503 (alwaysinline Poly1305 cc_poly_mac/cc_poly_reduce5), PR #4495, and PR #4402 push zero-unsafe WireGuard (0 %zmm) past OpenSSL (including AVX-512) and to statistical parity with Go x/crypto fused AVX2 asm on 100k x 1,420 B (284 MB SI): blood-main-std-rel reaches 149.35 ms (1,901.6 MB/s SI) and 1.93B instructions:u (541.46M cycles:u, IPC 3.571) vs blood-0.0.12-rel at 382.96 ms (741.6 MB/s SI) and 5.37B instructions:u (2.56x faster wall median, 2.56x paired 95% CI [2.46..2.64], Welch p < 0.001; -64.00% / 2.78x fewer instructions:u; -61.49% cycles:u). With --lto=thin, blood-main-std-thin reaches 148.20 ms (1,916.4 MB/s SI) and 1.88B instructions:u (2.63x faster wall median vs 0.0.12-thin at 390.25 ms, -65.10% / 2.87x fewer instructions:u; paired 2.59x [2.28..2.66] vs 0.0.12-rel flagged bimodal by bbench from 1 slow VM-jitter outlier, Welch p < 0.001). Compared with prior 1b55ba15 origin/main --release (290.59 ms, 3.20B instructions:u), 1,420 B is 1.95x faster wall median (-48.61%) and cuts -1.27B instructions:u (-39.59%, 1.66x fewer). Against rivals on 1,420 B, blood-main-std-rel is 1.46x faster wall median than OpenSSL AVX2-only (218.37 ms, 2.29B insns:u, -15.64% fewer insns:u), 1.30x faster than OpenSSL default with AVX-512 (194.15 ms, 1.37B insns:u, 696.68M cycles:u), and within 2.61% (0.97x ratio) of Go x/crypto fused AVX2 asm (145.55 ms, 1.79B insns:u, 501.29M cycles:u; 1.82% for --lto=thin; bbench Welch p = 0.65 rel / 1.00 thin). On the 1,536 B control (307.2 MB SI), blood-main-std-rel drops to 180.54 ms (1,701.6 MB/s SI) and 2.38B instructions:u (1.63x faster wall median and -36.85% insns:u vs 0.0.12-rel at 294.02 ms / 3.77B; 1.59x faster and -26.88% insns:u vs 1b55ba15 at 287.64 ms / 3.25B), beating OpenSSL AVX2-only (195.61 ms, 1.08x) while trailing OpenSSL AVX-512 (169.39 ms, 0.94x) and Go x/crypto (145.39 ms, 0.81x) because folding block 0 into batch 0 leaves a 448 + 512 + 512 + 64 B remainder (64 < 193 B SIMD tail threshold, taking 1 scalar tail block).",
+      "disclosures": {
+        "units": "Throughput total_aead_mb_s uses SI MB/s (1,000,000 bytes/s) computed as total_authenticated_bytes / (median_ms * 1000), matching prior receipts (284,000,000 B for 100k x 1,420 B; 307,200,000 B for 100k x 1,536 B). Peak RSS is binary MiB (1,048,576 bytes).",
+        "isa_and_avx512": "All Blood binaries target x86-64-v3 with overflow checks enabled and 0 %zmm instructions. wg-c-openssl is compiled with -O3 -march=x86-64-v3 (0 %zmm in wrapper), but dynamically linked libcrypto.so.3 contains 73,175 %zmm instructions and runs AVX-512 by default via runtime CPUID dispatch; c-openssl-avx2 clears AVX-512 via OPENSSL_ia32cap=:~0x00005842d0230000 while retaining AVX2 (invoked through /usr/bin/env under bbench --no-shell). wg-go (GOAMD64=v3) contains 485 %zmm instructions, 0 of which are in crypto/chacha/poly packages (all in Go runtime preemption and GC scan).",
+        "pinning_and_load": "bbench 0.1.0 lacks a --pin flag, so both runs were pinned to CPU core 2 with `taskset -c 2` and cross-agent epoch locked (`--lock`). `--max-load 0.5` was attempted first and exited 2 on both runs (1-minute load 0.55 before 1,420 B and 0.70 before 1,536 B, both caused by our own immediately preceding builds/runs on an otherwise idle 8-vCPU host that started at 0.00 load), falling back to `--max-load 2.0`.",
+        "pmu_residency": "bbench 0.1.0 collects 3 user-space events (instructions:u, cycles:u, branch-misses:u) without exporting time_enabled/time_running in bbench.v1 JSON; a companion perf_event_open probe under taskset -c 2 confirmed time_enabled == time_running (100.0000% residency) across all 7 targets for both 1,420 B and 1,536 B.",
+        "size_1536_boundary": "After folding the 64-byte Poly1305 one-time-key block 0 into the first 8-block (512 B) SIMD batch, batch 0 carries 448 B of payload. 1,420 B splits as 448 + 512 + 460 (tail 460 >= 193 B, 3 SIMD batches, 0 scalar blocks), whereas 1,536 B splits as 448 + 512 + 512 + 64 (tail 64 < 193 B, 3 SIMD batches plus 1 scalar block in cc_aead_tail_scalar and a 576 B final cc_poly_feed), explaining why 1,536 B retires 2.38B instructions vs 1.93B on 1,420 B.",
+        "compiler_only_pr_4442": "PR #4442 (perf(llvm): share wide mul across paired mul_hi and wrapping_mul) modifies compiler/llvm/ only and is inactive under the blood 0.0.12 compiler binary.",
+        "jitter": "Periodic VM jitter produced 1-2 slow outlier rounds (CV 1.6-15.7% on 1,420 B, 1.2-10.2% on 1,536 B), causing bbench to flag 1,420 B blood-main-std-thin and go-xcrypto paired comparisons vs baseline as inconclusive (Bimodal) despite Welch p < 0.001; user-space instructions:u is deterministic (10-run spread 165-927 instructions across 1.88B-5.38B on Blood)."
+      },
+      "workload_1420": {
+        "description": "1 Noise_IKpsk2 handshake + 100,000 Type 4 encrypt+decrypt packets of 1,420 B (284 MB SI total authenticated payload)",
+        "meta": {
+          "warmup": 3,
+          "runs": 10,
+          "order": "ABBA",
+          "locked": true,
+          "pinned_core": 2,
+          "pin_method": "taskset -c 2",
+          "requested_max_load": 0.5,
+          "max_load": 2,
+          "host_load_1m": 0.55,
+          "host_load_1m_exact": 0.54931640625,
+          "host_load_after_1m": 0.7,
+          "parity_checked": true,
+          "parity_ok": true,
+          "stdout_bytes": 73,
+          "stdout_blake3": "88c55400cdc9916041f9fa7a871f69f3679f12755fa8d2f9becaaaddfd60ae92",
+          "pmu_residency_pct": 100,
+          "blood_insns_spread_10runs": {
+            "blood-0.0.12-rel": 734,
+            "blood-0.0.12-thin": 927,
+            "blood-main-std-rel": 328,
+            "blood-main-std-thin": 293
+          }
+        },
+        "expected_blake3_matches_bench_toml": true,
+        "key_comparisons": {
+          "main_rel_vs_012_rel": {
+            "wall_median_ms": {
+              "before": 382.958,
+              "after": 149.349,
+              "ratio_before_over_after": 2.5642,
+              "pct_change": -61
+            },
+            "instructions_u": {
+              "before": 5370274890,
+              "after": 1933550744,
+              "ratio_before_over_after": 2.7774,
+              "pct_change": -64
+            },
+            "cycles_u": {
+              "before": 1406151974,
+              "after": 541459781,
+              "ratio_before_over_after": 2.597,
+              "pct_change": -61.49
+            },
+            "peak_rss_mib": {
+              "before": 1.78,
+              "after": 1.84,
+              "ratio_before_over_after": 0.9674,
+              "pct_change": 3.37
+            },
+            "minor_faults": {
+              "before": 72,
+              "after": 73,
+              "ratio_before_over_after": 0.9863,
+              "pct_change": 1.39
+            },
+            "sys_median_ms": {
+              "before": 1,
+              "after": 0.5,
+              "ratio_before_over_after": 2,
+              "pct_change": -50
+            }
+          },
+          "main_thin_vs_012_thin": {
+            "wall_median_ms": {
+              "before": 390.251,
+              "after": 148.196,
+              "ratio_before_over_after": 2.6333,
+              "pct_change": -62.03
+            },
+            "instructions_u": {
+              "before": 5383824550,
+              "after": 1878946840,
+              "ratio_before_over_after": 2.8653,
+              "pct_change": -65.1
+            },
+            "cycles_u": {
+              "before": 1430310907,
+              "after": 540373032,
+              "ratio_before_over_after": 2.6469,
+              "pct_change": -62.22
+            },
+            "peak_rss_mib": {
+              "before": 1.78,
+              "after": 1.84,
+              "ratio_before_over_after": 0.9674,
+              "pct_change": 3.37
+            },
+            "minor_faults": {
+              "before": 70,
+              "after": 71,
+              "ratio_before_over_after": 0.9859,
+              "pct_change": 1.43
+            },
+            "sys_median_ms": {
+              "before": 1,
+              "after": 1,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            }
+          },
+          "main_rel_vs_prior_1b55ba15_rel": {
+            "wall_median_ms": {
+              "before": 290.593,
+              "after": 149.349,
+              "ratio_before_over_after": 1.9457,
+              "pct_change": -48.61
+            },
+            "instructions_u": {
+              "before": 3200781202,
+              "after": 1933550744,
+              "ratio_before_over_after": 1.6554,
+              "pct_change": -39.59
+            },
+            "cycles_u": {
+              "before": 1033889338,
+              "after": 541459781,
+              "ratio_before_over_after": 1.9094,
+              "pct_change": -47.63
+            },
+            "peak_rss_mib": {
+              "before": 1.83,
+              "after": 1.84,
+              "ratio_before_over_after": 0.9946,
+              "pct_change": 0.55
+            },
+            "minor_faults": {
+              "before": 74,
+              "after": 73,
+              "ratio_before_over_after": 1.0137,
+              "pct_change": -1.35
+            },
+            "sys_median_ms": {
+              "before": 1,
+              "after": 0.5,
+              "ratio_before_over_after": 2,
+              "pct_change": -50
+            }
+          },
+          "main_rel_vs_prior_754fa62_rel": {
+            "wall_median_ms": {
+              "before": 457.892,
+              "after": 149.349,
+              "ratio_before_over_after": 3.0659,
+              "pct_change": -67.38
+            },
+            "instructions_u": {
+              "before": 6274933025,
+              "after": 1933550744,
+              "ratio_before_over_after": 3.2453,
+              "pct_change": -69.19
+            },
+            "cycles_u": {
+              "before": 1646587533,
+              "after": 541459781,
+              "ratio_before_over_after": 3.041,
+              "pct_change": -67.12
+            },
+            "peak_rss_mib": {
+              "before": 1.76,
+              "after": 1.84,
+              "ratio_before_over_after": 0.9565,
+              "pct_change": 4.55
+            },
+            "minor_faults": {
+              "before": 71,
+              "after": 73,
+              "ratio_before_over_after": 0.9726,
+              "pct_change": 2.82
+            },
+            "sys_median_ms": {
+              "before": 0,
+              "after": 0.5,
+              "ratio_before_over_after": 0,
+              "pct_change": null
+            }
+          },
+          "main_rel_vs_c_openssl": {
+            "wall_median_ms": {
+              "before": 194.154,
+              "after": 149.349,
+              "ratio_before_over_after": 1.3,
+              "pct_change": -23.08
+            },
+            "instructions_u": {
+              "before": 1368588126,
+              "after": 1933550744,
+              "ratio_before_over_after": 0.7078,
+              "pct_change": 41.28
+            },
+            "cycles_u": {
+              "before": 696680514,
+              "after": 541459781,
+              "ratio_before_over_after": 1.2867,
+              "pct_change": -22.28
+            },
+            "peak_rss_mib": {
+              "before": 5.64,
+              "after": 1.84,
+              "ratio_before_over_after": 3.0652,
+              "pct_change": -67.38
+            },
+            "minor_faults": {
+              "before": 297,
+              "after": 73,
+              "ratio_before_over_after": 4.0685,
+              "pct_change": -75.42
+            },
+            "sys_median_ms": {
+              "before": 1.49,
+              "after": 0.5,
+              "ratio_before_over_after": 2.98,
+              "pct_change": -66.44
+            }
+          },
+          "main_rel_vs_c_openssl_avx2": {
+            "wall_median_ms": {
+              "before": 218.368,
+              "after": 149.349,
+              "ratio_before_over_after": 1.4621,
+              "pct_change": -31.61
+            },
+            "instructions_u": {
+              "before": 2291951225,
+              "after": 1933550744,
+              "ratio_before_over_after": 1.1854,
+              "pct_change": -15.64
+            },
+            "cycles_u": {
+              "before": 785880633,
+              "after": 541459781,
+              "ratio_before_over_after": 1.4514,
+              "pct_change": -31.1
+            },
+            "peak_rss_mib": {
+              "before": 5.64,
+              "after": 1.84,
+              "ratio_before_over_after": 3.0652,
+              "pct_change": -67.38
+            },
+            "minor_faults": {
+              "before": 355,
+              "after": 73,
+              "ratio_before_over_after": 4.863,
+              "pct_change": -79.44
+            },
+            "sys_median_ms": {
+              "before": 1,
+              "after": 0.5,
+              "ratio_before_over_after": 2,
+              "pct_change": -50
+            }
+          },
+          "main_rel_vs_go_xcrypto": {
+            "wall_median_ms": {
+              "before": 145.549,
+              "after": 149.349,
+              "ratio_before_over_after": 0.9746,
+              "pct_change": 2.61
+            },
+            "instructions_u": {
+              "before": 1786358727,
+              "after": 1933550744,
+              "ratio_before_over_after": 0.9239,
+              "pct_change": 8.24
+            },
+            "cycles_u": {
+              "before": 501286966,
+              "after": 541459781,
+              "ratio_before_over_after": 0.9258,
+              "pct_change": 8.01
+            },
+            "peak_rss_mib": {
+              "before": 2.36,
+              "after": 1.84,
+              "ratio_before_over_after": 1.2826,
+              "pct_change": -22.03
+            },
+            "minor_faults": {
+              "before": 219,
+              "after": 73,
+              "ratio_before_over_after": 3,
+              "pct_change": -66.67
+            },
+            "sys_median_ms": {
+              "before": 7.52,
+              "after": 0.5,
+              "ratio_before_over_after": 15.04,
+              "pct_change": -93.35
+            }
+          }
+        },
+        "results": [
+          {
+            "name": "blood-0.0.12-rel",
+            "is_baseline": true,
+            "median_ms": 382.958,
+            "mad_ms": 7.377,
+            "ci95_low_ms": 376.365,
+            "ci95_high_ms": 397.278,
+            "mean_ms": 387.787,
+            "cv_pct": 3.32,
+            "min_ms": 375.434,
+            "max_ms": 413.313,
+            "user_median_ms": 382.18,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.78,
+            "minor_faults_median": 72,
+            "major_faults_median": 0,
+            "instructions_u": 5370274890,
+            "cycles_u": 1406151974,
+            "branch_misses_u": 21162,
+            "ipc": 3.819,
+            "stripped_bytes": 272248,
+            "text_bytes": 239690,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "BASELINE",
+            "vs_baseline_paired": null,
+            "welch_p": null,
+            "total_aead_mb_s": 741.6
+          },
+          {
+            "name": "blood-0.0.12-thin",
+            "is_baseline": false,
+            "median_ms": 390.251,
+            "mad_ms": 5.376,
+            "ci95_low_ms": 383.061,
+            "ci95_high_ms": 394.392,
+            "mean_ms": 388.84,
+            "cv_pct": 1.64,
+            "min_ms": 378.872,
+            "max_ms": 397.055,
+            "user_median_ms": 389,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.78,
+            "minor_faults_median": 70,
+            "major_faults_median": 0,
+            "instructions_u": 5383824550,
+            "cycles_u": 1430310907,
+            "branch_misses_u": 25443,
+            "ipc": 3.764,
+            "stripped_bytes": 283584,
+            "text_bytes": 253378,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 0.9932,
+              "ci95_low": 0.9711,
+              "ci95_high": 1.0167,
+              "reason": "OverlappingCi"
+            },
+            "welch_p": 0.8202,
+            "total_aead_mb_s": 727.7
+          },
+          {
+            "name": "blood-main-std-rel",
+            "is_baseline": false,
+            "median_ms": 149.349,
+            "mad_ms": 1.737,
+            "ci95_low_ms": 147.69,
+            "ci95_high_ms": 157.562,
+            "mean_ms": 153.35,
+            "cv_pct": 6.47,
+            "min_ms": 146.078,
+            "max_ms": 176.827,
+            "user_median_ms": 148.18,
+            "sys_median_ms": 0.5,
+            "peak_rss_mib": 1.84,
+            "minor_faults_median": 73,
+            "major_faults_median": 0,
+            "instructions_u": 1933550744,
+            "cycles_u": 541459781,
+            "branch_misses_u": 13488,
+            "ipc": 3.571,
+            "stripped_bytes": 341448,
+            "text_bytes": 302202,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 2.5624,
+              "ci95_low": 2.4627,
+              "ci95_high": 2.6394
+            },
+            "welch_p": 3.834e-19,
+            "total_aead_mb_s": 1901.6
+          },
+          {
+            "name": "blood-main-std-thin",
+            "is_baseline": false,
+            "median_ms": 148.196,
+            "mad_ms": 3.552,
+            "ci95_low_ms": 145.24,
+            "ci95_high_ms": 166.75,
+            "mean_ms": 157.33,
+            "cv_pct": 11.7,
+            "min_ms": 143.852,
+            "max_ms": 196.519,
+            "user_median_ms": 146.5,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.84,
+            "minor_faults_median": 71,
+            "major_faults_median": 0,
+            "instructions_u": 1878946840,
+            "cycles_u": 540373032,
+            "branch_misses_u": 12073,
+            "ipc": 3.477,
+            "stripped_bytes": 349416,
+            "text_bytes": 314130,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 2.5924,
+              "ci95_low": 2.2791,
+              "ci95_high": 2.6588,
+              "reason": "Bimodal"
+            },
+            "welch_p": 4.249e-16,
+            "total_aead_mb_s": 1916.4
+          },
+          {
+            "name": "c-openssl",
+            "is_baseline": false,
+            "median_ms": 194.154,
+            "mad_ms": 5.687,
+            "ci95_low_ms": 188.623,
+            "ci95_high_ms": 227.591,
+            "mean_ms": 204.387,
+            "cv_pct": 9.51,
+            "min_ms": 188.319,
+            "max_ms": 236.685,
+            "user_median_ms": 192.39,
+            "sys_median_ms": 1.49,
+            "peak_rss_mib": 5.64,
+            "minor_faults_median": 297,
+            "major_faults_median": 0,
+            "instructions_u": 1368588126,
+            "cycles_u": 696680514,
+            "branch_misses_u": 51874,
+            "ipc": 1.964,
+            "stripped_bytes": 27202,
+            "text_bytes": 9586,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libcrypto.so.3",
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.9952,
+              "ci95_low": 1.7986,
+              "ci95_high": 2.0259
+            },
+            "welch_p": 5.476e-14,
+            "total_aead_mb_s": 1462.8
+          },
+          {
+            "name": "c-openssl-avx2",
+            "is_baseline": false,
+            "median_ms": 218.368,
+            "mad_ms": 7.166,
+            "ci95_low_ms": 212.365,
+            "ci95_high_ms": 262.487,
+            "mean_ms": 237.763,
+            "cv_pct": 13.93,
+            "min_ms": 210.891,
+            "max_ms": 304.958,
+            "user_median_ms": 216.61,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 5.64,
+            "minor_faults_median": 355,
+            "major_faults_median": 0,
+            "instructions_u": 2291951225,
+            "cycles_u": 785880633,
+            "branch_misses_u": 55489,
+            "ipc": 2.916,
+            "stripped_bytes": 27202,
+            "text_bytes": 9586,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libcrypto.so.3",
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.7639,
+              "ci95_low": 1.4478,
+              "ci95_high": 1.8124
+            },
+            "welch_p": 2.029e-8,
+            "total_aead_mb_s": 1300.6
+          },
+          {
+            "name": "go-xcrypto",
+            "is_baseline": false,
+            "median_ms": 145.549,
+            "mad_ms": 10.033,
+            "ci95_low_ms": 136.091,
+            "ci95_high_ms": 190.014,
+            "mean_ms": 157.325,
+            "cv_pct": 15.7,
+            "min_ms": 135.308,
+            "max_ms": 192.964,
+            "user_median_ms": 139.31,
+            "sys_median_ms": 7.52,
+            "peak_rss_mib": 2.36,
+            "minor_faults_median": 219,
+            "major_faults_median": 0,
+            "instructions_u": 1786358727,
+            "cycles_u": 501286966,
+            "branch_misses_u": 16545,
+            "ipc": 3.564,
+            "stripped_bytes": 2027812,
+            "text_bytes": 840337,
+            "linkage": "static",
+            "needed_libs": [],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 2.6351,
+              "ci95_low": 2.0838,
+              "ci95_high": 2.8381,
+              "reason": "Bimodal"
+            },
+            "welch_p": 5.397e-13,
+            "total_aead_mb_s": 1951.2
+          }
+        ]
+      },
+      "workload_1536_control": {
+        "description": "1 Noise_IKpsk2 handshake + 100,000 Type 4 encrypt+decrypt packets of 1,536 B (307.2 MB SI total authenticated payload, exact 512 B multiple)",
+        "meta": {
+          "warmup": 3,
+          "runs": 10,
+          "order": "ABBA",
+          "locked": true,
+          "pinned_core": 2,
+          "pin_method": "taskset -c 2",
+          "requested_max_load": 0.5,
+          "max_load": 2,
+          "host_load_1m": 0.7,
+          "host_load_1m_exact": 0.70361328125,
+          "host_load_after_1m": 0.81,
+          "parity_checked": true,
+          "parity_ok": true,
+          "stdout_bytes": 73,
+          "stdout_blake3": "207f4fd335191bed9caf8faf0d866c2c4231a20e7b1815bb4b7553c8706aea4d",
+          "pmu_residency_pct": 100,
+          "blood_insns_spread_10runs": {
+            "blood-0.0.12-rel": 165,
+            "blood-0.0.12-thin": 302,
+            "blood-main-std-rel": 238,
+            "blood-main-std-thin": 617
+          }
+        },
+        "key_comparisons": {
+          "main_rel_vs_012_rel": {
+            "wall_median_ms": {
+              "before": 294.023,
+              "after": 180.541,
+              "ratio_before_over_after": 1.6286,
+              "pct_change": -38.6
+            },
+            "instructions_u": {
+              "before": 3766274571,
+              "after": 2378550735,
+              "ratio_before_over_after": 1.5834,
+              "pct_change": -36.85
+            },
+            "cycles_u": {
+              "before": 1076244065,
+              "after": 655755180,
+              "ratio_before_over_after": 1.6412,
+              "pct_change": -39.07
+            },
+            "peak_rss_mib": {
+              "before": 1.77,
+              "after": 1.84,
+              "ratio_before_over_after": 0.962,
+              "pct_change": 3.95
+            },
+            "minor_faults": {
+              "before": 72,
+              "after": 73,
+              "ratio_before_over_after": 0.9863,
+              "pct_change": 1.39
+            },
+            "sys_median_ms": {
+              "before": 0.95,
+              "after": 0,
+              "ratio_before_over_after": 0,
+              "pct_change": -100
+            }
+          },
+          "main_thin_vs_012_thin": {
+            "wall_median_ms": {
+              "before": 294.124,
+              "after": 181.09,
+              "ratio_before_over_after": 1.6242,
+              "pct_change": -38.43
+            },
+            "instructions_u": {
+              "before": 3686624209,
+              "after": 2336546856,
+              "ratio_before_over_after": 1.5778,
+              "pct_change": -36.62
+            },
+            "cycles_u": {
+              "before": 1073949129,
+              "after": 656995845,
+              "ratio_before_over_after": 1.6346,
+              "pct_change": -38.82
+            },
+            "peak_rss_mib": {
+              "before": 1.78,
+              "after": 1.84,
+              "ratio_before_over_after": 0.9674,
+              "pct_change": 3.37
+            },
+            "minor_faults": {
+              "before": 70,
+              "after": 71,
+              "ratio_before_over_after": 0.9859,
+              "pct_change": 1.43
+            },
+            "sys_median_ms": {
+              "before": 1,
+              "after": 1,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            }
+          },
+          "main_rel_vs_prior_1b55ba15_rel": {
+            "wall_median_ms": {
+              "before": 287.642,
+              "after": 180.541,
+              "ratio_before_over_after": 1.5932,
+              "pct_change": -37.23
+            },
+            "instructions_u": {
+              "before": 3252781176,
+              "after": 2378550735,
+              "ratio_before_over_after": 1.3675,
+              "pct_change": -26.88
+            },
+            "cycles_u": {
+              "before": 1046025762,
+              "after": 655755180,
+              "ratio_before_over_after": 1.5951,
+              "pct_change": -37.31
+            },
+            "peak_rss_mib": {
+              "before": 1.82,
+              "after": 1.84,
+              "ratio_before_over_after": 0.9891,
+              "pct_change": 1.1
+            },
+            "minor_faults": {
+              "before": 73,
+              "after": 73,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "sys_median_ms": {
+              "before": 0.99,
+              "after": 0,
+              "ratio_before_over_after": 0,
+              "pct_change": -100
+            }
+          },
+          "main_rel_vs_prior_754fa62_rel": {
+            "wall_median_ms": {
+              "before": 483.34,
+              "after": 180.541,
+              "ratio_before_over_after": 2.6772,
+              "pct_change": -62.65
+            },
+            "instructions_u": {
+              "before": 6588932970,
+              "after": 2378550735,
+              "ratio_before_over_after": 2.7701,
+              "pct_change": -63.9
+            },
+            "cycles_u": {
+              "before": 1734642434,
+              "after": 655755180,
+              "ratio_before_over_after": 2.6453,
+              "pct_change": -62.2
+            },
+            "peak_rss_mib": {
+              "before": 1.76,
+              "after": 1.84,
+              "ratio_before_over_after": 0.9565,
+              "pct_change": 4.55
+            },
+            "minor_faults": {
+              "before": 71,
+              "after": 73,
+              "ratio_before_over_after": 0.9726,
+              "pct_change": 2.82
+            },
+            "sys_median_ms": {
+              "before": 0,
+              "after": 0,
+              "ratio_before_over_after": 0,
+              "pct_change": null
+            }
+          },
+          "main_rel_vs_c_openssl": {
+            "wall_median_ms": {
+              "before": 169.387,
+              "after": 180.541,
+              "ratio_before_over_after": 0.9382,
+              "pct_change": 6.58
+            },
+            "instructions_u": {
+              "before": 1258987942,
+              "after": 2378550735,
+              "ratio_before_over_after": 0.5293,
+              "pct_change": 88.93
+            },
+            "cycles_u": {
+              "before": 613124974,
+              "after": 655755180,
+              "ratio_before_over_after": 0.935,
+              "pct_change": 6.95
+            },
+            "peak_rss_mib": {
+              "before": 5.65,
+              "after": 1.84,
+              "ratio_before_over_after": 3.0707,
+              "pct_change": -67.43
+            },
+            "minor_faults": {
+              "before": 297,
+              "after": 73,
+              "ratio_before_over_after": 4.0685,
+              "pct_change": -75.42
+            },
+            "sys_median_ms": {
+              "before": 2,
+              "after": 0,
+              "ratio_before_over_after": 0,
+              "pct_change": -100
+            }
+          },
+          "main_rel_vs_c_openssl_avx2": {
+            "wall_median_ms": {
+              "before": 195.615,
+              "after": 180.541,
+              "ratio_before_over_after": 1.0835,
+              "pct_change": -7.71
+            },
+            "instructions_u": {
+              "before": 2170351061,
+              "after": 2378550735,
+              "ratio_before_over_after": 0.9125,
+              "pct_change": 9.59
+            },
+            "cycles_u": {
+              "before": 707538334,
+              "after": 655755180,
+              "ratio_before_over_after": 1.079,
+              "pct_change": -7.32
+            },
+            "peak_rss_mib": {
+              "before": 5.65,
+              "after": 1.84,
+              "ratio_before_over_after": 3.0707,
+              "pct_change": -67.43
+            },
+            "minor_faults": {
+              "before": 356,
+              "after": 73,
+              "ratio_before_over_after": 4.8767,
+              "pct_change": -79.49
+            },
+            "sys_median_ms": {
+              "before": 2,
+              "after": 0,
+              "ratio_before_over_after": 0,
+              "pct_change": -100
+            }
+          },
+          "main_rel_vs_go_xcrypto": {
+            "wall_median_ms": {
+              "before": 145.393,
+              "after": 180.541,
+              "ratio_before_over_after": 0.8053,
+              "pct_change": 24.17
+            },
+            "instructions_u": {
+              "before": 1892663119,
+              "after": 2378550735,
+              "ratio_before_over_after": 0.7957,
+              "pct_change": 25.67
+            },
+            "cycles_u": {
+              "before": 503606025,
+              "after": 655755180,
+              "ratio_before_over_after": 0.768,
+              "pct_change": 30.21
+            },
+            "peak_rss_mib": {
+              "before": 2.42,
+              "after": 1.84,
+              "ratio_before_over_after": 1.3152,
+              "pct_change": -23.97
+            },
+            "minor_faults": {
+              "before": 220,
+              "after": 73,
+              "ratio_before_over_after": 3.0137,
+              "pct_change": -66.82
+            },
+            "sys_median_ms": {
+              "before": 5.5,
+              "after": 0,
+              "ratio_before_over_after": 0,
+              "pct_change": -100
+            }
+          }
+        },
+        "results": [
+          {
+            "name": "blood-0.0.12-rel",
+            "is_baseline": true,
+            "median_ms": 294.023,
+            "mad_ms": 3.324,
+            "ci95_low_ms": 290.695,
+            "ci95_high_ms": 297.343,
+            "mean_ms": 294.093,
+            "cv_pct": 1.16,
+            "min_ms": 289.002,
+            "max_ms": 299.2,
+            "user_median_ms": 293.2,
+            "sys_median_ms": 0.95,
+            "peak_rss_mib": 1.77,
+            "minor_faults_median": 72,
+            "major_faults_median": 0,
+            "instructions_u": 3766274571,
+            "cycles_u": 1076244065,
+            "branch_misses_u": 21898,
+            "ipc": 3.499,
+            "stripped_bytes": 272248,
+            "text_bytes": 239690,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "BASELINE",
+            "vs_baseline_paired": null,
+            "welch_p": null,
+            "total_aead_mb_s": 1044.8
+          },
+          {
+            "name": "blood-0.0.12-thin",
+            "is_baseline": false,
+            "median_ms": 294.124,
+            "mad_ms": 7.013,
+            "ci95_low_ms": 287.372,
+            "ci95_high_ms": 305.755,
+            "mean_ms": 298.642,
+            "cv_pct": 4.69,
+            "min_ms": 286.924,
+            "max_ms": 331,
+            "user_median_ms": 292.95,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.78,
+            "minor_faults_median": 70,
+            "major_faults_median": 0,
+            "instructions_u": 3686624209,
+            "cycles_u": 1073949129,
+            "branch_misses_u": 20017,
+            "ipc": 3.433,
+            "stripped_bytes": 283584,
+            "text_bytes": 253378,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 0.994,
+              "ci95_low": 0.9613,
+              "ci95_high": 1.0193,
+              "reason": "OverlappingCi"
+            },
+            "welch_p": 0.3415,
+            "total_aead_mb_s": 1044.5
+          },
+          {
+            "name": "blood-main-std-rel",
+            "is_baseline": false,
+            "median_ms": 180.541,
+            "mad_ms": 2.916,
+            "ci95_low_ms": 177.967,
+            "ci95_high_ms": 184.918,
+            "mean_ms": 186.694,
+            "cv_pct": 10.23,
+            "min_ms": 176.83,
+            "max_ms": 240.215,
+            "user_median_ms": 180.27,
+            "sys_median_ms": 0,
+            "peak_rss_mib": 1.84,
+            "minor_faults_median": 73,
+            "major_faults_median": 0,
+            "instructions_u": 2378550735,
+            "cycles_u": 655755180,
+            "branch_misses_u": 20955,
+            "ipc": 3.627,
+            "stripped_bytes": 341448,
+            "text_bytes": 302202,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.6368,
+              "ci95_low": 1.5783,
+              "ci95_high": 1.6505
+            },
+            "welch_p": 1.365e-8,
+            "total_aead_mb_s": 1701.6
+          },
+          {
+            "name": "blood-main-std-thin",
+            "is_baseline": false,
+            "median_ms": 181.09,
+            "mad_ms": 2.359,
+            "ci95_low_ms": 178.439,
+            "ci95_high_ms": 195.546,
+            "mean_ms": 187.231,
+            "cv_pct": 8.53,
+            "min_ms": 175.972,
+            "max_ms": 224.477,
+            "user_median_ms": 180.15,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.84,
+            "minor_faults_median": 71,
+            "major_faults_median": 0,
+            "instructions_u": 2336546856,
+            "cycles_u": 656995845,
+            "branch_misses_u": 24807,
+            "ipc": 3.556,
+            "stripped_bytes": 349416,
+            "text_bytes": 314130,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.6249,
+              "ci95_low": 1.527,
+              "ci95_high": 1.6492
+            },
+            "welch_p": 2.007e-9,
+            "total_aead_mb_s": 1696.4
+          },
+          {
+            "name": "c-openssl",
+            "is_baseline": false,
+            "median_ms": 169.387,
+            "mad_ms": 2.543,
+            "ci95_low_ms": 166.313,
+            "ci95_high_ms": 175.427,
+            "mean_ms": 170.57,
+            "cv_pct": 3.34,
+            "min_ms": 164.29,
+            "max_ms": 180.733,
+            "user_median_ms": 167.07,
+            "sys_median_ms": 2,
+            "peak_rss_mib": 5.65,
+            "minor_faults_median": 297,
+            "major_faults_median": 0,
+            "instructions_u": 1258987942,
+            "cycles_u": 613124974,
+            "branch_misses_u": 67873,
+            "ipc": 2.053,
+            "stripped_bytes": 27202,
+            "text_bytes": 9586,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libcrypto.so.3",
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.7399,
+              "ci95_low": 1.6715,
+              "ci95_high": 1.7782
+            },
+            "welch_p": 7.208e-19,
+            "total_aead_mb_s": 1813.6
+          },
+          {
+            "name": "c-openssl-avx2",
+            "is_baseline": false,
+            "median_ms": 195.615,
+            "mad_ms": 1.65,
+            "ci95_low_ms": 194.147,
+            "ci95_high_ms": 211.726,
+            "mean_ms": 202.608,
+            "cv_pct": 7.76,
+            "min_ms": 191.392,
+            "max_ms": 236.918,
+            "user_median_ms": 193.89,
+            "sys_median_ms": 2,
+            "peak_rss_mib": 5.65,
+            "minor_faults_median": 356,
+            "major_faults_median": 0,
+            "instructions_u": 2170351061,
+            "cycles_u": 707538334,
+            "branch_misses_u": 71385,
+            "ipc": 3.067,
+            "stripped_bytes": 27202,
+            "text_bytes": 9586,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libcrypto.so.3",
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.5008,
+              "ci95_low": 1.3904,
+              "ci95_high": 1.5172
+            },
+            "welch_p": 7.472e-9,
+            "total_aead_mb_s": 1570.4
+          },
+          {
+            "name": "go-xcrypto",
+            "is_baseline": false,
+            "median_ms": 145.393,
+            "mad_ms": 1.897,
+            "ci95_low_ms": 142.253,
+            "ci95_high_ms": 146.532,
+            "mean_ms": 144.578,
+            "cv_pct": 1.69,
+            "min_ms": 140.856,
+            "max_ms": 147.725,
+            "user_median_ms": 138.56,
+            "sys_median_ms": 5.5,
+            "peak_rss_mib": 2.42,
+            "minor_faults_median": 220,
+            "major_faults_median": 0,
+            "instructions_u": 1892663119,
+            "cycles_u": 503606025,
+            "branch_misses_u": 19079,
+            "ipc": 3.758,
+            "stripped_bytes": 2027812,
+            "text_bytes": 840337,
+            "linkage": "static",
+            "needed_libs": [],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 2.028,
+              "ci95_low": 2.0092,
+              "ci95_high": 2.0615
+            },
+            "welch_p": 5.013e-25,
+            "total_aead_mb_s": 2112.9
+          }
+        ]
+      },
+      "prior_run_1b55ba15_summary": {
+        "commit": "1b55ba15598f150d4b298201a75ffd817f825a9c",
+        "verdict": "pass_4495_and_4402_end_to_end_win",
+        "workload_1420_main_rel": {
+          "median_ms": 290.593,
+          "instructions_u": 3200781202,
+          "cycles_u": 1033889338,
+          "total_aead_mb_s": 977.3
+        },
+        "workload_1420_main_thin": {
+          "median_ms": 293.246,
+          "instructions_u": 3200130541,
+          "cycles_u": 1070090252,
+          "total_aead_mb_s": 968.5
+        },
+        "workload_1536_main_rel": {
+          "median_ms": 287.642,
+          "instructions_u": 3252781176,
+          "cycles_u": 1046025762,
+          "total_aead_mb_s": 1068
+        },
+        "workload_1536_main_thin": {
+          "median_ms": 294.723,
+          "instructions_u": 3262930674,
+          "cycles_u": 1074446815,
+          "total_aead_mb_s": 1042.3
+        }
+      },
+      "prior_run_754fa62_summary": {
+        "commit": "754fa62bba6da45293522abd391b1572632bc1a4",
+        "verdict": "net_regression_from_4375_masking_4402_win",
+        "workload_1420_main_rel": {
+          "median_ms": 457.892,
+          "instructions_u": 6274933025,
+          "cycles_u": 1646587533,
+          "total_aead_mb_s": 620.2
+        },
+        "workload_1536_main_rel": {
+          "median_ms": 483.34,
+          "instructions_u": 6588932970,
+          "cycles_u": 1734642434,
+          "total_aead_mb_s": 635.6
+        },
+        "bisect_only_4402_no_4375_1420_rel": {
+          "median_ms": 286.008,
+          "instructions_u": 3568131617,
+          "cycles_u": 1048164604
+        },
+        "bisect_only_4402_no_4375_1536_rel": {
+          "median_ms": 301.499,
+          "instructions_u": 3653731755,
+          "cycles_u": 1103079185
+        }
+      }
+    },
+    "float_url": {
+      "verdict": "pass_4428_zero_copy_and_4466_parse_view_verified",
+      "summary": "Verified PR #4428 (zero-copy Fs.read_text) and PR #4466 (std.url.parse_bytes, std.url.parse_view, and `from {}` on parse) on 500,000 URLs (35.2 MB, 1-pass, exact BLAKE3 stdout parity across all 12 variants). Against blood-0.0.12 Fs.read_text + std.url.parse (95.37 ms rel / 98.38 ms thin, 68.68 MiB RSS, 17,267 minor faults, 562.19M / 544.43M instructions:u): (1) Fs.read_text + std.url.parse cuts RSS to 35.06 MiB (-48.95%), minor faults to 8,668 (-49.80%), sys time from 40.94 to 25.81 ms, and wall to 75.72 ms rel / 72.02 ms thin (559.98M / 529.05M instructions:u); (2) Fs.read_text + std.url.parse_bytes (still returning an owned std.url.Url) runs 76.99 ms rel / 71.16 ms thin (567.55M / 522.48M instructions:u), and pairing parse_bytes with Fs.read_into (skipping Fs.read_text's upfront UTF-8 scan) improves it slightly to 74.89 ms rel / 70.47 ms thin (565.63M / 520.56M instructions:u, -1.93M instructions:u); (3) Fs.read_text + std.url.parse_view (zero-alloc borrowed UrlView) slashes user CPU time by more than half to 25.81 ms rel / 23.78 ms thin (now below ~24.3 ms kernel sys time), cutting instructions:u to 300.31M rel (-46.58%, 1.87x fewer) / 269.69M thin (-50.46% vs 0.0.12 thin, 2.02x fewer; 2.08x fewer vs 0.0.12 rel) and end-to-end wall to 50.72 ms rel / 50.70 ms thin (2.01x faster paired vs 0.0.12 rel, p < 0.001).",
+      "workload": {
+        "description": "500,000 URLs (35,218,282 bytes, sha256 e75f02c8add30c15ad7a7b167ecd0060b51d4292f0e14092915a2a2e94004bf6), read once and parsed with std.url.parse, std.url.parse_bytes, or std.url.parse_view (exact WHATWG length checksum parity)",
+        "meta": {
+          "warmup": 3,
+          "runs": 15,
+          "order": "ABBA",
+          "locked": true,
+          "max_load": 2,
+          "host_load_1m": 0.81,
+          "parity_checked": true,
+          "parity_ok": true,
+          "stdout_bytes": 83,
+          "stdout_blake3": "5c8b16884196cac3354988cbbd350f20cab592e9d9146cbc2513ae13e0118830"
+        },
+        "expected_blake3_matches_bench_toml": true,
+        "key_comparisons": {
+          "parse_read_text_main_rel_vs_012_rel": {
+            "wall_median_ms": {
+              "before": 95.369,
+              "after": 75.717,
+              "ratio_before_over_after": 1.2595,
+              "pct_change": -20.61
+            },
+            "user_median_ms": {
+              "before": 53.77,
+              "after": 51.2,
+              "ratio_before_over_after": 1.0502,
+              "pct_change": -4.78
+            },
+            "sys_median_ms": {
+              "before": 40.94,
+              "after": 25.81,
+              "ratio_before_over_after": 1.5862,
+              "pct_change": -36.96
+            },
+            "peak_rss_mib": {
+              "before": 68.68,
+              "after": 35.06,
+              "ratio_before_over_after": 1.9589,
+              "pct_change": -48.95
+            },
+            "minor_faults": {
+              "before": 17267,
+              "after": 8668,
+              "ratio_before_over_after": 1.992,
+              "pct_change": -49.8
+            },
+            "instructions_u": {
+              "before": 562192904,
+              "after": 559977545,
+              "ratio_before_over_after": 1.004,
+              "pct_change": -0.39
+            },
+            "cycles_u": {
+              "before": 210180878,
+              "after": 182048275,
+              "ratio_before_over_after": 1.1545,
+              "pct_change": -13.38
+            }
+          },
+          "parse_read_text_main_thin_vs_012_thin": {
+            "wall_median_ms": {
+              "before": 98.378,
+              "after": 72.022,
+              "ratio_before_over_after": 1.3659,
+              "pct_change": -26.79
+            },
+            "user_median_ms": {
+              "before": 52.13,
+              "after": 47.23,
+              "ratio_before_over_after": 1.1037,
+              "pct_change": -9.4
+            },
+            "sys_median_ms": {
+              "before": 42.9,
+              "after": 24.98,
+              "ratio_before_over_after": 1.7174,
+              "pct_change": -41.77
+            },
+            "peak_rss_mib": {
+              "before": 68.66,
+              "after": 35.05,
+              "ratio_before_over_after": 1.9589,
+              "pct_change": -48.95
+            },
+            "minor_faults": {
+              "before": 17267,
+              "after": 8667,
+              "ratio_before_over_after": 1.9923,
+              "pct_change": -49.81
+            },
+            "instructions_u": {
+              "before": 544431174,
+              "after": 529054173,
+              "ratio_before_over_after": 1.0291,
+              "pct_change": -2.82
+            },
+            "cycles_u": {
+              "before": 206763858,
+              "after": 174391082,
+              "ratio_before_over_after": 1.1856,
+              "pct_change": -15.66
+            }
+          },
+          "parse_bytes_read_text_main_rel_vs_012_rel": {
+            "wall_median_ms": {
+              "before": 95.369,
+              "after": 76.986,
+              "ratio_before_over_after": 1.2388,
+              "pct_change": -19.28
+            },
+            "user_median_ms": {
+              "before": 53.77,
+              "after": 52.46,
+              "ratio_before_over_after": 1.025,
+              "pct_change": -2.44
+            },
+            "sys_median_ms": {
+              "before": 40.94,
+              "after": 24.25,
+              "ratio_before_over_after": 1.6882,
+              "pct_change": -40.77
+            },
+            "peak_rss_mib": {
+              "before": 68.68,
+              "after": 35.06,
+              "ratio_before_over_after": 1.9589,
+              "pct_change": -48.95
+            },
+            "minor_faults": {
+              "before": 17267,
+              "after": 8668,
+              "ratio_before_over_after": 1.992,
+              "pct_change": -49.8
+            },
+            "instructions_u": {
+              "before": 562192904,
+              "after": 567553761,
+              "ratio_before_over_after": 0.9906,
+              "pct_change": 0.95
+            },
+            "cycles_u": {
+              "before": 210180878,
+              "after": 190098046,
+              "ratio_before_over_after": 1.1056,
+              "pct_change": -9.56
+            }
+          },
+          "parse_bytes_read_text_main_thin_vs_012_thin": {
+            "wall_median_ms": {
+              "before": 98.378,
+              "after": 71.159,
+              "ratio_before_over_after": 1.3825,
+              "pct_change": -27.67
+            },
+            "user_median_ms": {
+              "before": 52.13,
+              "after": 46.88,
+              "ratio_before_over_after": 1.112,
+              "pct_change": -10.07
+            },
+            "sys_median_ms": {
+              "before": 42.9,
+              "after": 24.74,
+              "ratio_before_over_after": 1.734,
+              "pct_change": -42.33
+            },
+            "peak_rss_mib": {
+              "before": 68.66,
+              "after": 35.05,
+              "ratio_before_over_after": 1.9589,
+              "pct_change": -48.95
+            },
+            "minor_faults": {
+              "before": 17267,
+              "after": 8667,
+              "ratio_before_over_after": 1.9923,
+              "pct_change": -49.81
+            },
+            "instructions_u": {
+              "before": 544431174,
+              "after": 522481818,
+              "ratio_before_over_after": 1.042,
+              "pct_change": -4.03
+            },
+            "cycles_u": {
+              "before": 206763858,
+              "after": 172004733,
+              "ratio_before_over_after": 1.2021,
+              "pct_change": -16.81
+            }
+          },
+          "parse_bytes_read_into_main_thin_vs_012_thin": {
+            "wall_median_ms": {
+              "before": 98.378,
+              "after": 70.471,
+              "ratio_before_over_after": 1.396,
+              "pct_change": -28.37
+            },
+            "user_median_ms": {
+              "before": 52.13,
+              "after": 45.55,
+              "ratio_before_over_after": 1.1445,
+              "pct_change": -12.62
+            },
+            "sys_median_ms": {
+              "before": 42.9,
+              "after": 24.71,
+              "ratio_before_over_after": 1.7361,
+              "pct_change": -42.4
+            },
+            "peak_rss_mib": {
+              "before": 68.66,
+              "after": 35.05,
+              "ratio_before_over_after": 1.9589,
+              "pct_change": -48.95
+            },
+            "minor_faults": {
+              "before": 17267,
+              "after": 8667,
+              "ratio_before_over_after": 1.9923,
+              "pct_change": -49.81
+            },
+            "instructions_u": {
+              "before": 544431174,
+              "after": 520555601,
+              "ratio_before_over_after": 1.0459,
+              "pct_change": -4.39
+            },
+            "cycles_u": {
+              "before": 206763858,
+              "after": 167203804,
+              "ratio_before_over_after": 1.2366,
+              "pct_change": -19.13
+            }
+          },
+          "parse_bytes_read_into_vs_read_text_main_thin": {
+            "wall_median_ms": {
+              "before": 71.159,
+              "after": 70.471,
+              "ratio_before_over_after": 1.0098,
+              "pct_change": -0.97
+            },
+            "user_median_ms": {
+              "before": 46.88,
+              "after": 45.55,
+              "ratio_before_over_after": 1.0292,
+              "pct_change": -2.84
+            },
+            "sys_median_ms": {
+              "before": 24.74,
+              "after": 24.71,
+              "ratio_before_over_after": 1.0012,
+              "pct_change": -0.12
+            },
+            "peak_rss_mib": {
+              "before": 35.05,
+              "after": 35.05,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "minor_faults": {
+              "before": 8667,
+              "after": 8667,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "instructions_u": {
+              "before": 522481818,
+              "after": 520555601,
+              "ratio_before_over_after": 1.0037,
+              "pct_change": -0.37
+            },
+            "cycles_u": {
+              "before": 172004733,
+              "after": 167203804,
+              "ratio_before_over_after": 1.0287,
+              "pct_change": -2.79
+            }
+          },
+          "parse_view_read_text_main_rel_vs_012_rel": {
+            "wall_median_ms": {
+              "before": 95.369,
+              "after": 50.723,
+              "ratio_before_over_after": 1.8802,
+              "pct_change": -46.81
+            },
+            "user_median_ms": {
+              "before": 53.77,
+              "after": 25.81,
+              "ratio_before_over_after": 2.0833,
+              "pct_change": -52
+            },
+            "sys_median_ms": {
+              "before": 40.94,
+              "after": 24.99,
+              "ratio_before_over_after": 1.6383,
+              "pct_change": -38.96
+            },
+            "peak_rss_mib": {
+              "before": 68.68,
+              "after": 35.06,
+              "ratio_before_over_after": 1.9589,
+              "pct_change": -48.95
+            },
+            "minor_faults": {
+              "before": 17267,
+              "after": 8666,
+              "ratio_before_over_after": 1.9925,
+              "pct_change": -49.81
+            },
+            "instructions_u": {
+              "before": 562192904,
+              "after": 300305821,
+              "ratio_before_over_after": 1.8721,
+              "pct_change": -46.58
+            },
+            "cycles_u": {
+              "before": 210180878,
+              "after": 94035904,
+              "ratio_before_over_after": 2.2351,
+              "pct_change": -55.26
+            }
+          },
+          "parse_view_read_text_main_thin_vs_012_thin": {
+            "wall_median_ms": {
+              "before": 98.378,
+              "after": 50.703,
+              "ratio_before_over_after": 1.9403,
+              "pct_change": -48.46
+            },
+            "user_median_ms": {
+              "before": 52.13,
+              "after": 23.78,
+              "ratio_before_over_after": 2.1922,
+              "pct_change": -54.38
+            },
+            "sys_median_ms": {
+              "before": 42.9,
+              "after": 24.25,
+              "ratio_before_over_after": 1.7691,
+              "pct_change": -43.47
+            },
+            "peak_rss_mib": {
+              "before": 68.66,
+              "after": 35.05,
+              "ratio_before_over_after": 1.9589,
+              "pct_change": -48.95
+            },
+            "minor_faults": {
+              "before": 17267,
+              "after": 8665,
+              "ratio_before_over_after": 1.9927,
+              "pct_change": -49.82
+            },
+            "instructions_u": {
+              "before": 544431174,
+              "after": 269687935,
+              "ratio_before_over_after": 2.0187,
+              "pct_change": -50.46
+            },
+            "cycles_u": {
+              "before": 206763858,
+              "after": 83045165,
+              "ratio_before_over_after": 2.4898,
+              "pct_change": -59.84
+            }
+          },
+          "parse_view_vs_parse_main_rel": {
+            "wall_median_ms": {
+              "before": 75.717,
+              "after": 50.723,
+              "ratio_before_over_after": 1.4928,
+              "pct_change": -33.01
+            },
+            "user_median_ms": {
+              "before": 51.2,
+              "after": 25.81,
+              "ratio_before_over_after": 1.9837,
+              "pct_change": -49.59
+            },
+            "sys_median_ms": {
+              "before": 25.81,
+              "after": 24.99,
+              "ratio_before_over_after": 1.0328,
+              "pct_change": -3.18
+            },
+            "peak_rss_mib": {
+              "before": 35.06,
+              "after": 35.06,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "minor_faults": {
+              "before": 8668,
+              "after": 8666,
+              "ratio_before_over_after": 1.0002,
+              "pct_change": -0.02
+            },
+            "instructions_u": {
+              "before": 559977545,
+              "after": 300305821,
+              "ratio_before_over_after": 1.8647,
+              "pct_change": -46.37
+            },
+            "cycles_u": {
+              "before": 182048275,
+              "after": 94035904,
+              "ratio_before_over_after": 1.9359,
+              "pct_change": -48.35
+            }
+          },
+          "parse_view_vs_parse_main_thin": {
+            "wall_median_ms": {
+              "before": 72.022,
+              "after": 50.703,
+              "ratio_before_over_after": 1.4205,
+              "pct_change": -29.6
+            },
+            "user_median_ms": {
+              "before": 47.23,
+              "after": 23.78,
+              "ratio_before_over_after": 1.9861,
+              "pct_change": -49.65
+            },
+            "sys_median_ms": {
+              "before": 24.98,
+              "after": 24.25,
+              "ratio_before_over_after": 1.0301,
+              "pct_change": -2.92
+            },
+            "peak_rss_mib": {
+              "before": 35.05,
+              "after": 35.05,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "minor_faults": {
+              "before": 8667,
+              "after": 8665,
+              "ratio_before_over_after": 1.0002,
+              "pct_change": -0.02
+            },
+            "instructions_u": {
+              "before": 529054173,
+              "after": 269687935,
+              "ratio_before_over_after": 1.9617,
+              "pct_change": -49.02
+            },
+            "cycles_u": {
+              "before": 174391082,
+              "after": 83045165,
+              "ratio_before_over_after": 2.1,
+              "pct_change": -52.38
+            }
+          }
+        },
+        "results": [
+          {
+            "name": "blood-0.0.12-parse-read_text-rel",
+            "is_baseline": true,
+            "median_ms": 95.369,
+            "mad_ms": 2.98,
+            "ci95_low_ms": 93.221,
+            "ci95_high_ms": 106.157,
+            "mean_ms": 100.063,
+            "cv_pct": 11.92,
+            "min_ms": 88.901,
+            "max_ms": 126.953,
+            "user_median_ms": 53.77,
+            "sys_median_ms": 40.94,
+            "peak_rss_mib": 68.68,
+            "minor_faults_median": 17267,
+            "major_faults_median": 0,
+            "instructions_u": 562192904,
+            "cycles_u": 210180878,
+            "branch_misses_u": 1788398,
+            "ipc": 2.675,
+            "stripped_bytes": 165984,
+            "text_bytes": 123082,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "BASELINE",
+            "vs_baseline_paired": null,
+            "welch_p": null
+          },
+          {
+            "name": "blood-0.0.12-parse-read_text-thin",
+            "is_baseline": false,
+            "median_ms": 98.378,
+            "mad_ms": 7.331,
+            "ci95_low_ms": 91.38,
+            "ci95_high_ms": 107.372,
+            "mean_ms": 99.397,
+            "cv_pct": 11.02,
+            "min_ms": 86.784,
+            "max_ms": 129.508,
+            "user_median_ms": 52.13,
+            "sys_median_ms": 42.9,
+            "peak_rss_mib": 68.66,
+            "minor_faults_median": 17267,
+            "major_faults_median": 0,
+            "instructions_u": 544431174,
+            "cycles_u": 206763858,
+            "branch_misses_u": 1678344,
+            "ipc": 2.633,
+            "stripped_bytes": 148576,
+            "text_bytes": 109362,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.0019,
+              "ci95_low": 0.9317,
+              "ci95_high": 1.1428,
+              "reason": "Noisy"
+            },
+            "welch_p": 0.8746
+          },
+          {
+            "name": "blood-0.0.12-parse-chunked-rel",
+            "is_baseline": false,
+            "median_ms": 80.996,
+            "mad_ms": 4.863,
+            "ci95_low_ms": 75.675,
+            "ci95_high_ms": 85.672,
+            "mean_ms": 80.654,
+            "cv_pct": 7.61,
+            "min_ms": 71.463,
+            "max_ms": 91.454,
+            "user_median_ms": 56.27,
+            "sys_median_ms": 24.19,
+            "peak_rss_mib": 35.18,
+            "minor_faults_median": 8702,
+            "major_faults_median": 0,
+            "instructions_u": 558793311,
+            "cycles_u": 200599864,
+            "branch_misses_u": 1884098,
+            "ipc": 2.786,
+            "stripped_bytes": 165984,
+            "text_bytes": 123082,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.193,
+              "ci95_low": 1.1743,
+              "ci95_high": 1.3048
+            },
+            "welch_p": 0.00001477
+          },
+          {
+            "name": "blood-0.0.12-parse-chunked-thin",
+            "is_baseline": false,
+            "median_ms": 75.852,
+            "mad_ms": 2.691,
+            "ci95_low_ms": 73.47,
+            "ci95_high_ms": 80.074,
+            "mean_ms": 78.526,
+            "cv_pct": 11.88,
+            "min_ms": 71.466,
+            "max_ms": 102.148,
+            "user_median_ms": 51.03,
+            "sys_median_ms": 24.07,
+            "peak_rss_mib": 35.16,
+            "minor_faults_median": 8701,
+            "major_faults_median": 0,
+            "instructions_u": 541029975,
+            "cycles_u": 182977213,
+            "branch_misses_u": 1789347,
+            "ipc": 2.957,
+            "stripped_bytes": 148576,
+            "text_bytes": 109362,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.2549,
+              "ci95_low": 1.2334,
+              "ci95_high": 1.4664,
+              "reason": "Bimodal"
+            },
+            "welch_p": 0.000008316
+          },
+          {
+            "name": "blood-main-parse-read_text-rel",
+            "is_baseline": false,
+            "median_ms": 75.717,
+            "mad_ms": 3.928,
+            "ci95_low_ms": 72.705,
+            "ci95_high_ms": 90.566,
+            "mean_ms": 81.75,
+            "cv_pct": 13.86,
+            "min_ms": 70.575,
+            "max_ms": 106.068,
+            "user_median_ms": 51.2,
+            "sys_median_ms": 25.81,
+            "peak_rss_mib": 35.06,
+            "minor_faults_median": 8668,
+            "major_faults_median": 0,
+            "instructions_u": 559977545,
+            "cycles_u": 182048275,
+            "branch_misses_u": 1727080,
+            "ipc": 3.076,
+            "stripped_bytes": 175864,
+            "text_bytes": 132442,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.2473,
+              "ci95_low": 1.1186,
+              "ci95_high": 1.3392
+            },
+            "welch_p": 0.0001824
+          },
+          {
+            "name": "blood-main-parse-read_text-thin",
+            "is_baseline": false,
+            "median_ms": 72.022,
+            "mad_ms": 1.673,
+            "ci95_low_ms": 70.539,
+            "ci95_high_ms": 79.179,
+            "mean_ms": 75.194,
+            "cv_pct": 12.27,
+            "min_ms": 65.951,
+            "max_ms": 100.83,
+            "user_median_ms": 47.23,
+            "sys_median_ms": 24.98,
+            "peak_rss_mib": 35.05,
+            "minor_faults_median": 8667,
+            "major_faults_median": 0,
+            "instructions_u": 529054173,
+            "cycles_u": 174391082,
+            "branch_misses_u": 1757392,
+            "ipc": 3.034,
+            "stripped_bytes": 164064,
+            "text_bytes": 123890,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.3228,
+              "ci95_low": 1.2726,
+              "ci95_high": 1.468
+            },
+            "welch_p": 8.59e-7
+          },
+          {
+            "name": "blood-main-parse_bytes-read_text-rel",
+            "is_baseline": false,
+            "median_ms": 76.986,
+            "mad_ms": 3.071,
+            "ci95_low_ms": 74.804,
+            "ci95_high_ms": 99.493,
+            "mean_ms": 82.445,
+            "cv_pct": 14.59,
+            "min_ms": 71.986,
+            "max_ms": 103.863,
+            "user_median_ms": 52.46,
+            "sys_median_ms": 24.25,
+            "peak_rss_mib": 35.06,
+            "minor_faults_median": 8668,
+            "major_faults_median": 0,
+            "instructions_u": 567553761,
+            "cycles_u": 190098046,
+            "branch_misses_u": 1639223,
+            "ipc": 2.986,
+            "stripped_bytes": 175864,
+            "text_bytes": 132442,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.2312,
+              "ci95_low": 1.1994,
+              "ci95_high": 1.3088,
+              "reason": "Bimodal"
+            },
+            "welch_p": 0.00039
+          },
+          {
+            "name": "blood-main-parse_bytes-read_text-thin",
+            "is_baseline": false,
+            "median_ms": 71.159,
+            "mad_ms": 2.471,
+            "ci95_low_ms": 69.796,
+            "ci95_high_ms": 86.325,
+            "mean_ms": 76.505,
+            "cv_pct": 14.84,
+            "min_ms": 67.042,
+            "max_ms": 101.144,
+            "user_median_ms": 46.88,
+            "sys_median_ms": 24.74,
+            "peak_rss_mib": 35.05,
+            "minor_faults_median": 8667,
+            "major_faults_median": 0,
+            "instructions_u": 522481818,
+            "cycles_u": 172004733,
+            "branch_misses_u": 1595113,
+            "ipc": 3.038,
+            "stripped_bytes": 164064,
+            "text_bytes": 123890,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.3362,
+              "ci95_low": 1.2685,
+              "ci95_high": 1.5388,
+              "reason": "Bimodal"
+            },
+            "welch_p": 0.000006395
+          },
+          {
+            "name": "blood-main-parse_bytes-read_into-rel",
+            "is_baseline": false,
+            "median_ms": 74.895,
+            "mad_ms": 4.25,
+            "ci95_low_ms": 71.612,
+            "ci95_high_ms": 79.934,
+            "mean_ms": 77.132,
+            "cv_pct": 14.11,
+            "min_ms": 67.286,
+            "max_ms": 112.739,
+            "user_median_ms": 49.9,
+            "sys_median_ms": 23.96,
+            "peak_rss_mib": 35.06,
+            "minor_faults_median": 8668,
+            "major_faults_median": 0,
+            "instructions_u": 565627514,
+            "cycles_u": 181482055,
+            "branch_misses_u": 1593847,
+            "ipc": 3.117,
+            "stripped_bytes": 175864,
+            "text_bytes": 132442,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.289,
+              "ci95_low": 1.2049,
+              "ci95_high": 1.4181
+            },
+            "welch_p": 0.000007274
+          },
+          {
+            "name": "blood-main-parse_bytes-read_into-thin",
+            "is_baseline": false,
+            "median_ms": 70.471,
+            "mad_ms": 3.219,
+            "ci95_low_ms": 69.026,
+            "ci95_high_ms": 77.902,
+            "mean_ms": 74.265,
+            "cv_pct": 11.55,
+            "min_ms": 65.941,
+            "max_ms": 92.857,
+            "user_median_ms": 45.55,
+            "sys_median_ms": 24.71,
+            "peak_rss_mib": 35.05,
+            "minor_faults_median": 8667,
+            "major_faults_median": 0,
+            "instructions_u": 520555601,
+            "cycles_u": 167203804,
+            "branch_misses_u": 1612304,
+            "ipc": 3.113,
+            "stripped_bytes": 164064,
+            "text_bytes": 123890,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.3621,
+              "ci95_low": 1.2936,
+              "ci95_high": 1.4158
+            },
+            "welch_p": 3.621e-7
+          },
+          {
+            "name": "blood-main-parse_view-read_text-rel",
+            "is_baseline": false,
+            "median_ms": 50.723,
+            "mad_ms": 2.871,
+            "ci95_low_ms": 49.436,
+            "ci95_high_ms": 54.711,
+            "mean_ms": 52.944,
+            "cv_pct": 12.83,
+            "min_ms": 45.939,
+            "max_ms": 67.756,
+            "user_median_ms": 25.81,
+            "sys_median_ms": 24.99,
+            "peak_rss_mib": 35.06,
+            "minor_faults_median": 8666,
+            "major_faults_median": 0,
+            "instructions_u": 300305821,
+            "cycles_u": 94035904,
+            "branch_misses_u": 724253,
+            "ipc": 3.194,
+            "stripped_bytes": 175864,
+            "text_bytes": 132442,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.8673,
+              "ci95_low": 1.76,
+              "ci95_high": 2.0996,
+              "reason": "Bimodal"
+            },
+            "welch_p": 4.669e-12
+          },
+          {
+            "name": "blood-main-parse_view-read_text-thin",
+            "is_baseline": false,
+            "median_ms": 50.703,
+            "mad_ms": 6.51,
+            "ci95_low_ms": 46.028,
+            "ci95_high_ms": 58.784,
+            "mean_ms": 51.922,
+            "cv_pct": 13.76,
+            "min_ms": 43.537,
+            "max_ms": 64.181,
+            "user_median_ms": 23.78,
+            "sys_median_ms": 24.25,
+            "peak_rss_mib": 35.05,
+            "minor_faults_median": 8665,
+            "major_faults_median": 0,
+            "instructions_u": 269687935,
+            "cycles_u": 83045165,
+            "branch_misses_u": 670831,
+            "ipc": 3.247,
+            "stripped_bytes": 164064,
+            "text_bytes": 123890,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 2.0143,
+              "ci95_low": 1.6506,
+              "ci95_high": 2.1844
+            },
+            "welch_p": 2.487e-12
+          }
+        ]
+      },
+      "prior_run_754fa62_summary": {
+        "commit": "754fa62bba6da45293522abd391b1572632bc1a4",
+        "verdict": "pass_zero_copy_verified",
+        "read_text_main_rel": {
+          "median_ms": 75.586,
+          "instructions_u": 558307624,
+          "peak_rss_mib": 35.06
+        },
+        "read_text_main_thin": {
+          "median_ms": 75.025,
+          "instructions_u": 540545920,
+          "peak_rss_mib": 35.04
+        }
+      }
+    },
+    "temporal_mini": {
+      "verdict": "pass_matches_or_beats_custom_sb8",
+      "summary": "PR #4397 fixes the <64 B std.hash.crc32 cliff on seq3-in-mem-50k (50,000 3-step workflows, 400,000 events, 48-62 B frames): unmodified std.hash.crc32 drops from 145.83 ms / 1.12B instructions:u to 47.55 ms / 429.23M instructions:u (3.07x faster wall, 2.61x fewer instructions) on --release, and from 139.42 ms / 1.10B instructions:u to 44.27 ms / 412.13M instructions:u (3.15x faster wall, 2.67x fewer instructions) on --release --lto=thin. Against the custom slicing-by-8 workaround, unmodified std.hash.crc32 matches/slightly beats wall time and cycles (44.27 ms / 156.23M cycles vs 0.0.12 sb8 44.99 ms / 159.14M cycles and main sb8 50.52 ms / 165.50M cycles on thin-LTO), while shrinking the stripped binary by ~7.6-8.5 KiB on main std/ (avoiding duplicate 8 KiB CRC tables). Note: instructions:u is ~2.5-2.7% higher than custom sb8 (412.13M vs 401.38M thin), offset by higher IPC (2.64 vs 2.43) from the 4-byte step and table layout.",
+      "workload_seq3_in_mem_50k": {
+        "description": "50,000 3-step sequential workflows (400,000 events), in-memory BFWAL001 framing + IEEE CRC-32, group-commit batch 250",
+        "tested_in_temp_copy": true,
+        "repo_benches_modified": false,
+        "meta": {
+          "warmup": 3,
+          "runs": 15,
+          "order": "ABBA",
+          "locked": true,
+          "max_load": 2,
+          "host_load_1m": 0.81,
+          "parity_checked": true,
+          "parity_ok": true,
+          "stdout_bytes": 130,
+          "stdout_blake3": "d4e10de256e77a7ecfb187fc36575cf5d39c70f15f19d171167f57a5a8cb4dba"
+        },
+        "expected_blake3_matches_v0012": true,
+        "key_comparisons": {
+          "stdcrc_main_rel_vs_012_rel": {
+            "wall_median_ms": {
+              "before": 145.826,
+              "after": 47.547,
+              "ratio_before_over_after": 3.067,
+              "pct_change": -67.39
+            },
+            "instructions_u": {
+              "before": 1119930488,
+              "after": 429230837,
+              "ratio_before_over_after": 2.6092,
+              "pct_change": -61.67
+            },
+            "cycles_u": {
+              "before": 523694139,
+              "after": 168750711,
+              "ratio_before_over_after": 3.1034,
+              "pct_change": -67.78
+            },
+            "peak_rss_mib": {
+              "before": 1.97,
+              "after": 1.99,
+              "ratio_before_over_after": 0.9899,
+              "pct_change": 1.02
+            },
+            "minor_faults": {
+              "before": 99,
+              "after": 99,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "sys_median_ms": {
+              "before": 1,
+              "after": 1,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            }
+          },
+          "stdcrc_main_thin_vs_012_thin": {
+            "wall_median_ms": {
+              "before": 139.419,
+              "after": 44.266,
+              "ratio_before_over_after": 3.1496,
+              "pct_change": -68.25
+            },
+            "instructions_u": {
+              "before": 1099777750,
+              "after": 412129026,
+              "ratio_before_over_after": 2.6685,
+              "pct_change": -62.53
+            },
+            "cycles_u": {
+              "before": 507256249,
+              "after": 156228714,
+              "ratio_before_over_after": 3.2469,
+              "pct_change": -69.2
+            },
+            "peak_rss_mib": {
+              "before": 1.99,
+              "after": 2.02,
+              "ratio_before_over_after": 0.9851,
+              "pct_change": 1.51
+            },
+            "minor_faults": {
+              "before": 98,
+              "after": 99,
+              "ratio_before_over_after": 0.9899,
+              "pct_change": 1.02
+            },
+            "sys_median_ms": {
+              "before": 1,
+              "after": 0.99,
+              "ratio_before_over_after": 1.0101,
+              "pct_change": -1
+            }
+          },
+          "stdcrc_main_rel_vs_sb8_main_rel": {
+            "wall_median_ms": {
+              "before": 48.404,
+              "after": 47.547,
+              "ratio_before_over_after": 1.018,
+              "pct_change": -1.77
+            },
+            "instructions_u": {
+              "before": 418734336,
+              "after": 429230837,
+              "ratio_before_over_after": 0.9755,
+              "pct_change": 2.51
+            },
+            "cycles_u": {
+              "before": 171890292,
+              "after": 168750711,
+              "ratio_before_over_after": 1.0186,
+              "pct_change": -1.83
+            },
+            "peak_rss_mib": {
+              "before": 2,
+              "after": 1.99,
+              "ratio_before_over_after": 1.005,
+              "pct_change": -0.5
+            },
+            "minor_faults": {
+              "before": 99,
+              "after": 99,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "sys_median_ms": {
+              "before": 0.99,
+              "after": 1,
+              "ratio_before_over_after": 0.99,
+              "pct_change": 1.01
+            }
+          },
+          "stdcrc_main_thin_vs_sb8_main_thin": {
+            "wall_median_ms": {
+              "before": 50.516,
+              "after": 44.266,
+              "ratio_before_over_after": 1.1412,
+              "pct_change": -12.37
+            },
+            "instructions_u": {
+              "before": 401384135,
+              "after": 412129026,
+              "ratio_before_over_after": 0.9739,
+              "pct_change": 2.68
+            },
+            "cycles_u": {
+              "before": 165498367,
+              "after": 156228714,
+              "ratio_before_over_after": 1.0593,
+              "pct_change": -5.6
+            },
+            "peak_rss_mib": {
+              "before": 2.02,
+              "after": 2.02,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "minor_faults": {
+              "before": 99,
+              "after": 99,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            },
+            "sys_median_ms": {
+              "before": 0.99,
+              "after": 0.99,
+              "ratio_before_over_after": 1,
+              "pct_change": 0
+            }
+          },
+          "stdcrc_main_thin_vs_sb8_012_thin": {
+            "wall_median_ms": {
+              "before": 44.986,
+              "after": 44.266,
+              "ratio_before_over_after": 1.0163,
+              "pct_change": -1.6
+            },
+            "instructions_u": {
+              "before": 402254990,
+              "after": 412129026,
+              "ratio_before_over_after": 0.976,
+              "pct_change": 2.45
+            },
+            "cycles_u": {
+              "before": 159143479,
+              "after": 156228714,
+              "ratio_before_over_after": 1.0187,
+              "pct_change": -1.83
+            },
+            "peak_rss_mib": {
+              "before": 2,
+              "after": 2.02,
+              "ratio_before_over_after": 0.9901,
+              "pct_change": 1
+            },
+            "minor_faults": {
+              "before": 97,
+              "after": 99,
+              "ratio_before_over_after": 0.9798,
+              "pct_change": 2.06
+            },
+            "sys_median_ms": {
+              "before": 1,
+              "after": 0.99,
+              "ratio_before_over_after": 1.0101,
+              "pct_change": -1
+            }
+          },
+          "stdcrc_main_thin_vs_go": {
+            "wall_median_ms": {
+              "before": 32.157,
+              "after": 44.266,
+              "ratio_before_over_after": 0.7264,
+              "pct_change": 37.66
+            },
+            "instructions_u": {
+              "before": 332604711,
+              "after": 412129026,
+              "ratio_before_over_after": 0.807,
+              "pct_change": 23.91
+            },
+            "cycles_u": {
+              "before": 97461205,
+              "after": 156228714,
+              "ratio_before_over_after": 0.6238,
+              "pct_change": 60.3
+            },
+            "peak_rss_mib": {
+              "before": 6.34,
+              "after": 2.02,
+              "ratio_before_over_after": 3.1386,
+              "pct_change": -68.14
+            },
+            "minor_faults": {
+              "before": 1406,
+              "after": 99,
+              "ratio_before_over_after": 14.202,
+              "pct_change": -92.96
+            },
+            "sys_median_ms": {
+              "before": 9.01,
+              "after": 0.99,
+              "ratio_before_over_after": 9.101,
+              "pct_change": -89.01
+            }
+          }
+        },
+        "results": [
+          {
+            "name": "blood-0.0.12-sb8-rel",
+            "is_baseline": true,
+            "median_ms": 48.716,
+            "mad_ms": 0.983,
+            "ci95_low_ms": 47.88,
+            "ci95_high_ms": 49.867,
+            "mean_ms": 49.797,
+            "cv_pct": 6.63,
+            "min_ms": 46.79,
+            "max_ms": 58.474,
+            "user_median_ms": 47.1,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.98,
+            "minor_faults_median": 100,
+            "major_faults_median": 0,
+            "instructions_u": 421009191,
+            "cycles_u": 171992602,
+            "branch_misses_u": 71147,
+            "ipc": 2.448,
+            "stripped_bytes": 318656,
+            "text_bytes": 271834,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "BASELINE",
+            "vs_baseline_paired": null,
+            "welch_p": null,
+            "workflows_per_s": 1026363
+          },
+          {
+            "name": "blood-0.0.12-sb8-thin",
+            "is_baseline": false,
+            "median_ms": 44.986,
+            "mad_ms": 0.859,
+            "ci95_low_ms": 44.312,
+            "ci95_high_ms": 45.901,
+            "mean_ms": 45.674,
+            "cv_pct": 5.34,
+            "min_ms": 42.929,
+            "max_ms": 52.692,
+            "user_median_ms": 44.15,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 2,
+            "minor_faults_median": 97,
+            "major_faults_median": 0,
+            "instructions_u": 402254990,
+            "cycles_u": 159143479,
+            "branch_misses_u": 17483,
+            "ipc": 2.528,
+            "stripped_bytes": 332024,
+            "text_bytes": 288322,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "faster",
+              "ratio": 1.0719,
+              "ci95_low": 1.053,
+              "ci95_high": 1.1154
+            },
+            "welch_p": 0.0006332,
+            "workflows_per_s": 1111462
+          },
+          {
+            "name": "blood-0.0.12-stdcrc-rel",
+            "is_baseline": false,
+            "median_ms": 145.826,
+            "mad_ms": 2.538,
+            "ci95_low_ms": 143.919,
+            "ci95_high_ms": 150.398,
+            "mean_ms": 147.217,
+            "cv_pct": 4.31,
+            "min_ms": 140.069,
+            "max_ms": 162.344,
+            "user_median_ms": 144.47,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.97,
+            "minor_faults_median": 99,
+            "major_faults_median": 0,
+            "instructions_u": 1119930488,
+            "cycles_u": 523694139,
+            "branch_misses_u": 163127,
+            "ipc": 2.139,
+            "stripped_bytes": 311744,
+            "text_bytes": 273306,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "slower",
+              "ratio": 0.3383,
+              "ci95_low": 0.3328,
+              "ci95_high": 0.3478
+            },
+            "welch_p": 7.582e-24,
+            "workflows_per_s": 342874
+          },
+          {
+            "name": "blood-0.0.12-stdcrc-thin",
+            "is_baseline": false,
+            "median_ms": 139.419,
+            "mad_ms": 1.88,
+            "ci95_low_ms": 138.132,
+            "ci95_high_ms": 147.624,
+            "mean_ms": 142.229,
+            "cv_pct": 3.87,
+            "min_ms": 137.266,
+            "max_ms": 152.601,
+            "user_median_ms": 139.12,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.99,
+            "minor_faults_median": 98,
+            "major_faults_median": 0,
+            "instructions_u": 1099777750,
+            "cycles_u": 507256249,
+            "branch_misses_u": 164908,
+            "ipc": 2.168,
+            "stripped_bytes": 328504,
+            "text_bytes": 292930,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "slower",
+              "ratio": 0.347,
+              "ci95_low": 0.3388,
+              "ci95_high": 0.3591
+            },
+            "welch_p": 5.499e-26,
+            "workflows_per_s": 358632
+          },
+          {
+            "name": "blood-main-std-sb8-rel",
+            "is_baseline": false,
+            "median_ms": 48.404,
+            "mad_ms": 1.333,
+            "ci95_low_ms": 47.89,
+            "ci95_high_ms": 52.226,
+            "mean_ms": 50.821,
+            "cv_pct": 10.18,
+            "min_ms": 45.935,
+            "max_ms": 64.278,
+            "user_median_ms": 47.14,
+            "sys_median_ms": 0.99,
+            "peak_rss_mib": 2,
+            "minor_faults_median": 99,
+            "major_faults_median": 0,
+            "instructions_u": 418734336,
+            "cycles_u": 171890292,
+            "branch_misses_u": 68841,
+            "ipc": 2.436,
+            "stripped_bytes": 333680,
+            "text_bytes": 271034,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.0064,
+              "ci95_low": 0.9485,
+              "ci95_high": 1.0594,
+              "reason": "Noisy"
+            },
+            "welch_p": 0.5246,
+            "workflows_per_s": 1032964
+          },
+          {
+            "name": "blood-main-std-sb8-thin",
+            "is_baseline": false,
+            "median_ms": 50.516,
+            "mad_ms": 4.808,
+            "ci95_low_ms": 45.702,
+            "ci95_high_ms": 55.1,
+            "mean_ms": 50.274,
+            "cv_pct": 10.18,
+            "min_ms": 43.766,
+            "max_ms": 56.506,
+            "user_median_ms": 49.44,
+            "sys_median_ms": 0.99,
+            "peak_rss_mib": 2.02,
+            "minor_faults_median": 99,
+            "major_faults_median": 0,
+            "instructions_u": 401384135,
+            "cycles_u": 165498367,
+            "branch_misses_u": 30898,
+            "ipc": 2.425,
+            "stripped_bytes": 354968,
+            "text_bytes": 294818,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.0377,
+              "ci95_low": 0.8838,
+              "ci95_high": 1.0849,
+              "reason": "Bimodal"
+            },
+            "welch_p": 0.7644,
+            "workflows_per_s": 989782
+          },
+          {
+            "name": "blood-main-std-stdcrc-rel",
+            "is_baseline": false,
+            "median_ms": 47.547,
+            "mad_ms": 2.836,
+            "ci95_low_ms": 45.784,
+            "ci95_high_ms": 53.179,
+            "mean_ms": 49.285,
+            "cv_pct": 10.18,
+            "min_ms": 44.423,
+            "max_ms": 59.1,
+            "user_median_ms": 46.72,
+            "sys_median_ms": 1,
+            "peak_rss_mib": 1.99,
+            "minor_faults_median": 99,
+            "major_faults_median": 0,
+            "instructions_u": 429230837,
+            "cycles_u": 168750711,
+            "branch_misses_u": 71975,
+            "ipc": 2.544,
+            "stripped_bytes": 325912,
+            "text_bytes": 271546,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.0423,
+              "ci95_low": 1.002,
+              "ci95_high": 1.0816,
+              "reason": "Noisy"
+            },
+            "welch_p": 0.744,
+            "workflows_per_s": 1051593
+          },
+          {
+            "name": "blood-main-std-stdcrc-thin",
+            "is_baseline": false,
+            "median_ms": 44.266,
+            "mad_ms": 2.22,
+            "ci95_low_ms": 43.119,
+            "ci95_high_ms": 50.401,
+            "mean_ms": 47.21,
+            "cv_pct": 16.8,
+            "min_ms": 41.022,
+            "max_ms": 73.327,
+            "user_median_ms": 43.35,
+            "sys_median_ms": 0.99,
+            "peak_rss_mib": 2.02,
+            "minor_faults_median": 99,
+            "major_faults_median": 0,
+            "instructions_u": 412129026,
+            "cycles_u": 156228714,
+            "branch_misses_u": 25604,
+            "ipc": 2.638,
+            "stripped_bytes": 346200,
+            "text_bytes": 294498,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.0959,
+              "ci95_low": 1.0282,
+              "ci95_high": 1.1452,
+              "reason": "Noisy"
+            },
+            "welch_p": 0.2582,
+            "workflows_per_s": 1129526
+          },
+          {
+            "name": "go-1.27",
+            "is_baseline": false,
+            "median_ms": 32.157,
+            "mad_ms": 1.588,
+            "ci95_low_ms": 30.569,
+            "ci95_high_ms": 33.538,
+            "mean_ms": 33.733,
+            "cv_pct": 16.46,
+            "min_ms": 30.115,
+            "max_ms": 51.225,
+            "user_median_ms": 30.03,
+            "sys_median_ms": 9.01,
+            "peak_rss_mib": 6.34,
+            "minor_faults_median": 1406,
+            "major_faults_median": 0,
+            "instructions_u": 332604711,
+            "cycles_u": 97461205,
+            "branch_misses_u": 82548,
+            "ipc": 3.413,
+            "stripped_bytes": 1716519,
+            "text_bytes": 733265,
+            "linkage": "static",
+            "needed_libs": [],
+            "parity_status": "PASS",
+            "vs_baseline_paired": {
+              "verdict": "inconclusive",
+              "ratio": 1.5294,
+              "ci95_low": 1.4452,
+              "ci95_high": 1.5758,
+              "reason": "Bimodal"
+            },
+            "welch_p": 1.673e-9,
+            "workflows_per_s": 1554867
+          }
+        ]
+      },
+      "unchanged_since_commit": "754fa62bba6da45293522abd391b1572632bc1a4",
+      "reverify_note": "Preserved unchanged from the 754fa62 verification pass (PR #4397 was already merged at 754fa62; no std.hash.crc32 edits landed in 754fa62..1b55ba1)."
+    }
+  },
+  "notes": [
+    "Host started idle (0.00 1-minute load on 8 vCPUs); WireGuard --max-load 0.5 exited 2 at 0.55 (1,420 B) and 0.70 (1,536 B) due to our own immediately preceding builds and bbench run, falling back to --max-load 2.0 (load 0.81 after 1,536 B). Both WireGuard runs were pinned to CPU core 2 via `taskset -c 2` because bbench 0.1.0 lacks `--pin`.",
+    "WireGuard (#4626 + #4503 + #4495 + #4402): on 1,420 B, blood-main-std-rel drops to 149.35 ms (1,901.6 MB/s SI) and 1,933,550,744 instructions:u (10-run spread 328), saving -3.44B instructions:u (-64.00%, 2.78x fewer) vs 0.0.12 (5.37B) and -1.27B (-39.59%, 1.66x fewer) vs 1b55ba15 (3.20B). blood-main-std-thin reaches 148.20 ms (1,916.4 MB/s SI) and 1,878,946,840 instructions:u (spread 293). On 1,420 B, Blood beats OpenSSL AVX2-only (218.37 ms, 1.46x rel) and OpenSSL AVX-512 default (194.15 ms, 1.30x rel) and sits within 2.61% (rel) / 1.82% (thin) of Go x/crypto (145.55 ms; Welch p = 0.65 / 1.00).",
+    "WireGuard 1,536 B boundary: with block 0 folded into batch 0 (448 B payload), 1,420 B is 448 + 512 + 460 (3 SIMD batches, 0 scalar blocks), while 1,536 B is 448 + 512 + 512 + 64 (3 SIMD batches + 1 scalar tail block in cc_aead_tail_scalar because 64 < 193 B, plus a 576 B final cc_poly_feed). As a result 1,536 B still improves strongly over 0.0.12 (294.02 -> 180.54 ms, 3.77B -> 2.38B insns:u, -36.85%) and beats OpenSSL AVX2 (195.61 ms, 1.08x), but retires more instructions than 1,420 B (2.38B vs 1.93B).",
+    "WireGuard binary size (bbench ELF stripped_bytes): main-std-rel is 341,448 B (.text 302,202 B) vs 272,248 B (.text 239,690 B) on 0.0.12 (+69,200 B) and 329,504 B on 1b55ba15 (+11,944 B); main-std-thin is 349,416 B (.text 314,130 B) vs 283,584 B on 0.0.12 (+65,832 B) and 335,880 B on 1b55ba15 (+13,536 B).",
+    "PMU residency: bbench 0.1.0 opens 3 user-space hardware counters (instructions:u, cycles:u, branch-misses:u) without emitting time_enabled/time_running in bbench.v1 JSON. A companion perf_event_open probe (with exclude_kernel=1, exclude_hv=1, inherit=1, enable_on_exec=1, PERF_FORMAT_TOTAL_TIME_ENABLED|RUNNING) under `taskset -c 2` verified time_enabled == time_running (100.0000% residency) for all 7 targets across both 1,420 B and 1,536 B.",
+    "PR #4442 (perf(llvm): share wide mul across paired mul_hi and wrapping_mul) modifies compiler/llvm/ only, so it is not active when compiling with the blood 0.0.12 binary against sealed origin/main std/; expect an additional Poly1305/X25519 win once a compiler snapshot containing #4442 is built.",
+    "OpenSSL AVX2-only control (c-openssl-avx2) uses OPENSSL_ia32cap=:~0x00005842d0230000 invoked via /usr/bin/env under bbench --no-shell, adding ~58-59 minor faults (355 vs 297 on 1,420 B; 356 vs 297 on 1,536 B) relative to direct exec.",
+    "Preserved sibling suites: benchmarks.float_url is preserved verbatim from the 1b55ba15 verification pass and benchmarks.temporal_mini is preserved verbatim from the 754fa62 verification pass (only wireguard was re-measured at 64f52b28).",
+    "float-url (#4466) semantics: std.url.parse_view returns a zero-allocation borrowed UrlView whose scheme and host are preserved as written (not lowercased); the temporary harness uses std.text.eq_ignore_ascii_case(u.scheme, \"http\"/\"https\") for default-port detection so output matches WHATWG parity byte-for-byte. std.url.parse_bytes still constructs an owned std.url.Url (so owned-string allocation dominates), saving ~1.93M instructions:u when paired with Fs.read_into (skipping Fs.read_text's upfront UTF-8 pass) and gaining slightly under --lto=thin (520.56M vs 529.05M).",
+    "float-url temp harness: all 5 modes were compiled into a single temporary binary outside the repo and verified with 0 lint findings and BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1. No files under benches/ were edited and no git commit was created."
+  ]
+}

@@ -1,0 +1,1200 @@
+{
+  "schema": 1,
+  "suite": "blood-test",
+  "status": "error",
+  "timestamp": "2026-12-21T16:32:55Z",
+  "host": {
+    "os": "Linux",
+    "arch": "x86_64",
+    "cpus": 8,
+    "clock": "perl_mono",
+    "locale": "C.UTF-8"
+  },
+  "blood": {
+    "path": "blood",
+    "version": "blood 0.0.17 (#e0a1eb2f, store vintage #b1c459d8)",
+    "std_store": "bundled std-store/",
+    "env_mode": "clean-default"
+  },
+  "policy": {
+    "timed_self_profile": false,
+    "go_cold_prewarms_stdlib": true,
+    "cargo_build_jobs": null,
+    "timeout_enforced": true,
+    "std_store_source": "explicit",
+    "staging_git_archive": true,
+    "corpus_commit": "2e8cd6bb41ad"
+  },
+  "profile": "default",
+  "runs": 3,
+  "parity": {
+    "ok": true,
+    "mismatches": 0,
+    "failures": []
+  },
+  "errors": [
+    {
+      "case": "bsed-cold",
+      "error": "run 1 exited 1: error: pkg/regex/package.blood: dependency 'verify' is not a workspace member; add it to workspace.blood or specify a source (.Blood, .Git, .Path) "
+    },
+    {
+      "case": "bsed-warm",
+      "error": "prime load exited 1: error: pkg/regex/package.blood: dependency 'verify' is not a workspace member; add it to workspace.blood or specify a source (.Blood, .Git, .Path) "
+    },
+    {
+      "case": "bsed-edit-1",
+      "error": "prime load exited 1: error: pkg/regex/package.blood: dependency 'verify' is not a workspace member; add it to workspace.blood or specify a source (.Blood, .Git, .Path) "
+    }
+  ],
+  "rivals": [
+    {
+      "name": "cargo",
+      "available": true,
+      "version": "cargo 1.100.1 (3acc79c0c 2026-11-05)"
+    },
+    {
+      "name": "go",
+      "available": true,
+      "version": "go version go1.27.4 linux/amd64"
+    },
+    {
+      "name": "zig",
+      "available": false,
+      "reason": "absent"
+    },
+    {
+      "name": "bun",
+      "available": false,
+      "reason": "absent"
+    }
+  ],
+  "rows": [
+    {
+      "name": "toml-cold-noload",
+      "tool": "blood",
+      "package": "pkg/toml",
+      "kind": "cold-noload",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 5834.692,
+      "min_ms": 5081.34,
+      "max_ms": 6178.083,
+      "peak_rss_mib": 417.7,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 1497.294,
+        "emit": 299.569,
+        "link": 73.891,
+        "test_run": 2319.326,
+        "select": 29.744,
+        "dispatch": 121.41
+      },
+      "counts": {
+        "passed": 118,
+        "executed": 118,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        5834.692,
+        6178.083,
+        5081.34
+      ]
+    },
+    {
+      "name": "toml-cold-load",
+      "tool": "blood",
+      "package": "pkg/toml",
+      "kind": "cold-load",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 4303.53,
+      "min_ms": 4172.047,
+      "max_ms": 4350.431,
+      "peak_rss_mib": 307.2,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 715.734,
+        "emit": 250.545,
+        "link": 87.247,
+        "test_run": 2403.401,
+        "select": 59.993,
+        "dispatch": 101.365
+      },
+      "counts": {
+        "passed": 118,
+        "executed": 118,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        4350.431,
+        4303.53,
+        4172.047
+      ]
+    },
+    {
+      "name": "toml-warm",
+      "tool": "blood",
+      "package": "pkg/toml",
+      "kind": "warm-load",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 12.152,
+      "min_ms": 10.287,
+      "max_ms": 13.667,
+      "peak_rss_mib": 19.5,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 118,
+        "executed": 0,
+        "cached": 118,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        13.667,
+        12.152,
+        10.287
+      ]
+    },
+    {
+      "name": "toml-edit-1",
+      "tool": "blood",
+      "package": "pkg/toml",
+      "kind": "edit-1",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 313.353,
+      "min_ms": 309.871,
+      "max_ms": 407.374,
+      "peak_rss_mib": 156.6,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 52.39,
+        "emit": 40.297,
+        "link": 35.516,
+        "test_run": 3.532,
+        "select": 52.042,
+        "dispatch": 35.036
+      },
+      "counts": {
+        "passed": 1,
+        "executed": 1,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        407.374,
+        313.353,
+        309.871
+      ]
+    },
+    {
+      "name": "toml-edit-ws",
+      "tool": "blood",
+      "package": "pkg/toml",
+      "kind": "edit-ws",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 112.072,
+      "min_ms": 109.785,
+      "max_ms": 115.888,
+      "peak_rss_mib": 58.8,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 0.573,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": 39.635,
+        "dispatch": 6.256
+      },
+      "counts": {
+        "passed": 1,
+        "executed": 0,
+        "cached": 1,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        115.888,
+        112.072,
+        109.785
+      ]
+    },
+    {
+      "name": "bwc-cold-noload",
+      "tool": "blood",
+      "package": "apps/bwc",
+      "kind": "cold-noload",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 3958.535,
+      "min_ms": 3895.968,
+      "max_ms": 3991.684,
+      "peak_rss_mib": 542.2,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 1755.861,
+        "emit": 383.199,
+        "link": 75.623,
+        "test_run": 123.283,
+        "select": 24.602,
+        "dispatch": 144.434
+      },
+      "counts": {
+        "passed": 93,
+        "executed": 93,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        3958.535,
+        3895.968,
+        3991.684
+      ]
+    },
+    {
+      "name": "bwc-warm-noload",
+      "tool": "blood",
+      "package": "apps/bwc",
+      "kind": "warm-noload",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 937.149,
+      "min_ms": 850.852,
+      "max_ms": 1040.343,
+      "peak_rss_mib": 307.4,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 0.713,
+        "emit": 109.614,
+        "link": 43.235,
+        "test_run": 67.474,
+        "select": 44.724,
+        "dispatch": 378.964
+      },
+      "counts": {
+        "passed": 93,
+        "executed": 23,
+        "cached": 70,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        937.149,
+        1040.343,
+        850.852
+      ]
+    },
+    {
+      "name": "bwc-cold-load",
+      "tool": "blood",
+      "package": "apps/bwc",
+      "kind": "cold-load",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 3368.405,
+      "min_ms": 3320.586,
+      "max_ms": 3425.35,
+      "peak_rss_mib": 442.3,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 1552.987,
+        "emit": 438.406,
+        "link": 88.996,
+        "test_run": 178.139,
+        "select": 46.912,
+        "dispatch": 146.105
+      },
+      "counts": {
+        "passed": 93,
+        "executed": 93,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        3425.35,
+        3320.586,
+        3368.405
+      ]
+    },
+    {
+      "name": "bwc-warm-load",
+      "tool": "blood",
+      "package": "apps/bwc",
+      "kind": "warm-load",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 890.154,
+      "min_ms": 883.121,
+      "max_ms": 1118.271,
+      "peak_rss_mib": 307.6,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 0.708,
+        "emit": 99.619,
+        "link": 53.779,
+        "test_run": 91.242,
+        "select": 51.236,
+        "dispatch": 437.036
+      },
+      "counts": {
+        "passed": 93,
+        "executed": 23,
+        "cached": 70,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        883.121,
+        1118.271,
+        890.154
+      ]
+    },
+    {
+      "name": "bwc-edit-1",
+      "tool": "blood",
+      "package": "apps/bwc",
+      "kind": "edit-1",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 317.265,
+      "min_ms": 305.609,
+      "max_ms": 339.985,
+      "peak_rss_mib": 156.2,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 46.101,
+        "emit": 34.385,
+        "link": 67.138,
+        "test_run": 7.104,
+        "select": 41.874,
+        "dispatch": 31.571
+      },
+      "counts": {
+        "passed": 1,
+        "executed": 1,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        317.265,
+        339.985,
+        305.609
+      ]
+    },
+    {
+      "name": "bsed-cold",
+      "tool": "blood",
+      "package": "apps/bsed+pkg/regex",
+      "kind": "cold-load",
+      "status": "error",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "run 1 exited 1: error: pkg/regex/package.blood: dependency 'verify' is not a workspace member; add it to workspace.blood or specify a source (.Blood, .Git, .Path) "
+    },
+    {
+      "name": "bsed-warm",
+      "tool": "blood",
+      "package": "apps/bsed+pkg/regex",
+      "kind": "warm-load",
+      "status": "error",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "prime load exited 1: error: pkg/regex/package.blood: dependency 'verify' is not a workspace member; add it to workspace.blood or specify a source (.Blood, .Git, .Path) "
+    },
+    {
+      "name": "bsed-edit-1",
+      "tool": "blood",
+      "package": "apps/bsed+pkg/regex",
+      "kind": "edit-1",
+      "status": "error",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "prime load exited 1: error: pkg/regex/package.blood: dependency 'verify' is not a workspace member; add it to workspace.blood or specify a source (.Blood, .Git, .Path) "
+    },
+    {
+      "name": "rival-50-cold-blood",
+      "tool": "blood",
+      "package": "synthetic-51",
+      "kind": "rival-cold",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 831.677,
+      "min_ms": 805.467,
+      "max_ms": 846.79,
+      "peak_rss_mib": 206.2,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 75.564,
+        "emit": 56.995,
+        "link": 79.58,
+        "test_run": 18.174,
+        "select": 24.234,
+        "dispatch": 36.316
+      },
+      "counts": {
+        "passed": 51,
+        "executed": 51,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        846.79,
+        805.467,
+        831.677
+      ]
+    },
+    {
+      "name": "rival-50-warm-blood",
+      "tool": "blood",
+      "package": "synthetic-51",
+      "kind": "rival-warm",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 11.082,
+      "min_ms": 10.03,
+      "max_ms": 11.229,
+      "peak_rss_mib": 19.2,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 51,
+        "executed": 0,
+        "cached": 51,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        11.229,
+        10.03,
+        11.082
+      ]
+    },
+    {
+      "name": "rival-50-edit-blood",
+      "tool": "blood",
+      "package": "synthetic-51",
+      "kind": "rival-edit",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 543.31,
+      "min_ms": 541.527,
+      "max_ms": 757.287,
+      "peak_rss_mib": 194.5,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 602.178,
+        "emit": 54.083,
+        "link": 40.504,
+        "test_run": 3.37,
+        "select": 82.353,
+        "dispatch": 15.652
+      },
+      "counts": {
+        "passed": 1,
+        "executed": 1,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        541.527,
+        543.31,
+        757.287
+      ]
+    },
+    {
+      "name": "rival-50-warm-postload-blood",
+      "tool": "blood",
+      "package": "synthetic-51",
+      "kind": "rival-warm",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 9.941,
+      "min_ms": 9.548,
+      "max_ms": 11.117,
+      "peak_rss_mib": 19.3,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 51,
+        "executed": 0,
+        "cached": 51,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        9.548,
+        11.117,
+        9.941
+      ]
+    },
+    {
+      "name": "rival-50-edit-postload-blood",
+      "tool": "blood",
+      "package": "synthetic-51",
+      "kind": "rival-edit",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 313.455,
+      "min_ms": 295.972,
+      "max_ms": 321.762,
+      "peak_rss_mib": 154.2,
+      "profile_status": "ok",
+      "phases_ms": {
+        "check": 41.405,
+        "emit": 35.541,
+        "link": 34.374,
+        "test_run": 4.391,
+        "select": 37.066,
+        "dispatch": 26.444
+      },
+      "counts": {
+        "passed": 1,
+        "executed": 1,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        313.455,
+        321.762,
+        295.972
+      ]
+    },
+    {
+      "name": "rival-50-cold-cargo",
+      "tool": "cargo",
+      "package": "synthetic-51",
+      "kind": "rival-cold",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 291.023,
+      "min_ms": 247.462,
+      "max_ms": 303.293,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 51,
+        "executed": 51,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        303.293,
+        291.023,
+        247.462
+      ]
+    },
+    {
+      "name": "rival-50-warm-cargo",
+      "tool": "cargo",
+      "package": "synthetic-51",
+      "kind": "rival-warm",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 34.182,
+      "min_ms": 32.906,
+      "max_ms": 34.681,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 51,
+        "executed": 51,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        32.906,
+        34.182,
+        34.681
+      ]
+    },
+    {
+      "name": "rival-50-edit-cargo",
+      "tool": "cargo",
+      "package": "synthetic-51",
+      "kind": "rival-edit",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 192.014,
+      "min_ms": 138.614,
+      "max_ms": 195.359,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 1,
+        "executed": 1,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        138.614,
+        195.359,
+        192.014
+      ]
+    },
+    {
+      "name": "rival-50-cold-go",
+      "tool": "go",
+      "package": "synthetic-51",
+      "kind": "rival-cold",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 1867.153,
+      "min_ms": 1250.627,
+      "max_ms": 2480.703,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 51,
+        "executed": 51,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        1250.627,
+        1867.153,
+        2480.703
+      ]
+    },
+    {
+      "name": "rival-50-warm-go",
+      "tool": "go",
+      "package": "synthetic-51",
+      "kind": "rival-warm",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 180.666,
+      "min_ms": 162.357,
+      "max_ms": 198.858,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 51,
+        "executed": 0,
+        "cached": 51,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        180.666,
+        198.858,
+        162.357
+      ]
+    },
+    {
+      "name": "rival-50-edit-go",
+      "tool": "go",
+      "package": "synthetic-51",
+      "kind": "rival-edit",
+      "status": "ok",
+      "runs": 3,
+      "median_ms": 947.284,
+      "min_ms": 832.643,
+      "max_ms": 1454.572,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": 1,
+        "executed": 1,
+        "cached": 0,
+        "failed": 0,
+        "refused": 0
+      },
+      "samples_ms": [
+        1454.572,
+        832.643,
+        947.284
+      ]
+    },
+    {
+      "name": "rival-50-cold-zig",
+      "tool": "zig",
+      "package": "synthetic-51",
+      "kind": "rival-cold",
+      "status": "skipped",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "absent"
+    },
+    {
+      "name": "rival-50-warm-zig",
+      "tool": "zig",
+      "package": "synthetic-51",
+      "kind": "rival-warm",
+      "status": "skipped",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "absent"
+    },
+    {
+      "name": "rival-50-edit-zig",
+      "tool": "zig",
+      "package": "synthetic-51",
+      "kind": "rival-edit",
+      "status": "skipped",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "absent"
+    },
+    {
+      "name": "rival-50-cold-bun",
+      "tool": "bun",
+      "package": "synthetic-51",
+      "kind": "rival-cold",
+      "status": "skipped",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "absent"
+    },
+    {
+      "name": "rival-50-warm-bun",
+      "tool": "bun",
+      "package": "synthetic-51",
+      "kind": "rival-warm",
+      "status": "skipped",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "absent"
+    },
+    {
+      "name": "rival-50-edit-bun",
+      "tool": "bun",
+      "package": "synthetic-51",
+      "kind": "rival-edit",
+      "status": "skipped",
+      "runs": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "peak_rss_mib": null,
+      "profile_status": "skipped",
+      "phases_ms": {
+        "check": null,
+        "emit": null,
+        "link": null,
+        "test_run": null,
+        "select": null,
+        "dispatch": null
+      },
+      "counts": {
+        "passed": null,
+        "executed": null,
+        "cached": null,
+        "failed": null,
+        "refused": null
+      },
+      "samples_ms": [],
+      "error": "absent"
+    }
+  ],
+  "benchmark": "blood-test",
+  "version": "0.0.17",
+  "date": "2026-12-21",
+  "receipt": "results/v0.0.17/blood-test.json",
+  "runner_exit_code": 1,
+  "measurement_tier": "exploratory",
+  "tier": "idiomatic-safe",
+  "unsafe_allowed": false,
+  "source": {
+    "repo": "https://github.com/anomalyco/blood",
+    "blood_repo": "https://github.com/anomalyco/blood",
+    "subpath": "bench/blood-test",
+    "tag": "v0.0.17",
+    "blood_tag": "v0.0.17",
+    "commit": "2e8cd6bb41ad93468c0dec6d35b1355393e0ce77",
+    "blood_commit": "2e8cd6bb41ad93468c0dec6d35b1355393e0ce77",
+    "blood_commit_short": "2e8cd6bb41",
+    "runner_sha256": "b292ee18f27b5e346038bbbcb0a84d0169653ccb37ca6b5e917c2f8f780fae23",
+    "blood_benchmarks_commit": "a0cfdf2a746726c246bca1d4b524e76986115233",
+    "tarball_sha256": "9bb5f37493fded9269adaf67b8ea6a6fbfcd080fc5a979d656771750705c1168",
+    "std_source": "bundled sibling std-store/ (--std-store)",
+    "visibility": "private"
+  },
+  "environment": {
+    "os": "Linux",
+    "os_pretty": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.12.115",
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 9554P 64-Core Processor",
+    "vcpus": 8,
+    "ram_kib": 32854140,
+    "perf_event_paranoid": 1,
+    "cpu_target": "x86-64-v3",
+    "blood_version": "blood 0.0.17 (#e0a1eb2f, store vintage #b1c459d8)",
+    "blood_binary_sha256": "5270883742253d8c308c7a38ff66ee0de2cbad3d489055e63f26e5bf9343dbee",
+    "blood_binary_bytes": 45253288,
+    "blood_binary_zmm_instructions": 0,
+    "std_store_mode": "bundled sibling std-store/ (--std-store)",
+    "c_compiler": "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)",
+    "glibc": "2.39-0ubuntu8.9",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "go": "go version go1.27.4 linux/amd64",
+    "locale": "C.UTF-8 (LC_ALL unset per upstream run.sh)",
+    "load_before_1m": 0.41,
+    "load_after_1m": 6.04
+  },
+  "supplemental_bsed_with_pkg_verify": {
+    "note": "Primary unmodified upstream bench/blood-test/run.sh failed on bsed-{cold,warm,edit-1} because pkg/regex declares test_deps=[verify] while run.sh:539-544 stages only pkg/regex and apps/bsed without pkg/verify. This supplemental run applied a scratch-only 2-line staging fix adding pkg/verify to bsed's workspace.",
+    "patch_diff_sha256": "edd9312d43acc81d41697c758c9aa61b231a2990b106b62fc85207649b8eec09",
+    "patch_diff": "--- a/bench/blood-test/run.sh\t2026-12-21 15:27:11.000000000 +0000\n+++ b/bench/blood-test/run.sh\t2026-12-21 16:34:14.833964956 +0000\n@@ -537,9 +537,10 @@\n             cp -- \"$sp_dst/bwc_tests.blood\" \"$WORK/bases/bwc.base\"\n             ;;\n         bsed)\n+            copy_tree_clean \"pkg/verify\" \"$sp_dst/pkg/verify\"\n             copy_tree_clean \"pkg/regex\" \"$sp_dst/pkg/regex\"\n             copy_tree_clean \"apps/bsed\" \"$sp_dst/apps/bsed\"\n-            printf 'Workspace { members: [\"pkg/regex\", \"apps/bsed\"] }\\n' >\"$sp_dst/workspace.blood\"\n+            printf 'Workspace { members: [\"pkg/verify\", \"pkg/regex\", \"apps/bsed\"] }\\n' >\"$sp_dst/workspace.blood\"\n             cp -- \"$sp_dst/apps/bsed/bsed_tests.blood\" \"$WORK/bases/bsed.base\"\n             ;;\n         bjq)\n",
+    "load_before_1m": 0.4,
+    "load_after_1m": 3.55,
+    "status": "ok",
+    "rows": [
+      {
+        "name": "bsed-cold",
+        "tool": "blood",
+        "package": "apps/bsed+pkg/regex",
+        "kind": "cold-load",
+        "status": "ok",
+        "runs": 3,
+        "median_ms": 26111.827,
+        "min_ms": 26036.242,
+        "max_ms": 26564.118,
+        "peak_rss_mib": 1065.1,
+        "profile_status": "ok",
+        "phases_ms": {
+          "check": 6222.363,
+          "emit": 4102.651,
+          "link": 413.925,
+          "test_run": 13138.721,
+          "select": 81.045,
+          "dispatch": 1054.867
+        },
+        "counts": {
+          "passed": 811,
+          "executed": 811,
+          "cached": 0,
+          "failed": 0,
+          "refused": 0
+        },
+        "samples_ms": [
+          26036.242,
+          26111.827,
+          26564.118
+        ]
+      },
+      {
+        "name": "bsed-warm",
+        "tool": "blood",
+        "package": "apps/bsed+pkg/regex",
+        "kind": "warm-load",
+        "status": "ok",
+        "runs": 3,
+        "median_ms": 6641.15,
+        "min_ms": 6596.864,
+        "max_ms": 6644.709,
+        "peak_rss_mib": 785.3,
+        "profile_status": "ok",
+        "phases_ms": {
+          "check": 0.999,
+          "emit": 855.541,
+          "link": 202.307,
+          "test_run": 3341.77,
+          "select": 87.878,
+          "dispatch": 1543.649
+        },
+        "counts": {
+          "passed": 811,
+          "executed": 469,
+          "cached": 342,
+          "failed": 0,
+          "refused": 0
+        },
+        "samples_ms": [
+          6644.709,
+          6641.15,
+          6596.864
+        ]
+      },
+      {
+        "name": "bsed-edit-1",
+        "tool": "blood",
+        "package": "apps/bsed+pkg/regex",
+        "kind": "edit-1",
+        "status": "ok",
+        "runs": 3,
+        "median_ms": 433.947,
+        "min_ms": 408.454,
+        "max_ms": 468.247,
+        "peak_rss_mib": 206.7,
+        "profile_status": "ok",
+        "phases_ms": {
+          "check": 99.739,
+          "emit": 38.31,
+          "link": 36.391,
+          "test_run": 3.686,
+          "select": 46.739,
+          "dispatch": 55.765
+        },
+        "counts": {
+          "passed": 1,
+          "executed": 1,
+          "cached": 0,
+          "failed": 0,
+          "refused": 0
+        },
+        "samples_ms": [
+          408.454,
+          468.247,
+          433.947
+        ]
+      }
+    ],
+    "errors": []
+  },
+  "caveats": [
+    "Waited until load_1m <= 0.42 before launching benches/blood-test/run.sh (load_before=0.41, load_after=6.04 due to multi-threaded test compilation).",
+    "ALL 5/5 bwc cases now PASS on v0.0.17 (bwc-cold-noload, bwc-warm-noload, bwc-cold-load, bwc-warm-load, bwc-edit-1), up from 4/5 exit-124 timeouts on v0.0.16 (#10762).",
+    "Primary unmodified upstream receipt has status=error (runner_exit_code=1) because bsed-{cold,warm,edit-1} fail in upstream bench/blood-test/run.sh:539-544: pkg/regex/package.blood declares `test_deps: [Dep { name: \"verify\" }]`, which run.sh omits from bsed's staged workspace.blood. See supplemental_bsed_with_pkg_verify for the 3/3 PASS (811/811 tests) run with pkg/verify added.",
+    "zig and bun are not installed on the host and skipped cleanly (6 rows).",
+    "Marked measurement_tier=exploratory because upstream bench/blood-test/run.sh runs 3 timed repeats (not bbench >=10 ABBA) and primary status is error."
+  ]
+}

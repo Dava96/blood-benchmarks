@@ -1,0 +1,115 @@
+/// Benchmark driver for `std.compress.deflate` (zlib and raw DEFLATE, matched against libdeflate).
+/// Modes: `zc`, `zd`, `rc`, `rd` (zlib/raw compress/decompress)
+/// Usage: `zdriver MODE ITERS LEVEL DUMP_DIR FILE...`
+namespace zdriver
+
+const ROOM: u64 = 67_108_864u64
+
+@overflow(wrap)
+fn fnv1a_bytes(h0: u64, xs: [u8]) -> u64 {
+    let h: u64 = h0
+    let i: u64 = 0u64
+    while i < xs.len() {
+        h ^= xs[i].to_u64()
+        h *= 1099511628211u64
+        i += 1u64
+    }
+    h
+}
+
+fn hex_u64(v: u64) -> str {
+    let digits: [u8] = b"0123456789abcdef"
+    let out: Vec<u8> = Vec.with_capacity_u8(16u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        out.push(digits[(v >> ((15u64 - i) * 4u64)) & 15u64])
+        i += 1u64
+    }
+    try { std.text.from_utf8(out)? } catch { _ => "0000000000000000" }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 5u64 {
+        std.sys.Stdio.eprintln("usage: zdriver MODE ITERS LEVEL DUMP_DIR FILE...")
+        return 1u8
+    }
+    let mode = args[0]
+    let iters = try { std.num.parse_u64(args[1])? } catch { _ => return 1u8 }
+    let level = (try { std.num.parse_u64(args[2])? } catch { _ => return 1u8 }).to_u8()
+    let dump = args[3]
+    let is_zlib = mode == "zc" || mode == "zd"
+    let is_comp = mode == "zc" || mode == "rc"
+    let ext = if is_zlib { "zz" } else { "def" }
+
+    let files: Vec<Vec<u8>> = []
+    let raw_total: u64 = 0u64
+    let max_in: u64 = 0u64
+    for i: u64 in 4u64..args.len() {
+        let b: Vec<u8> = try { std.sys.Fs.read(args[i])? } catch { _ => return 2u8 }
+        raw_total += b.len()
+        if b.len() > max_in { max_in = b.len() }
+        files.push(b)
+    }
+    let out: Vec<u8> = Vec.filled<u8>(ROOM, 1u8)
+    let cscratch = std.compress.deflate.CompressScratch.new()
+    let iscratch = std.compress.deflate.InflateScratch.new()
+
+    if is_comp {
+        let out_total: u64 = 0u64
+        for it: u64 in 0u64..iters {
+            out_total = 0u64
+            for i: u64 in 0u64..files.len() {
+                out.clear()
+                let w: u64 = if is_zlib {
+                    std.compress.deflate.deflate_zlib_level_with_scratch_into(files[i].view_of(), level, mut cscratch, mut out)
+                } else {
+                    std.compress.deflate.deflate_level_with_scratch_into(files[i].view_of(), level, mut cscratch, mut out)
+                }
+                out_total += w
+                if it == 0u64 && dump != "-" {
+                    let _ = try { std.sys.Fs.write("${dump}/b${i}.${ext}", out.clone())? } catch { _ => return 5u8 }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("mode=${mode} lvl=${level} in=${raw_total} out=${out_total}")
+        let line: str = "ok in=${raw_total}\n"
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+        return 0u8
+    }
+
+    let comp: Vec<Vec<u8>> = []
+    for i: u64 in 0u64..files.len() {
+        let cb: Vec<u8> = try { std.sys.Fs.read("${dump}/in${i}.${ext}")? } catch { _ => return 2u8 }
+        comp.push(cb)
+    }
+    let digest: u64 = 14695981039346656037u64
+    let out_total: u64 = 0u64
+    for it: u64 in 0u64..iters {
+        out_total = 0u64
+        for i: u64 in 0u64..files.len() {
+            let want = files[i].len()
+            out.clear()
+            let opts = std.compress.deflate.Options {
+                max_out: want,
+                max_blocks: std.compress.deflate.DEFAULT_MAX_BLOCKS,
+                size_hint: want,
+            }
+            let w: u64 = if is_zlib {
+                try { std.compress.deflate.inflate_zlib_with_scratch_into(comp[i].view_of(), opts, mut iscratch, mut out)? } catch { _ => return 6u8 }
+            } else {
+                try { std.compress.deflate.inflate_with_scratch_into(comp[i].view_of(), opts, mut iscratch, mut out)? } catch { _ => return 6u8 }
+            }
+            if w != want { return 7u8 }
+            out_total += w
+            if it == 0u64 { digest = fnv1a_bytes(digest, out.view_of()) }
+        }
+    }
+    let line: str = "ok in=${raw_total} out=${out_total} fnv=${hex_u64(digest)}\n"
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())? } catch { _ => return 5u8 }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { run() }
+}

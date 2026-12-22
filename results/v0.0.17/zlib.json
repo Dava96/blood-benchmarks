@@ -1,0 +1,3155 @@
+{
+  "schema": "blood-benchmarks.zlib.v1",
+  "benchmark": "zlib",
+  "version": "0.0.17",
+  "date": "2026-12-21",
+  "receipt": "results/v0.0.17/zlib.json",
+  "measurement_tier": "exploratory",
+  "tier": "safe-tuned",
+  "unsafe_allowed": false,
+  "ffi_allowed": false,
+  "source": {
+    "repo": "https://github.com/anomalyco/blood",
+    "blood_repo": "https://github.com/anomalyco/blood",
+    "tag": "v0.0.17",
+    "blood_tag": "v0.0.17",
+    "commit": "2e8cd6bb41ad93468c0dec6d35b1355393e0ce77",
+    "blood_commit": "2e8cd6bb41ad93468c0dec6d35b1355393e0ce77",
+    "blood_commit_short": "2e8cd6bb41",
+    "compiler_tag": "v0.0.17",
+    "compiler_commit": "2e8cd6bb41ad93468c0dec6d35b1355393e0ce77",
+    "blood_benchmarks_commit": "a0cfdf2a746726c246bca1d4b524e76986115233",
+    "tarball_sha256": "9bb5f37493fded9269adaf67b8ea6a6fbfcd080fc5a979d656771750705c1168",
+    "visibility": "private",
+    "package": "std/compress/deflate",
+    "non_comment_unsafe_tokens": 0,
+    "unsafe_files_scanned": 37
+  },
+  "environment": {
+    "os": "Linux",
+    "os_pretty": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.12.115",
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 9554P 64-Core Processor",
+    "vcpus": 8,
+    "ram_kib": 32854140,
+    "cpu_target": "x86-64-v3",
+    "blood_version": "blood 0.0.17 (#e0a1eb2f, store vintage #b1c459d8)",
+    "blood_compiler": "blood 0.0.17 (#e0a1eb2f, store vintage #b1c459d8)",
+    "blood_binary_sha256": "5270883742253d8c308c7a38ff66ee0de2cbad3d489055e63f26e5bf9343dbee",
+    "blood_binary_bytes": 45253288,
+    "blood_binary_zmm_instructions": 0,
+    "blood_zmm_instructions": 0,
+    "blood_compiler_tag": "v0.0.17",
+    "blood_compiler_commit": "2e8cd6bb41ad93468c0dec6d35b1355393e0ce77",
+    "blood_commit": "2e8cd6bb41ad93468c0dec6d35b1355393e0ce77",
+    "blood_commit_short": "2e8cd6bb41",
+    "blood_env": "LC_ALL=C TZ=UTC BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 BLOOD_STD_STORE=0 BLOOD_OBJ_CACHE=0",
+    "std_store_mode": "BLOOD_STD_STORE=0 (isolated blood 0.0.17 binary with no sibling std-store; fresh .blood store with std/ from anomalyco/blood tag v0.0.17)",
+    "c_compiler": "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)",
+    "glibc": "2.39-0ubuntu8.9",
+    "libstdcxx": "14.2.0-4ubuntu2~24.04.1",
+    "lld": "Ubuntu LLD 18.1.3 (compatible with GNU linkers)",
+    "harness": "bbench 0.1.0",
+    "pinning": "taskset -c 2",
+    "bbench_flags": "--hw --lock --order abba --runs 10 --warmup 3 --max-load 0.5 --verify",
+    "wait_load_threshold": 0.42,
+    "max_load_gate": 0.5,
+    "max_load_fallback_used": false,
+    "retries": 0,
+    "observed_load_1m_range": [
+      0.40576171875,
+      0.42138671875
+    ],
+    "blood_build_flags": {
+      "rel": "blood --frozen build --release zdriver.main"
+    },
+    "rival_versions": "libdeflate v1.27 (tarball sha256 fd87458fadf2cbac51d66762c81f41ed7c7a2bb42047f3c4e6cb74675bae9c72), zlib 1:1.3.dfsg-3.1ubuntu2.3"
+  },
+  "binary_sizes": {
+    "zlib-blood": {
+      "path": "./out/zlib-blood",
+      "raw_bytes": 374824,
+      "stripped_bytes": 374816,
+      "sha256": "0c942c7cf7058ba216cde41aaa22fe3009da3dda5f5d0bee7341de1b5aefbffb",
+      "stripped_sha256": "6f4e9bab26486f119c8529020aba5e57a27b63b28aed49e69a34407b92b63227",
+      "zmm_instructions": 0,
+      "ymm_instructions": 3064,
+      "fma_instructions": 0,
+      "needed_libs": [
+        "libc.so.6"
+      ]
+    },
+    "zlib-libdeflate": {
+      "path": "./out/zlib-libdeflate",
+      "raw_bytes": 98544,
+      "stripped_bytes": 92560,
+      "sha256": "1942bdbc47776d2c3e2322b4eb5d163a54fd382b18d20cd9c617d8bd6821ed00",
+      "stripped_sha256": "7e0053a3bf27641a835fbef923714a10c6944d597390933dd53159d9a7b4c32b",
+      "zmm_instructions": 0,
+      "ymm_instructions": 2504,
+      "fma_instructions": 0,
+      "needed_libs": [
+        "libc.so.6"
+      ]
+    },
+    "zlib-sys": {
+      "path": "./out/zlib-sys",
+      "raw_bytes": 17088,
+      "stripped_bytes": 14728,
+      "sha256": "d175ac4dc1616c952b3444ae091b5001c59656bef92583760c9b202ed2a4a881",
+      "stripped_sha256": "3cb9ebe1c037b7a0d1444fc9ca0881d50c2d12bf161f47e10b195d47d893cb01",
+      "zmm_instructions": 0,
+      "ymm_instructions": 12,
+      "fma_instructions": 0,
+      "needed_libs": [
+        "libz.so.1",
+        "libc.so.6"
+      ]
+    }
+  },
+  "parity": {
+    "all_5_bbench_runs_exact_blake3": true,
+    "blood_check": "ok",
+    "blood_lint_advisory": "11 lines (10 silent_catch warnings, 1 needless_clone advice on bench/main.blood:71; upstream driver unmodified)",
+    "silesia_total_bytes": 211938580,
+    "silesia_file_count": 12,
+    "verify_l1_fails": 0,
+    "verify_l6_fails": 0,
+    "verify_l9_fails": 0,
+    "zd_fnv1a64": "82924ac8877fc4ef",
+    "blood_rt_scrub_nocache": "passed (zd 12/12 Silesia + zc L6 dickens/xml)",
+    "sizes": {
+      "l1_blood_bytes": 76697134,
+      "l1_libdeflate_bytes": 73503064,
+      "l6_blood_bytes": 66789619,
+      "l6_libdeflate_bytes": 67510056,
+      "l9_blood_bytes": 65153365,
+      "l9_libdeflate_bytes": 66715157
+    }
+  },
+  "caveats": [
+    "Source commit: anomalyco/blood 2e8cd6bb41 (strictly tagged v0.0.17), compiled with isolated blood 0.0.17 (#e0a1eb2f, store vintage #b1c459d8) (no sibling std-store, BLOOD_STD_STORE=0).",
+    "Observed load_1m across all 5 bbench.v1 runs: 0.4058..0.4214, 0 retries.",
+    "libdeflate v1.27 compiled with -O3 -march=x86-64-v3 -DLIBDEFLATE_ASSEMBLER_DOES_NOT_SUPPORT_AVX512VNNI -DLIBDEFLATE_ASSEMBLER_DOES_NOT_SUPPORT_AVX_VNNI -DLIBDEFLATE_ASSEMBLER_DOES_NOT_SUPPORT_VPCLMULQDQ (0 %zmm verified; byte-identical to v0.0.16).",
+    "Silesia-12 (211,938,580 B) compressed bytes: L1 Blood 76,697,134 B vs libdeflate 73,503,064 B (+4.35%); L6 Blood 66,789,619 B vs libdeflate 67,510,056 B (-1.07%); L9 Blood 65,153,365 B vs libdeflate 66,715,157 B (-2.34%). All 12/12 files round-trip verified by libdeflate.",
+    "0 %zmm verified on zlib-blood, zlib-libdeflate, and zlib-sys. 0 non-comment/string unsafe tokens across 37 Blood files (std/compress + benches/zlib/blood)."
+  ],
+  "controls": {
+    "aa_control": {
+      "schema": "bbench.v1",
+      "version": "bbench 0.1.0",
+      "host": {
+        "os": "Linux",
+        "kernel": "6.12.115",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9554P 64-Core Processor",
+        "cores": 1,
+        "load_1m": 0.4130859375
+      },
+      "config": {
+        "warmup": 3,
+        "runs": 10,
+        "order": "ABBA",
+        "seed": null,
+        "shell": "none",
+        "verify": true,
+        "verify_sort": false,
+        "ignore_failure": false,
+        "cwd": null,
+        "stdin_file": null,
+        "hw": true,
+        "max_load": 0.5,
+        "locked": true
+      },
+      "parity_checked": true,
+      "parity_ok": true,
+      "results": [
+        {
+          "index": 0,
+          "name": "blood-a",
+          "command": "./out/zlib-blood zd 1 6 ./.work/dump ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": true,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "BASELINE",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 51,
+            "stdout_blake3": "5f6e613faf18f10279d35435aa613d8635abb57a87034f32d5405bac9cdd85f4",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-blood",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 374824,
+            "stripped_bytes": 374752,
+            "text_bytes": 302712,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.6451379135,
+            "mad_s": 0.0225040215,
+            "ci95_low_s": 0.622994984,
+            "ci95_high_s": 0.710068711,
+            "mean_s": 0.6693852315,
+            "stddev_s": 0.07090908271587747,
+            "min_s": 0.603094315,
+            "max_s": 0.827943691,
+            "iqr_s": 0.04098963775,
+            "p25_s": 0.62630181575,
+            "p75_s": 0.6672914535,
+            "p95_s": 0.7990360563999999,
+            "cv_pct": 10.59316509821706,
+            "outliers_low": 0,
+            "outliers_high": 2
+          },
+          "resources": {
+            "peak_rss_median_bytes": 348362752,
+            "peak_rss_kib": 340198.0,
+            "peak_rss_mib": 332.224609375,
+            "peak_rss_min_bytes": 348291072,
+            "peak_rss_max_bytes": 348413952,
+            "max_rss_kb": 340248.0,
+            "user_median_ms": 419.802,
+            "sys_median_ms": 220.862,
+            "minor_faults_median": 84709,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 4,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 2419476154,
+            "cycles_median": 1528783713,
+            "branch_misses_median": 3436163,
+            "ipc": 1.5826150772185783,
+            "instructions_ratio": null
+          },
+          "speedup": null,
+          "welch": null,
+          "warnings": [
+            "detected 2 statistical outlier(s) (2 slow, 0 fast) across 10 runs",
+            "NOISY: 1 run(s) beyond Q3 + 3\u00d7IQR (10.6% CV); results may not be reproducible"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 0,
+              "wall_ns": 656432919,
+              "peak_rss_bytes": 348381184,
+              "user_ns": 417395000,
+              "sys_ns": 238565000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474404,
+                "cycles": 1475036336,
+                "branch_misses": 3509437,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 3,
+              "wall_ns": 636222311,
+              "peak_rss_bytes": 348323840,
+              "user_ns": 430219000,
+              "sys_ns": 205476000,
+              "minor_faults": 84709,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419477697,
+                "cycles": 1491570813,
+                "branch_misses": 3557675,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 4,
+              "wall_ns": 670910965,
+              "peak_rss_bytes": 348360704,
+              "user_ns": 452468000,
+              "sys_ns": 217992000,
+              "minor_faults": 84709,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474611,
+                "cycles": 1526928392,
+                "branch_misses": 3521022,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 7,
+              "wall_ns": 622994984,
+              "peak_rss_bytes": 348291072,
+              "user_ns": 412365000,
+              "sys_ns": 210119000,
+              "minor_faults": 84708,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474492,
+                "cycles": 1530639035,
+                "branch_misses": 3420798,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 8,
+              "wall_ns": 622272800,
+              "peak_rss_bytes": 348291072,
+              "user_ns": 405340000,
+              "sys_ns": 215848000,
+              "minor_faults": 84709,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474278,
+                "cycles": 1501214527,
+                "branch_misses": 3385820,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 11,
+              "wall_ns": 646572444,
+              "peak_rss_bytes": 348356608,
+              "user_ns": 420083000,
+              "sys_ns": 226248000,
+              "minor_faults": 84711,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419495417,
+                "cycles": 1544609211,
+                "branch_misses": 3423840,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 12,
+              "wall_ns": 603094315,
+              "peak_rss_bytes": 348385280,
+              "user_ns": 399411000,
+              "sys_ns": 203286000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419479997,
+                "cycles": 1497509229,
+                "branch_misses": 3441761,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 15,
+              "wall_ns": 763704503,
+              "peak_rss_bytes": 348364800,
+              "user_ns": 504691000,
+              "sys_ns": 258450000,
+              "minor_faults": 84708,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419502174,
+                "cycles": 1573797746,
+                "branch_misses": 3430565,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 16,
+              "wall_ns": 827943691,
+              "peak_rss_bytes": 348364800,
+              "user_ns": 545413000,
+              "sys_ns": 274275000,
+              "minor_faults": 84709,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419493637,
+                "cycles": 1598419259,
+                "branch_misses": 3586594,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 19,
+              "wall_ns": 643703383,
+              "peak_rss_bytes": 348413952,
+              "user_ns": 419521000,
+              "sys_ns": 223732000,
+              "minor_faults": 84711,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474242,
+                "cycles": 1540279823,
+                "branch_misses": 3368918,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.656432919,
+            0.636222311,
+            0.670910965,
+            0.622994984,
+            0.6222728,
+            0.646572444,
+            0.603094315,
+            0.763704503,
+            0.827943691,
+            0.643703383
+          ]
+        },
+        {
+          "index": 1,
+          "name": "blood-b",
+          "command": "./out/zlib-blood zd 1 6 ./.work/dump ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 51,
+            "stdout_blake3": "5f6e613faf18f10279d35435aa613d8635abb57a87034f32d5405bac9cdd85f4",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-blood",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 374824,
+            "stripped_bytes": 374752,
+            "text_bytes": 302712,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.6470915705,
+            "mad_s": 0.0271197225,
+            "ci95_low_s": 0.621242,
+            "ci95_high_s": 0.761172623,
+            "mean_s": 0.695437691,
+            "stddev_s": 0.11720891485572767,
+            "min_s": 0.608013992,
+            "max_s": 0.953808441,
+            "iqr_s": 0.06986004975,
+            "p25_s": 0.62377490475,
+            "p75_s": 0.6936349545,
+            "p95_s": 0.9124639313999998,
+            "cv_pct": 16.85397791528784,
+            "outliers_low": 0,
+            "outliers_high": 2
+          },
+          "resources": {
+            "peak_rss_median_bytes": 348354560,
+            "peak_rss_kib": 340190.0,
+            "peak_rss_mib": 332.216796875,
+            "peak_rss_min_bytes": 348291072,
+            "peak_rss_max_bytes": 348405760,
+            "max_rss_kb": 340240.0,
+            "user_median_ms": 424.7325,
+            "sys_median_ms": 225.875,
+            "minor_faults_median": 84710,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 4,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 2419475006,
+            "cycles_median": 1515052500,
+            "branch_misses_median": 3454299,
+            "ipc": 1.596957865156488,
+            "instructions_ratio": 1.0000004744830995
+          },
+          "speedup": {
+            "Inconclusive": {
+              "ratio": 1.0036315439137846,
+              "ci_lo": 0.8604657455987339,
+              "ci_hi": 1.0931477587946223,
+              "reason": "Noisy"
+            }
+          },
+          "welch": {
+            "t_stat": -0.6013987935369054,
+            "df": 14.809763116162362,
+            "p_value": 0.5566687805396606,
+            "significant": false,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "detected 2 statistical outlier(s) (2 slow, 0 fast) across 10 runs",
+            "NOISY: 1 run(s) beyond Q3 + 3\u00d7IQR (16.9% CV); results may not be reproducible"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 1,
+              "wall_ns": 631373619,
+              "peak_rss_bytes": 348327936,
+              "user_ns": 412219000,
+              "sys_ns": 217436000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474409,
+                "cycles": 1473687050,
+                "branch_misses": 3509603,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 2,
+              "wall_ns": 953808441,
+              "peak_rss_bytes": 348397568,
+              "user_ns": 628617000,
+              "sys_ns": 324408000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474621,
+                "cycles": 1510824587,
+                "branch_misses": 3457344,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 5,
+              "wall_ns": 651438191,
+              "peak_rss_bytes": 348348416,
+              "user_ns": 427333000,
+              "sys_ns": 223668000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419479023,
+                "cycles": 1550610857,
+                "branch_misses": 3455610,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 6,
+              "wall_ns": 704708775,
+              "peak_rss_bytes": 348364800,
+              "user_ns": 453474000,
+              "sys_ns": 250768000,
+              "minor_faults": 84708,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474278,
+                "cycles": 1489563650,
+                "branch_misses": 3452988,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 9,
+              "wall_ns": 618701696,
+              "peak_rss_bytes": 348405760,
+              "user_ns": 412154000,
+              "sys_ns": 206108000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474422,
+                "cycles": 1507568176,
+                "branch_misses": 3448552,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 10,
+              "wall_ns": 861931753,
+              "peak_rss_bytes": 348360704,
+              "user_ns": 587527000,
+              "sys_ns": 273911000,
+              "minor_faults": 84711,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419475391,
+                "cycles": 1509967156,
+                "branch_misses": 3583580,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 13,
+              "wall_ns": 621242000,
+              "peak_rss_bytes": 348360704,
+              "user_ns": 422132000,
+              "sys_ns": 198875000,
+              "minor_faults": 84709,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419509330,
+                "cycles": 1519280413,
+                "branch_misses": 3493258,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 14,
+              "wall_ns": 660413493,
+              "peak_rss_bytes": 348291072,
+              "user_ns": 431528000,
+              "sys_ns": 228243000,
+              "minor_faults": 84708,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419498635,
+                "cycles": 1607255253,
+                "branch_misses": 3362642,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 17,
+              "wall_ns": 608013992,
+              "peak_rss_bytes": 348299264,
+              "user_ns": 414288000,
+              "sys_ns": 193517000,
+              "minor_faults": 84708,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 1,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419475941,
+                "cycles": 1530017547,
+                "branch_misses": 3443644,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 18,
+              "wall_ns": 642744950,
+              "peak_rss_bytes": 348344320,
+              "user_ns": 414083000,
+              "sys_ns": 228082000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 2419474216,
+                "cycles": 1529598402,
+                "branch_misses": 3290769,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.631373619,
+            0.953808441,
+            0.651438191,
+            0.704708775,
+            0.618701696,
+            0.861931753,
+            0.621242,
+            0.660413493,
+            0.608013992,
+            0.64274495
+          ]
+        }
+      ],
+      "comparison": null,
+      "notes": []
+    }
+  },
+  "runs": {
+    "zlib_compress_l1": {
+      "schema": "bbench.v1",
+      "version": "bbench 0.1.0",
+      "host": {
+        "os": "Linux",
+        "kernel": "6.12.115",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9554P 64-Core Processor",
+        "cores": 1,
+        "load_1m": 0.42138671875
+      },
+      "config": {
+        "warmup": 3,
+        "runs": 10,
+        "order": "ABBA",
+        "seed": null,
+        "shell": "none",
+        "verify": true,
+        "verify_sort": false,
+        "ignore_failure": false,
+        "cwd": null,
+        "stdin_file": null,
+        "hw": true,
+        "max_load": 0.5,
+        "locked": true
+      },
+      "parity_checked": true,
+      "parity_ok": true,
+      "results": [
+        {
+          "index": 0,
+          "name": "blood-deflate",
+          "command": "./out/zlib-blood zc 1 1 - ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": true,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "BASELINE",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 16,
+            "stdout_blake3": "c67d02bd8cf8879337703899483eecd2382755b9988bab8bab91e5901d9cda21",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-blood",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 374824,
+            "stripped_bytes": 374752,
+            "text_bytes": 302712,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.685200378,
+            "mad_s": 0.0267966405,
+            "ci95_low_s": 0.6500985025,
+            "ci95_high_s": 0.7143155475,
+            "mean_s": 0.6881022885,
+            "stddev_s": 0.05489273766345233,
+            "min_s": 0.609975623,
+            "max_s": 0.803701573,
+            "iqr_s": 0.045884361,
+            "p25_s": 0.66214331925,
+            "p75_s": 0.70802768025,
+            "p95_s": 0.7701243603999999,
+            "cv_pct": 7.977409548094001,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 281124864,
+            "peak_rss_kib": 274536.0,
+            "peak_rss_mib": 268.1015625,
+            "peak_rss_min_bytes": 281047040,
+            "peak_rss_max_bytes": 281178112,
+            "max_rss_kb": 274588.0,
+            "user_median_ms": 495.2445,
+            "sys_median_ms": 190.211,
+            "minor_faults_median": 68274,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 4,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 3718237357,
+            "cycles_median": 1749918932,
+            "branch_misses_median": 11734053,
+            "ipc": 2.124805491846636,
+            "instructions_ratio": null
+          },
+          "speedup": null,
+          "welch": null,
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 0,
+              "wall_ns": 729085545,
+              "peak_rss_bytes": 281124864,
+              "user_ns": 532933000,
+              "sys_ns": 195778000,
+              "minor_faults": 68274,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718239102,
+                "cycles": 1859227236,
+                "branch_misses": 11761095,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 3,
+              "wall_ns": 710855057,
+              "peak_rss_bytes": 281137152,
+              "user_ns": 511190000,
+              "sys_ns": 199075000,
+              "minor_faults": 68275,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718237989,
+                "cycles": 1893045734,
+                "branch_misses": 11628522,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 4,
+              "wall_ns": 680592158,
+              "peak_rss_bytes": 281100288,
+              "user_ns": 502009000,
+              "sys_ns": 178047000,
+              "minor_faults": 68276,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718238921,
+                "cycles": 1823264424,
+                "branch_misses": 11651552,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 7,
+              "wall_ns": 699545550,
+              "peak_rss_bytes": 281124864,
+              "user_ns": 491196000,
+              "sys_ns": 207989000,
+              "minor_faults": 68274,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 2,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718236725,
+                "cycles": 1758573721,
+                "branch_misses": 11855068,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 8,
+              "wall_ns": 657261776,
+              "peak_rss_bytes": 281157632,
+              "user_ns": 480250000,
+              "sys_ns": 176364000,
+              "minor_faults": 68275,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718236540,
+                "cycles": 1719919744,
+                "branch_misses": 11805314,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 11,
+              "wall_ns": 803701573,
+              "peak_rss_bytes": 281083904,
+              "user_ns": 584770000,
+              "sys_ns": 218389000,
+              "minor_faults": 68273,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718236658,
+                "cycles": 1914489093,
+                "branch_misses": 11697066,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 12,
+              "wall_ns": 676787949,
+              "peak_rss_bytes": 281047040,
+              "user_ns": 485899000,
+              "sys_ns": 190418000,
+              "minor_faults": 68273,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718236555,
+                "cycles": 1741264143,
+                "branch_misses": 11706991,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 15,
+              "wall_ns": 623409056,
+              "peak_rss_bytes": 281124864,
+              "user_ns": 462748000,
+              "sys_ns": 160225000,
+              "minor_faults": 68275,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718238089,
+                "cycles": 1684222984,
+                "branch_misses": 11710717,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 16,
+              "wall_ns": 689808598,
+              "peak_rss_bytes": 281178112,
+              "user_ns": 499293000,
+              "sys_ns": 190004000,
+              "minor_faults": 68276,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 4,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718238766,
+                "cycles": 1694421447,
+                "branch_misses": 11763706,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 19,
+              "wall_ns": 609975623,
+              "peak_rss_bytes": 281169920,
+              "user_ns": 449188000,
+              "sys_ns": 160440000,
+              "minor_faults": 68274,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 3,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 3718236503,
+                "cycles": 1639290490,
+                "branch_misses": 11757389,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.729085545,
+            0.710855057,
+            0.680592158,
+            0.69954555,
+            0.657261776,
+            0.803701573,
+            0.676787949,
+            0.623409056,
+            0.689808598,
+            0.609975623
+          ]
+        },
+        {
+          "index": 1,
+          "name": "libdeflate",
+          "command": "./out/zlib-libdeflate zc 1 1 - ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 16,
+            "stdout_blake3": "c67d02bd8cf8879337703899483eecd2382755b9988bab8bab91e5901d9cda21",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-libdeflate",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 98544,
+            "stripped_bytes": 92583,
+            "text_bytes": 72934,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 1.205997729,
+            "mad_s": 0.037131871,
+            "ci95_low_s": 1.1693037995,
+            "ci95_high_s": 1.3002397715,
+            "mean_s": 1.2276307432,
+            "stddev_s": 0.09384831031878299,
+            "min_s": 1.098022275,
+            "max_s": 1.400769682,
+            "iqr_s": 0.07594464575,
+            "p25_s": 1.17207017275,
+            "p75_s": 1.2480148185,
+            "p95_s": 1.3878977046999998,
+            "cv_pct": 7.6446692817543465,
+            "outliers_low": 0,
+            "outliers_high": 2
+          },
+          "resources": {
+            "peak_rss_median_bytes": 280958976,
+            "peak_rss_kib": 274374.0,
+            "peak_rss_mib": 267.943359375,
+            "peak_rss_min_bytes": 280879104,
+            "peak_rss_max_bytes": 281006080,
+            "max_rss_kb": 274420.0,
+            "user_median_ms": 1018.421,
+            "sys_median_ms": 191.0555,
+            "minor_faults_median": 68249,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 6,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 6378578523,
+            "cycles_median": 3630272694,
+            "branch_misses_median": 74609888,
+            "ipc": 1.757052172290614,
+            "instructions_ratio": 0.5829257010151571
+          },
+          "speedup": {
+            "Slower": {
+              "ratio": 0.5642778279050971,
+              "ci_lo": 0.5201343354323568,
+              "ci_hi": 0.6043864318973773
+            }
+          },
+          "welch": {
+            "t_stat": -15.692510429258347,
+            "df": 14.512880917487822,
+            "p_value": 1.6644770699733382e-10,
+            "significant": true,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [
+            "detected 2 statistical outlier(s) (2 slow, 0 fast) across 10 runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 1,
+              "wall_ns": 1206323482,
+              "peak_rss_bytes": 280985600,
+              "user_ns": 1023606000,
+              "sys_ns": 181912000,
+              "minor_faults": 68250,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378582450,
+                "cycles": 3622144888,
+                "branch_misses": 75197434,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 2,
+              "wall_ns": 1228314255,
+              "peak_rss_bytes": 280993792,
+              "user_ns": 1036553000,
+              "sys_ns": 190410000,
+              "minor_faults": 68251,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378580534,
+                "cycles": 3775255249,
+                "branch_misses": 74010138,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 5,
+              "wall_ns": 1171851202,
+              "peak_rss_bytes": 280883200,
+              "user_ns": 987665000,
+              "sys_ns": 183562000,
+              "minor_faults": 68249,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378578524,
+                "cycles": 3557848950,
+                "branch_misses": 74985039,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 6,
+              "wall_ns": 1400769682,
+              "peak_rss_bytes": 281001984,
+              "user_ns": 1183954000,
+              "sys_ns": 216058000,
+              "minor_faults": 68251,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378581835,
+                "cycles": 4098420315,
+                "branch_misses": 74487040,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 9,
+              "wall_ns": 1205671976,
+              "peak_rss_bytes": 280879104,
+              "user_ns": 1013236000,
+              "sys_ns": 191701000,
+              "minor_faults": 68249,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378578427,
+                "cycles": 3638400500,
+                "branch_misses": 74573694,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 10,
+              "wall_ns": 1165880514,
+              "peak_rss_bytes": 280956928,
+              "user_ns": 988555000,
+              "sys_ns": 176692000,
+              "minor_faults": 68250,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378578523,
+                "cycles": 3546044128,
+                "branch_misses": 74646083,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 13,
+              "wall_ns": 1098022275,
+              "peak_rss_bytes": 281006080,
+              "user_ns": 921330000,
+              "sys_ns": 176241000,
+              "minor_faults": 68250,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378578237,
+                "cycles": 3391486594,
+                "branch_misses": 74843486,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 14,
+              "wall_ns": 1372165288,
+              "peak_rss_bytes": 280961024,
+              "user_ns": 1163104000,
+              "sys_ns": 204988000,
+              "minor_faults": 68249,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378578579,
+                "cycles": 4228686573,
+                "branch_misses": 74516495,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 17,
+              "wall_ns": 1254581673,
+              "peak_rss_bytes": 280879104,
+              "user_ns": 1048965000,
+              "sys_ns": 205124000,
+              "minor_faults": 68248,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378578329,
+                "cycles": 3821091106,
+                "branch_misses": 74119717,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 18,
+              "wall_ns": 1172727085,
+              "peak_rss_bytes": 280883200,
+              "user_ns": 976060000,
+              "sys_ns": 195961000,
+              "minor_faults": 68249,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 6378578317,
+                "cycles": 3564026591,
+                "branch_misses": 74814747,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            1.206323482,
+            1.228314255,
+            1.171851202,
+            1.400769682,
+            1.205671976,
+            1.165880514,
+            1.098022275,
+            1.372165288,
+            1.254581673,
+            1.172727085
+          ]
+        }
+      ],
+      "comparison": null,
+      "notes": []
+    },
+    "zlib_compress_l6": {
+      "schema": "bbench.v1",
+      "version": "bbench 0.1.0",
+      "host": {
+        "os": "Linux",
+        "kernel": "6.12.115",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9554P 64-Core Processor",
+        "cores": 1,
+        "load_1m": 0.4072265625
+      },
+      "config": {
+        "warmup": 3,
+        "runs": 10,
+        "order": "ABBA",
+        "seed": null,
+        "shell": "none",
+        "verify": true,
+        "verify_sort": false,
+        "ignore_failure": false,
+        "cwd": null,
+        "stdin_file": null,
+        "hw": true,
+        "max_load": 0.5,
+        "locked": true
+      },
+      "parity_checked": true,
+      "parity_ok": true,
+      "results": [
+        {
+          "index": 0,
+          "name": "blood-deflate",
+          "command": "./out/zlib-blood zc 1 6 - ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": true,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "BASELINE",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 16,
+            "stdout_blake3": "c67d02bd8cf8879337703899483eecd2382755b9988bab8bab91e5901d9cda21",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-blood",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 374824,
+            "stripped_bytes": 374752,
+            "text_bytes": 302712,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 1.8263613455,
+            "mad_s": 0.044822584,
+            "ci95_low_s": 1.791761967,
+            "ci95_high_s": 1.914482814,
+            "mean_s": 1.8358874849000002,
+            "stddev_s": 0.07602219709583397,
+            "min_s": 1.68514159,
+            "max_s": 1.926551815,
+            "iqr_s": 0.1124305845,
+            "p25_s": 1.79341967825,
+            "p75_s": 1.90585026275,
+            "p95_s": 1.92340599775,
+            "cv_pct": 4.140896308793938,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 281769984,
+            "peak_rss_kib": 275166.0,
+            "peak_rss_mib": 268.716796875,
+            "peak_rss_min_bytes": 281710592,
+            "peak_rss_max_bytes": 281796608,
+            "max_rss_kb": 275192.0,
+            "user_median_ms": 1650.2075,
+            "sys_median_ms": 190.3575,
+            "minor_faults_median": 68471,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 7,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 14676226134,
+            "cycles_median": 6009587002,
+            "branch_misses_median": 20482650,
+            "ipc": 2.4421355625795464,
+            "instructions_ratio": null
+          },
+          "speedup": null,
+          "welch": null,
+          "warnings": [],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 0,
+              "wall_ns": 1813364401,
+              "peak_rss_bytes": 281763840,
+              "user_ns": 1623479000,
+              "sys_ns": 188872000,
+              "minor_faults": 68471,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676049220,
+                "cycles": 5931642661,
+                "branch_misses": 20345326,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 3,
+              "wall_ns": 1914482814,
+              "peak_rss_bytes": 281747456,
+              "user_ns": 1706372000,
+              "sys_ns": 207159000,
+              "minor_faults": 68471,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676049104,
+                "cycles": 6146422985,
+                "branch_misses": 20533133,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 4,
+              "wall_ns": 1791761967,
+              "peak_rss_bytes": 281776128,
+              "user_ns": 1598442000,
+              "sys_ns": 192659000,
+              "minor_faults": 68470,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676403484,
+                "cycles": 5440856986,
+                "branch_misses": 21373897,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 7,
+              "wall_ns": 1919561110,
+              "peak_rss_bytes": 281796608,
+              "user_ns": 1721588000,
+              "sys_ns": 197309000,
+              "minor_faults": 68469,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676403475,
+                "cycles": 6115430417,
+                "branch_misses": 20655758,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 8,
+              "wall_ns": 1879952609,
+              "peak_rss_bytes": 281747456,
+              "user_ns": 1695081000,
+              "sys_ns": 184114000,
+              "minor_faults": 68472,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676048905,
+                "cycles": 6206660076,
+                "branch_misses": 20393080,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 11,
+              "wall_ns": 1926551815,
+              "peak_rss_bytes": 281780224,
+              "user_ns": 1724258000,
+              "sys_ns": 201290000,
+              "minor_faults": 68471,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676049305,
+                "cycles": 6195062788,
+                "branch_misses": 20432168,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 12,
+              "wall_ns": 1790307441,
+              "peak_rss_bytes": 281796608,
+              "user_ns": 1603556000,
+              "sys_ns": 186071000,
+              "minor_faults": 68471,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676049207,
+                "cycles": 5783730402,
+                "branch_misses": 20643272,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 15,
+              "wall_ns": 1685141590,
+              "peak_rss_bytes": 281763840,
+              "user_ns": 1509994000,
+              "sys_ns": 174663000,
+              "minor_faults": 68472,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676402964,
+                "cycles": 5440497745,
+                "branch_misses": 20951550,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 16,
+              "wall_ns": 1798392812,
+              "peak_rss_bytes": 281776128,
+              "user_ns": 1605819000,
+              "sys_ns": 191843000,
+              "minor_faults": 68470,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676403600,
+                "cycles": 5616508298,
+                "branch_misses": 20364639,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 19,
+              "wall_ns": 1839358290,
+              "peak_rss_bytes": 281710592,
+              "user_ns": 1676936000,
+              "sys_ns": 161762000,
+              "minor_faults": 68470,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 14676403291,
+                "cycles": 6087531343,
+                "branch_misses": 20268090,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            1.813364401,
+            1.914482814,
+            1.791761967,
+            1.91956111,
+            1.879952609,
+            1.926551815,
+            1.790307441,
+            1.68514159,
+            1.798392812,
+            1.83935829
+          ]
+        },
+        {
+          "index": 1,
+          "name": "libdeflate",
+          "command": "./out/zlib-libdeflate zc 1 6 - ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 16,
+            "stdout_blake3": "c67d02bd8cf8879337703899483eecd2382755b9988bab8bab91e5901d9cda21",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-libdeflate",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 98544,
+            "stripped_bytes": 92583,
+            "text_bytes": 72934,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 2.5168386705,
+            "mad_s": 0.0815670995,
+            "ci95_low_s": 2.437502958,
+            "ci95_high_s": 2.697289848,
+            "mean_s": 2.5698526506,
+            "stddev_s": 0.16592473936785718,
+            "min_s": 2.41973916,
+            "max_s": 2.940632789,
+            "iqr_s": 0.20853519025,
+            "p25_s": 2.4489494345,
+            "p75_s": 2.65748462475,
+            "p95_s": 2.8392269171,
+            "cv_pct": 6.456585724053777,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 281524224,
+            "peak_rss_kib": 274926.0,
+            "peak_rss_mib": 268.482421875,
+            "peak_rss_min_bytes": 281456640,
+            "peak_rss_max_bytes": 281595904,
+            "max_rss_kb": 274996.0,
+            "user_median_ms": 2316.2745,
+            "sys_median_ms": 199.387,
+            "minor_faults_median": 68412,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 12,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 18662456005,
+            "cycles_median": 8247763334,
+            "branch_misses_median": 119863393,
+            "ipc": 2.262729330273967,
+            "instructions_ratio": 0.7864037900514264
+          },
+          "speedup": {
+            "Slower": {
+              "ratio": 0.7176174334044536,
+              "ci_lo": 0.6678354063590316,
+              "ci_hi": 0.7636937527267075
+            }
+          },
+          "welch": {
+            "t_stat": -12.717026213506967,
+            "df": 12.61911621579304,
+            "p_value": 1.4507934870598815e-08,
+            "significant": true,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 1,
+              "wall_ns": 2715286407,
+              "peak_rss_bytes": 281509888,
+              "user_ns": 2483518000,
+              "sys_ns": 230132000,
+              "minor_faults": 68413,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662455464,
+                "cycles": 9035928838,
+                "branch_misses": 118289329,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 2,
+              "wall_ns": 2697289848,
+              "peak_rss_bytes": 281595904,
+              "user_ns": 2480907000,
+              "sys_ns": 215218000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 14,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662455923,
+                "cycles": 8755055530,
+                "branch_misses": 119430575,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 5,
+              "wall_ns": 2483288864,
+              "peak_rss_bytes": 281518080,
+              "user_ns": 2269420000,
+              "sys_ns": 212418000,
+              "minor_faults": 68413,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662456382,
+                "cycles": 7876503472,
+                "branch_misses": 122523838,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 6,
+              "wall_ns": 2437502958,
+              "peak_rss_bytes": 281559040,
+              "user_ns": 2255277000,
+              "sys_ns": 178005000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662455314,
+                "cycles": 8221035654,
+                "branch_misses": 118527760,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 9,
+              "wall_ns": 2513886082,
+              "peak_rss_bytes": 281522176,
+              "user_ns": 2310348000,
+              "sys_ns": 202421000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662455890,
+                "cycles": 8284589735,
+                "branch_misses": 120240052,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 10,
+              "wall_ns": 2433040184,
+              "peak_rss_bytes": 281501696,
+              "user_ns": 2259075000,
+              "sys_ns": 172275000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662455549,
+                "cycles": 8183895015,
+                "branch_misses": 119369261,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 13,
+              "wall_ns": 2419739160,
+              "peak_rss_bytes": 281526272,
+              "user_ns": 2236684000,
+              "sys_ns": 182336000,
+              "minor_faults": 68411,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662456087,
+                "cycles": 7972580312,
+                "branch_misses": 121476913,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 14,
+              "wall_ns": 2538068955,
+              "peak_rss_bytes": 281526272,
+              "user_ns": 2344009000,
+              "sys_ns": 192909000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 14,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662457974,
+                "cycles": 7910010325,
+                "branch_misses": 121299056,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 17,
+              "wall_ns": 2519791259,
+              "peak_rss_bytes": 281550848,
+              "user_ns": 2322201000,
+              "sys_ns": 196353000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662461793,
+                "cycles": 8274491015,
+                "branch_misses": 119486734,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 18,
+              "wall_ns": 2940632789,
+              "peak_rss_bytes": 281456640,
+              "user_ns": 2702379000,
+              "sys_ns": 237023000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 11,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 18662458815,
+                "cycles": 8595573936,
+                "branch_misses": 120393849,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            2.715286407,
+            2.697289848,
+            2.483288864,
+            2.437502958,
+            2.513886082,
+            2.433040184,
+            2.41973916,
+            2.538068955,
+            2.519791259,
+            2.940632789
+          ]
+        }
+      ],
+      "comparison": null,
+      "notes": []
+    },
+    "zlib_compress_l9": {
+      "schema": "bbench.v1",
+      "version": "bbench 0.1.0",
+      "host": {
+        "os": "Linux",
+        "kernel": "6.12.115",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9554P 64-Core Processor",
+        "cores": 1,
+        "load_1m": 0.4091796875
+      },
+      "config": {
+        "warmup": 3,
+        "runs": 10,
+        "order": "ABBA",
+        "seed": null,
+        "shell": "none",
+        "verify": true,
+        "verify_sort": false,
+        "ignore_failure": false,
+        "cwd": null,
+        "stdin_file": null,
+        "hw": true,
+        "max_load": 0.5,
+        "locked": true
+      },
+      "parity_checked": true,
+      "parity_ok": true,
+      "results": [
+        {
+          "index": 0,
+          "name": "blood-deflate",
+          "command": "./out/zlib-blood zc 1 9 - ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": true,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "BASELINE",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 16,
+            "stdout_blake3": "c67d02bd8cf8879337703899483eecd2382755b9988bab8bab91e5901d9cda21",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-blood",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 374824,
+            "stripped_bytes": 374752,
+            "text_bytes": 302712,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 3.994930957,
+            "mad_s": 0.1077415865,
+            "ci95_low_s": 3.861113148,
+            "ci95_high_s": 4.10138335,
+            "mean_s": 3.9983816335,
+            "stddev_s": 0.18866227302184732,
+            "min_s": 3.728867184,
+            "max_s": 4.371147393,
+            "iqr_s": 0.17339633625,
+            "p25_s": 3.89194341225,
+            "p75_s": 4.0653397485,
+            "p95_s": 4.2811695672,
+            "cv_pct": 4.718465877322996,
+            "outliers_low": 0,
+            "outliers_high": 1
+          },
+          "resources": {
+            "peak_rss_median_bytes": 282310656,
+            "peak_rss_kib": 275694.0,
+            "peak_rss_mib": 269.232421875,
+            "peak_rss_min_bytes": 282259456,
+            "peak_rss_max_bytes": 282402816,
+            "max_rss_kb": 275784.0,
+            "user_median_ms": 3788.675,
+            "sys_median_ms": 198.614,
+            "minor_faults_median": 68655,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 16,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 28257604217,
+            "cycles_median": 13278691604,
+            "branch_misses_median": 66454577,
+            "ipc": 2.12804130555211,
+            "instructions_ratio": null
+          },
+          "speedup": null,
+          "welch": null,
+          "warnings": [
+            "detected 1 statistical outlier(s) (1 slow, 0 fast) across 10 runs"
+          ],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 0,
+              "wall_ns": 3984434205,
+              "peak_rss_bytes": 282370048,
+              "user_ns": 3784819000,
+              "sys_ns": 198194000,
+              "minor_faults": 68655,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 17,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257776357,
+                "cycles": 13296689771,
+                "branch_misses": 65359082,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 3,
+              "wall_ns": 4371147393,
+              "peak_rss_bytes": 282357760,
+              "user_ns": 4163306000,
+              "sys_ns": 205730000,
+              "minor_faults": 68653,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 20,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257937867,
+                "cycles": 13607589388,
+                "branch_misses": 67096154,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 4,
+              "wall_ns": 3994128232,
+              "peak_rss_bytes": 282267648,
+              "user_ns": 3792531000,
+              "sys_ns": 199970000,
+              "minor_faults": 68656,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 18,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257433793,
+                "cycles": 13260693438,
+                "branch_misses": 65721198,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 7,
+              "wall_ns": 3995733682,
+              "peak_rss_bytes": 282304512,
+              "user_ns": 3780460000,
+              "sys_ns": 213935000,
+              "minor_faults": 68653,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257421855,
+                "cycles": 12673881697,
+                "branch_misses": 66987403,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 8,
+              "wall_ns": 4076596321,
+              "peak_rss_bytes": 282267648,
+              "user_ns": 3894258000,
+              "sys_ns": 180981000,
+              "minor_faults": 68657,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257422243,
+                "cycles": 13528505683,
+                "branch_misses": 66708199,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 11,
+              "wall_ns": 4171196669,
+              "peak_rss_bytes": 282304512,
+              "user_ns": 3980953000,
+              "sys_ns": 188700000,
+              "minor_faults": 68653,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257777550,
+                "cycles": 13842463479,
+                "branch_misses": 65723110,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 12,
+              "wall_ns": 4031570031,
+              "peak_rss_bytes": 282259456,
+              "user_ns": 3828949000,
+              "sys_ns": 201210000,
+              "minor_faults": 68656,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257774894,
+                "cycles": 13518815849,
+                "branch_misses": 66200955,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 15,
+              "wall_ns": 3728867184,
+              "peak_rss_bytes": 282316800,
+              "user_ns": 3570460000,
+              "sys_ns": 157380000,
+              "minor_faults": 68655,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 13,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257420304,
+                "cycles": 12911727321,
+                "branch_misses": 65332561,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 16,
+              "wall_ns": 3769029470,
+              "peak_rss_bytes": 282357760,
+              "user_ns": 3567016000,
+              "sys_ns": 199034000,
+              "minor_faults": 68653,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 20,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257421845,
+                "cycles": 12715341568,
+                "branch_misses": 67397443,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 19,
+              "wall_ns": 3861113148,
+              "peak_rss_bytes": 282402816,
+              "user_ns": 3663413000,
+              "sys_ns": 196437000,
+              "minor_faults": 68657,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 16,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 28257774641,
+                "cycles": 12977405414,
+                "branch_misses": 66867387,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            3.984434205,
+            4.371147393,
+            3.994128232,
+            3.995733682,
+            4.076596321,
+            4.171196669,
+            4.031570031,
+            3.728867184,
+            3.76902947,
+            3.861113148
+          ]
+        },
+        {
+          "index": 1,
+          "name": "libdeflate",
+          "command": "./out/zlib-libdeflate zc 1 9 - ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 16,
+            "stdout_blake3": "c67d02bd8cf8879337703899483eecd2382755b9988bab8bab91e5901d9cda21",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-libdeflate",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 98544,
+            "stripped_bytes": 92583,
+            "text_bytes": 72934,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 5.3750841895,
+            "mad_s": 0.1879544285,
+            "ci95_low_s": 5.2210849615,
+            "ci95_high_s": 5.657802771,
+            "mean_s": 5.4214215788,
+            "stddev_s": 0.2538016493305177,
+            "min_s": 5.072802802,
+            "max_s": 5.824978314,
+            "iqr_s": 0.36955869075,
+            "p25_s": 5.24787996925,
+            "p75_s": 5.61743866,
+            "p95_s": 5.786308279049999,
+            "cv_pct": 4.6814593855417375,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 281513984,
+            "peak_rss_kib": 274916.0,
+            "peak_rss_mib": 268.47265625,
+            "peak_rss_min_bytes": 281456640,
+            "peak_rss_max_bytes": 281559040,
+            "max_rss_kb": 274960.0,
+            "user_median_ms": 5194.277,
+            "sys_median_ms": 199.8715,
+            "minor_faults_median": 68412,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 23,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 49036341674,
+            "cycles_median": 18667117827,
+            "branch_misses_median": 167818630,
+            "ipc": 2.6268833854508675,
+            "instructions_ratio": 0.5762584086076453
+          },
+          "speedup": {
+            "Slower": {
+              "ratio": 0.7342851999356398,
+              "ci_lo": 0.7160879310013514,
+              "ci_hi": 0.7410046321393297
+            }
+          },
+          "welch": {
+            "t_stat": -14.229778303673934,
+            "df": 16.619650741490933,
+            "p_value": 9.841377494103864e-11,
+            "significant": true,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 1,
+              "wall_ns": 5378649388,
+              "peak_rss_bytes": 281518080,
+              "user_ns": 5206485000,
+              "sys_ns": 168454000,
+              "minor_faults": 68411,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 32,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036340363,
+                "cycles": 18558888927,
+                "branch_misses": 167072591,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 2,
+              "wall_ns": 5298812770,
+              "peak_rss_bytes": 281456640,
+              "user_ns": 5095833000,
+              "sys_ns": 201159000,
+              "minor_faults": 68413,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 23,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036435285,
+                "cycles": 18577877552,
+                "branch_misses": 166650712,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 5,
+              "wall_ns": 5657802771,
+              "peak_rss_bytes": 281456640,
+              "user_ns": 5430509000,
+              "sys_ns": 224793000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 24,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036340862,
+                "cycles": 19167814539,
+                "branch_misses": 169494398,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 6,
+              "wall_ns": 5371518991,
+              "peak_rss_bytes": 281522176,
+              "user_ns": 5182069000,
+              "sys_ns": 188067000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 17,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036339153,
+                "cycles": 18756358102,
+                "branch_misses": 164929518,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 9,
+              "wall_ns": 5739044903,
+              "peak_rss_bytes": 281559040,
+              "user_ns": 5545201000,
+              "sys_ns": 191858000,
+              "minor_faults": 68413,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 23,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036344345,
+                "cycles": 18876952013,
+                "branch_misses": 169351761,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 10,
+              "wall_ns": 5824978314,
+              "peak_rss_bytes": 281501696,
+              "user_ns": 5593462000,
+              "sys_ns": 222845000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 30,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036342353,
+                "cycles": 18853046780,
+                "branch_misses": 171869187,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 13,
+              "wall_ns": 5496346327,
+              "peak_rss_bytes": 281509888,
+              "user_ns": 5280524000,
+              "sys_ns": 214089000,
+              "minor_faults": 68413,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 22,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036341085,
+                "cycles": 18824530440,
+                "branch_misses": 165124036,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 14,
+              "wall_ns": 5072802802,
+              "peak_rss_bytes": 281559040,
+              "user_ns": 4872334000,
+              "sys_ns": 198584000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 26,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036340215,
+                "cycles": 17294306488,
+                "branch_misses": 167874309,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 17,
+              "wall_ns": 5143357153,
+              "peak_rss_bytes": 281530368,
+              "user_ns": 4937950000,
+              "sys_ns": 203783000,
+              "minor_faults": 68411,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 21,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036342263,
+                "cycles": 17124089007,
+                "branch_misses": 167762952,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 18,
+              "wall_ns": 5230902369,
+              "peak_rss_bytes": 281481216,
+              "user_ns": 5035946000,
+              "sys_ns": 193200000,
+              "minor_faults": 68412,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 23,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 49036353813,
+                "cycles": 18038362970,
+                "branch_misses": 169378682,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            5.378649388,
+            5.29881277,
+            5.657802771,
+            5.371518991,
+            5.739044903,
+            5.824978314,
+            5.496346327,
+            5.072802802,
+            5.143357153,
+            5.230902369
+          ]
+        }
+      ],
+      "comparison": null,
+      "notes": []
+    },
+    "zlib_decompress": {
+      "schema": "bbench.v1",
+      "version": "bbench 0.1.0",
+      "host": {
+        "os": "Linux",
+        "kernel": "6.12.115",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9554P 64-Core Processor",
+        "cores": 1,
+        "load_1m": 0.40576171875
+      },
+      "config": {
+        "warmup": 3,
+        "runs": 10,
+        "order": "ABBA",
+        "seed": null,
+        "shell": "none",
+        "verify": true,
+        "verify_sort": false,
+        "ignore_failure": false,
+        "cwd": null,
+        "stdin_file": null,
+        "hw": true,
+        "max_load": 0.5,
+        "locked": true
+      },
+      "parity_checked": true,
+      "parity_ok": true,
+      "results": [
+        {
+          "index": 0,
+          "name": "blood-deflate",
+          "command": "./out/zlib-blood zd 3 6 ./.work/dump ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": true,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "BASELINE",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 51,
+            "stdout_blake3": "5f6e613faf18f10279d35435aa613d8635abb57a87034f32d5405bac9cdd85f4",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-blood",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 374824,
+            "stripped_bytes": 374752,
+            "text_bytes": 302712,
+            "is_stripped": true,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 0.945787808,
+            "mad_s": 0.0493836755,
+            "ci95_low_s": 0.89630349,
+            "ci95_high_s": 1.004275666,
+            "mean_s": 0.9496337642,
+            "stddev_s": 0.06119228781890063,
+            "min_s": 0.854938396,
+            "max_s": 1.040484207,
+            "iqr_s": 0.085623486,
+            "p25_s": 0.91410008875,
+            "p75_s": 0.99972357475,
+            "p95_s": 1.0282277703,
+            "cv_pct": 6.443777604143093,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 348356608,
+            "peak_rss_kib": 340192.0,
+            "peak_rss_mib": 332.21875,
+            "peak_rss_min_bytes": 348327936,
+            "peak_rss_max_bytes": 348454912,
+            "max_rss_kb": 340288.0,
+            "user_median_ms": 728.6425,
+            "sys_median_ms": 205.857,
+            "minor_faults_median": 84710,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 7,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 5827294466,
+            "cycles_median": 2642240125,
+            "branch_misses_median": 10208116,
+            "ipc": 2.2054371254391576,
+            "instructions_ratio": null
+          },
+          "speedup": null,
+          "welch": null,
+          "warnings": [],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 0,
+              "wall_ns": 935408126,
+              "peak_rss_bytes": 348327936,
+              "user_ns": 726045000,
+              "sys_ns": 207488000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827294706,
+                "cycles": 2632075591,
+                "branch_misses": 10479552,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 3,
+              "wall_ns": 875632010,
+              "peak_rss_bytes": 348327936,
+              "user_ns": 693974000,
+              "sys_ns": 180254000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827294421,
+                "cycles": 2550918298,
+                "branch_misses": 10213337,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 4,
+              "wall_ns": 854938396,
+              "peak_rss_bytes": 348352512,
+              "user_ns": 685811000,
+              "sys_ns": 168664000,
+              "minor_faults": 84708,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 5,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827294347,
+                "cycles": 2520060651,
+                "branch_misses": 10083357,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 7,
+              "wall_ns": 913141795,
+              "peak_rss_bytes": 348327936,
+              "user_ns": 716468000,
+              "sys_ns": 196127000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827294414,
+                "cycles": 2635805635,
+                "branch_misses": 10371773,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 8,
+              "wall_ns": 956167490,
+              "peak_rss_bytes": 348360704,
+              "user_ns": 731240000,
+              "sys_ns": 224108000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827306965,
+                "cycles": 2648674616,
+                "branch_misses": 10175582,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 11,
+              "wall_ns": 986067301,
+              "peak_rss_bytes": 348430336,
+              "user_ns": 767597000,
+              "sys_ns": 216582000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827294752,
+                "cycles": 2787455523,
+                "branch_misses": 10493113,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 12,
+              "wall_ns": 1013247681,
+              "peak_rss_bytes": 348348416,
+              "user_ns": 780977000,
+              "sys_ns": 231650000,
+              "minor_faults": 84711,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827294458,
+                "cycles": 2888900579,
+                "branch_misses": 10202895,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 15,
+              "wall_ns": 1004275666,
+              "peak_rss_bytes": 348381184,
+              "user_ns": 802980000,
+              "sys_ns": 199665000,
+              "minor_faults": 84710,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827294474,
+                "cycles": 2928662233,
+                "branch_misses": 10197738,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 16,
+              "wall_ns": 916974970,
+              "peak_rss_bytes": 348454912,
+              "user_ns": 712086000,
+              "sys_ns": 204226000,
+              "minor_faults": 84711,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827294429,
+                "cycles": 2634131129,
+                "branch_misses": 10222203,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 19,
+              "wall_ns": 1040484207,
+              "peak_rss_bytes": 348405760,
+              "user_ns": 819542000,
+              "sys_ns": 220350000,
+              "minor_faults": 84709,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 6,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5827334152,
+                "cycles": 2959275696,
+                "branch_misses": 10149168,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            0.935408126,
+            0.87563201,
+            0.854938396,
+            0.913141795,
+            0.95616749,
+            0.986067301,
+            1.013247681,
+            1.004275666,
+            0.91697497,
+            1.040484207
+          ]
+        },
+        {
+          "index": 1,
+          "name": "libdeflate",
+          "command": "./out/zlib-libdeflate zd 3 6 ./.work/dump ./.work/silesia/dickens ./.work/silesia/mozilla ./.work/silesia/mr ./.work/silesia/nci ./.work/silesia/ooffice ./.work/silesia/osdb ./.work/silesia/reymont ./.work/silesia/samba ./.work/silesia/sao ./.work/silesia/webster ./.work/silesia/x-ray ./.work/silesia/xml",
+          "is_baseline": false,
+          "disqualified": false,
+          "parity": {
+            "checked": true,
+            "status": "PASS",
+            "matches_baseline": true,
+            "exit_code": 0,
+            "stdout_bytes": 51,
+            "stdout_blake3": "5f6e613faf18f10279d35435aa613d8635abb57a87034f32d5405bac9cdd85f4",
+            "sorted": false,
+            "reason": ""
+          },
+          "binary": {
+            "path": "./out/zlib-libdeflate",
+            "format": "ELF64",
+            "arch": "x86_64",
+            "file_bytes": 98544,
+            "stripped_bytes": 92583,
+            "text_bytes": 72934,
+            "is_stripped": false,
+            "linkage": "dynamic",
+            "needed_libs": [
+              "libc.so.6"
+            ]
+          },
+          "stats": {
+            "runs": 10,
+            "median_s": 1.204191317,
+            "mad_s": 0.0603092125,
+            "ci95_low_s": 1.1174301105,
+            "ci95_high_s": 1.2728100955,
+            "mean_s": 1.1954044916,
+            "stddev_s": 0.09109793465690234,
+            "min_s": 1.063458227,
+            "max_s": 1.326893145,
+            "iqr_s": 0.10533586025,
+            "p25_s": 1.13587425775,
+            "p75_s": 1.241210118,
+            "p95_s": 1.32454362075,
+            "cv_pct": 7.620678631964273,
+            "outliers_low": 0,
+            "outliers_high": 0
+          },
+          "resources": {
+            "peak_rss_median_bytes": 348430336,
+            "peak_rss_kib": 340264.0,
+            "peak_rss_mib": 332.2890625,
+            "peak_rss_min_bytes": 348364800,
+            "peak_rss_max_bytes": 348508160,
+            "max_rss_kb": 340340.0,
+            "user_median_ms": 965.024,
+            "sys_median_ms": 224.0875,
+            "minor_faults_median": 84693,
+            "major_faults_median": 0,
+            "voluntary_csw_median": 1,
+            "involuntary_csw_median": 9,
+            "peak_rss_floor_bytes": null
+          },
+          "hw": {
+            "instructions_median": 5754097406,
+            "cycles_median": 3402508514,
+            "branch_misses_median": 37473571,
+            "ipc": 1.691133874411813,
+            "instructions_ratio": 1.0127208586916994
+          },
+          "speedup": {
+            "Slower": {
+              "ratio": 0.7890114303010146,
+              "ci_lo": 0.7636241733692881,
+              "ci_hi": 0.8233816691325478
+            }
+          },
+          "welch": {
+            "t_stat": -7.082015376460791,
+            "df": 15.747935102613063,
+            "p_value": 2.8394604330316532e-06,
+            "significant": true,
+            "n_a": 10,
+            "n_b": 10
+          },
+          "warnings": [],
+          "samples": [
+            {
+              "round": 0,
+              "seq": 1,
+              "wall_ns": 1197446688,
+              "peak_rss_bytes": 348385280,
+              "user_ns": 945878000,
+              "sys_ns": 250580000,
+              "minor_faults": 84693,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754097422,
+                "cycles": 3390341023,
+                "branch_misses": 37450188,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 1,
+              "seq": 2,
+              "wall_ns": 1063458227,
+              "peak_rss_bytes": 348508160,
+              "user_ns": 878250000,
+              "sys_ns": 184526000,
+              "minor_faults": 84694,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754096849,
+                "cycles": 3241652707,
+                "branch_misses": 37489899,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 2,
+              "seq": 5,
+              "wall_ns": 1074962423,
+              "peak_rss_bytes": 348405760,
+              "user_ns": 878172000,
+              "sys_ns": 196211000,
+              "minor_faults": 84695,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754097120,
+                "cycles": 3242750467,
+                "branch_misses": 37440877,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 3,
+              "seq": 6,
+              "wall_ns": 1223948211,
+              "peak_rss_bytes": 348364800,
+              "user_ns": 984170000,
+              "sys_ns": 237999000,
+              "minor_faults": 84693,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754097391,
+                "cycles": 3346284603,
+                "branch_misses": 37512778,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 4,
+              "seq": 9,
+              "wall_ns": 1127866411,
+              "peak_rss_bytes": 348504064,
+              "user_ns": 918956000,
+              "sys_ns": 207322000,
+              "minor_faults": 84695,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 9,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754097048,
+                "cycles": 3364099999,
+                "branch_misses": 37457243,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 5,
+              "seq": 10,
+              "wall_ns": 1246964087,
+              "peak_rss_bytes": 348454912,
+              "user_ns": 1027061000,
+              "sys_ns": 218876000,
+              "minor_faults": 84694,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754097753,
+                "cycles": 3511858653,
+                "branch_misses": 37613401,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 6,
+              "seq": 13,
+              "wall_ns": 1326893145,
+              "peak_rss_bytes": 348487680,
+              "user_ns": 1080349000,
+              "sys_ns": 244815000,
+              "minor_faults": 84695,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 12,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754097568,
+                "cycles": 3629462497,
+                "branch_misses": 37402328,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 7,
+              "seq": 14,
+              "wall_ns": 1159897798,
+              "peak_rss_bytes": 348459008,
+              "user_ns": 935581000,
+              "sys_ns": 223660000,
+              "minor_faults": 84693,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 7,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754097066,
+                "cycles": 3414676005,
+                "branch_misses": 37355014,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 8,
+              "seq": 17,
+              "wall_ns": 1210935946,
+              "peak_rss_bytes": 348364800,
+              "user_ns": 984652000,
+              "sys_ns": 224515000,
+              "minor_faults": 84693,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 10,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754120031,
+                "cycles": 3510374174,
+                "branch_misses": 37757107,
+                "cache_misses": null
+              }
+            },
+            {
+              "round": 9,
+              "seq": 18,
+              "wall_ns": 1321671980,
+              "peak_rss_bytes": 348385280,
+              "user_ns": 1052323000,
+              "sys_ns": 268650000,
+              "minor_faults": 84693,
+              "major_faults": 0,
+              "voluntary_csw": 1,
+              "involuntary_csw": 8,
+              "exit_code": 0,
+              "hw": {
+                "instructions": 5754141821,
+                "cycles": 3509747645,
+                "branch_misses": 37624357,
+                "cache_misses": null
+              }
+            }
+          ],
+          "samples_s": [
+            1.197446688,
+            1.063458227,
+            1.074962423,
+            1.223948211,
+            1.127866411,
+            1.246964087,
+            1.326893145,
+            1.159897798,
+            1.210935946,
+            1.32167198
+          ]
+        }
+      ],
+      "comparison": null,
+      "notes": []
+    }
+  }
+}

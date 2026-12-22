@@ -1,0 +1,135 @@
+[benchmark]
+name = "temporal-mini"
+description = "Deterministic, zero-unsafe durable workflow engine (single-node replay + binary CRC-32 WAL + virtual-clock simulator) compared against a reduced hand-written Go reference engine (NOT Temporal)."
+tier = "idiomatic-safe"
+unsafe = false
+scope_caveat = true
+scope_summary = "Single-node only (no network RPC, Raft, or distributed consensus). The Go rival (go/main.go) is a reduced hand-written reference implementation by the same author — NOT Temporal — implementing only sequential WorkflowCtx.Step + verify-wal and omitting mutex locking, retries/step_attempt/step_retry, timers/sleep, random, signal/wait_signal/SignalMissed, fault injection, lenient tail recovery, idempotent history application, and the conformance suite."
+status = "DIRECTIONAL / NEEDS_RERUN"
+rerun_target = "v0.0.13"
+status_reason = "Archived v0.0.12 receipt ran unlocked (locked=false) at load_1m = 1.71-1.82 (1.75-1.82 on in-mem/b1000/sim, 1.71 on b250 — well above the 0.5 cap) with --max-load 2.0 and high CVs (up to 53.4% / 64.3% on fsync). Receipt records 8/8 conformance & blood tests whereas current blood/main.blood defines 11/11 (and receipt omits binary SHA-256 hashes). Both fsync rows are Inconclusive (not ties)."
+blood_version = "0.0.12"
+cpu_target = "x86-64-v3"
+parity_mode = "stdout-blake3+wal-cmp"
+receipt = "../../results/v0.0.12/temporal-mini.json"
+locked = false
+max_load_flag = 2.0
+observed_load_1m_range = "1.71-1.82 (exceeds 0.5 cap; directional only)"
+
+[environment]
+cpu_target = "x86-64-v3"
+blood_version = "0.0.12"
+blood_commit = "c289a641"
+blood_store_vintage = "6d46aeab"
+blood_env = "BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+blood_overflow_checks = true
+go_version = "go1.27.4 linux/amd64"
+go_env = "GOAMD64=v3"
+go_overflow_checks = false
+glibc = "2.39-0ubuntu8.9"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux 7.0.0-linux-vm x86_64)"
+wal_fs = "ext4"
+harness = "bbench 0.1.0"
+pmu_counters = "unavailable (kernel.perf_event_paranoid=4)"
+allocators = "Blood default (libc.so.6) vs Go runtime allocator"
+
+[build.blood]
+dir = "blood"
+entry = "bflow.main"
+variants = [
+    { name = "blood-release", flags = ["--release"] },
+    { name = "blood-release-thin", flags = ["--release", "--lto=thin"] },
+]
+
+[build.go]
+dir = "go"
+env = { GOAMD64 = "v3" }
+command = "go build -o bflow-go ."
+
+[verify]
+conformance = "out/bflow test out/bflow-conformance.wal"
+blood_test = "blood test"
+scrub_env = { BLOOD_RT_SCRUB = "1", BLOOD_RT_NOCACHE = "1" }
+negative_control = "tests/neg_nondeterministic.blood"
+source_test_count = 11
+receipt_recorded_test_count = 8
+test_count_discrepancy_note = "Current blood/main.blood defines 11 conformance cases (report_case 1..11) and 11 test blocks (lines 1384-1428). results/v0.0.12/temporal-mini.json records 8 passed (0 failed, 0 refused) for both conformance_tests and blood_test (prior to tests 9-11: SignalMissed, uncommitted wal_buf batch drop, torn last frame / zero-filled tail recovery). Receipt also omits timed binary SHA-256 hashes; the 8-vs-11 gap alone does not prove the timed binary changed, but requires a fresh rebuild + rerun on v0.0.13 recording binary hashes and 11/11."
+
+[[workloads]]
+name = "seq3-in-mem-50k"
+description = "50,000 3-step sequential workflows (400,000 events), in-memory WAL framing + CRC-32, group-commit batch 250 (single-node)"
+blood_args = ["bench", "--mode", "in-mem", "--steps", "3", "--workflows", "50000", "--batch", "250"]
+go_args = ["bench", "--mode", "in-mem", "--steps", "3", "--workflows", "50000", "--batch", "250"]
+workflows = 50000
+events = 400000
+batch = 250
+durability = "in-mem"
+archived_load_1m = 1.7544
+archived_verdict_go_vs_blood_release = "Inconclusive (Bimodal): 1.39x [1.26..1.70]"
+
+[[workloads]]
+name = "seq3-replay-50k"
+description = "50,000 3-step sequential workflows executed and immediately replayed from history (400,000 recorded + 400,000 replayed events, single-node)"
+blood_args = ["bench", "--mode", "in-mem", "--steps", "3", "--workflows", "50000", "--batch", "250", "--replay"]
+go_args = ["bench", "--mode", "in-mem", "--steps", "3", "--workflows", "50000", "--batch", "250", "--replay"]
+workflows = 50000
+events = 400000
+batch = 250
+durability = "in-mem"
+archived_load_1m = 1.7744
+archived_verdict_go_vs_blood_release = "Faster (Go): 1.52x [1.30..1.70]"
+
+[[workloads]]
+name = "seq10-in-mem-50k"
+description = "50,000 10-step sequential workflows (1,100,000 events), in-memory WAL framing + CRC-32, group-commit batch 250 (single-node)"
+blood_args = ["bench", "--mode", "in-mem", "--steps", "10", "--workflows", "50000", "--batch", "250"]
+go_args = ["bench", "--mode", "in-mem", "--steps", "10", "--workflows", "50000", "--batch", "250"]
+workflows = 50000
+events = 1100000
+batch = 250
+durability = "in-mem"
+archived_load_1m = 1.7744
+archived_verdict_go_vs_blood_release = "Inconclusive (Bimodal): 1.48x [1.24..1.72]"
+
+[[workloads]]
+name = "seq3-fsync-10k-b250"
+description = "10,000 3-step sequential workflows (80,000 events), durable disk WAL with fsync every 250 workflows (40 fsyncs, single-node)"
+blood_args = ["bench", "--mode", "fsync", "--steps", "3", "--workflows", "10000", "--batch", "250", "--wal", "out/bb-temporal-wal.bin"]
+go_args = ["bench", "--mode", "fsync", "--steps", "3", "--workflows", "10000", "--batch", "250", "--wal", "out/bb-temporal-wal.bin"]
+prepare = "mkdir -p out && rm -f out/bb-temporal-wal.bin"
+cleanup = "rm -f out/bb-temporal-wal.bin"
+workflows = 10000
+events = 80000
+batch = 250
+durability = "fsync"
+status = "Inconclusive"
+inconclusive_is_not_tie = true
+archived_load_1m = 1.7119
+archived_verdict_go_vs_blood_release = "Inconclusive (Bimodal): 1.11x [0.93..1.48]"
+note = "Strictly Inconclusive (disk-bound, noisy; CV 53.4% release / 30.3% thin / 9.3% Go). NOT a tie; wide interval cannot rule out a substantial difference either way."
+
+[[workloads]]
+name = "seq3-fsync-10k-b1000"
+description = "10,000 3-step sequential workflows (80,000 events), durable disk WAL with fsync every 1,000 workflows (10 fsyncs, single-node)"
+blood_args = ["bench", "--mode", "fsync", "--steps", "3", "--workflows", "10000", "--batch", "1000", "--wal", "out/bb-temporal-wal.bin"]
+go_args = ["bench", "--mode", "fsync", "--steps", "3", "--workflows", "10000", "--batch", "1000", "--wal", "out/bb-temporal-wal.bin"]
+prepare = "mkdir -p out && rm -f out/bb-temporal-wal.bin"
+cleanup = "rm -f out/bb-temporal-wal.bin"
+workflows = 10000
+events = 80000
+batch = 1000
+durability = "fsync"
+status = "Inconclusive"
+inconclusive_is_not_tie = true
+archived_load_1m = 1.8154
+archived_verdict_go_vs_blood_release = "Inconclusive (Bimodal): 1.05x [0.83..1.39]"
+note = "Strictly Inconclusive (disk-bound, noisy; CV 64.3% release / 23.9% thin / 25.4% Go). NOT a tie; wide interval cannot rule out a substantial difference either way."
+
+[rerun_requirements]
+target_version = "v0.0.13"
+steps = [
+  "Rebuild both Blood variants and Go from current source, storing SHA-256 hashes of all timed binaries in the receipt.",
+  "Record the 11/11 conformance and blood test result alongside the timed binaries.",
+  "Rerun with bbench --hw --lock --order abba --runs 20 --warmup 3 --max-load 0.5 on a quiet host (load_1m <= 0.5).",
+  "Report both fixed Blood builds without per-row best-of-two picking, keep fsync labeled strictly Inconclusive unless resolved, and add a reproducible run.sh.",
+]

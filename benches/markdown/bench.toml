@@ -1,0 +1,326 @@
+[benchmark]
+name = "markdown"
+title = "Markdown & GFM HTML/ANSI rendering (pkg/md vs md4c, pulldown-cmark, comrak)"
+category = "parsing"
+tier = "idiomatic-safe-vs-library-rivals"
+unsafe_allowed = false
+unsafe_allowed_blood = false
+ffi_allowed_blood = false
+blood_repo_dep = true
+blood_repo = "https://github.com/anomalyco/blood"
+blood_commit = "d55636d4ce536d48b0efaa3c3886f1fe924b7641"
+blood_source_v0_0_14 = "fa3b06aaa70883de78210261f31c79247f118a2d"  # v0.0.14 source pin (see results/v0.0.14/markdown.json)
+blood_version = "0.0.13"
+cpu_target = "x86-64-v3"
+build_notes = "benches/markdown/BUILD.md"
+runner = "benches/markdown/run.sh"
+receipt = "results/v0.0.13/markdown.json"
+description = "Thin pinned wrapper around pure-Blood pkg/md (zero unsafe, zero FFI, 652/652 CommonMark 0.31.2 byte-exact) benchmarked end-to-end against C md4c v0.6.0, Rust pulldown-cmark 0.13.6 (html and html+simd), and Rust comrak 1.4.0 on CommonMark 0.31.2 and GFM across 3.31-3.91 MiB real public Markdown corpora, plus Blood-only plain HTML5 and 80-column ANSI modes."
+
+[headline]
+workload = "real_docs_cm"
+blood_variant = "blood-thin"
+primary_rivals = ["md4c-thin", "pulldown-simd-thin", "comrak-thin"]
+note = "On a shared KVM VM (10-run A/A control CV 29.5-31.4%, paired CI [0.792..1.130]), lead with deterministic user-space instructions:u and cycles:u alongside 2-arm pairwise ABBA wall-clock medians, 95% CIs, and exact bbench verdicts."
+
+[environment]
+blood_version = "blood 0.0.13 (#23cf2d4e, store vintage #6d46aeab)"
+blood_binary_sha256 = "a945b9eb93c109ed34b1b42d400f4e12ad163fc620a23a1443b95b2215cd41eb"
+blood_compiler_zmm_instructions = 0
+blood_env = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3"
+bbench_version = "0.1.0"
+c_compiler = "clang-23 23.1.6"
+rustc = "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+cargo = "cargo 1.100.0 (3acc79c0c 2026-11-05)"
+cpu_target = "x86-64-v3"
+os = "Ubuntu 24.04.5 LTS"
+kernel = "6.12-linux-vm"
+host_cpu = "AMD EPYC 9554P 64-Core Processor (8 vCPU VM, Linux x86_64)"
+glibc = "2.39-0ubuntu8.9"
+pinning = "taskset -c 2"
+pmu_counters = "available (perf_event_paranoid=1, instructions:u/cycles:u/branch-misses:u/IPC)"
+allocators = "Blood default (libc.so.6) vs glibc 2.39 malloc (C md4c, Rust pulldown-cmark, Rust comrak)"
+
+[rivals.md4c]
+repo = "https://github.com/mity/md4c"
+tag = "v0.6.0"
+commit = "7fc1815a5eeba2af7d6120a76202bf59f3b6e6e4"
+language = "C"
+commonmark_flags = "MD_DIALECT_COMMONMARK + MD_HTML_FLAG_XHTML | MD_HTML_FLAG_SKIP_UTF8_BOM"
+gfm_flags = "MD_FLAG_PERMISSIVEAUTOLINKS | MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH | MD_FLAG_TASKLISTS + MD_HTML_FLAG_XHTML | MD_HTML_FLAG_SKIP_UTF8_BOM (omits MD_FLAG_ADMONITIONS and MD_FLAG_FOOTNOTES)"
+utf8_validation = false
+tagfilter = false
+zmm_instructions = 0
+
+[rivals.pulldown_cmark]
+repo = "https://github.com/pulldown-cmark/pulldown-cmark"
+crate = "pulldown-cmark = 0.13.6"
+language = "Rust"
+features_default = ["html"]
+features_simd = ["html", "simd"]
+commonmark_flags = "Options::empty()"
+gfm_flags = "ENABLE_TABLES | ENABLE_STRIKETHROUGH | ENABLE_TASKLISTS (omits ENABLE_GFM alerts and ENABLE_FOOTNOTES)"
+utf8_validation = true
+extended_autolinks = false
+tagfilter = false
+zmm_instructions = 0
+
+[rivals.comrak]
+repo = "https://github.com/kivikakk/comrak"
+crate = "comrak = 1.4.0"
+language = "Rust"
+features = "default-features = false"
+commonmark_flags = "Options::default(), render.r#unsafe = true"
+gfm_flags = "render.r#unsafe = true, extension.{table, strikethrough, tasklist, autolink} = true"
+utf8_validation = true
+tagfilter = false
+tagfilter_note = "Removed upstream in comrak 0.56.0."
+zmm_instructions = 923
+zmm_note = "Runtime-dispatched AVX-512 inside transitive memchr-n 0.1.10 / fearless_simd 1.3.0 (0 %zmm outside Avx512 dispatch entries)."
+
+[build.blood_release]
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db-markdown build --release md_bench.main -o out/md_blood_rel"
+binary = "out/md_blood_rel"
+strip_all_bytes = 466824
+strip_all_sha256 = "d8468fa35b6320efa4021c92100febaeec6b5d1a9527aa736b6dbc3bce528e29"
+zmm_instructions = 0
+
+[build.blood_thin]
+command = "LC_ALL=C BLOOD_CPU=x86-64-v3 BLOOD_JOBS=3 blood --db .blood-db-markdown build --release --lto=thin md_bench.main -o out/md_blood_thin"
+binary = "out/md_blood_thin"
+strip_all_bytes = 475376
+strip_all_sha256 = "f8f6fdef0a7ae4bc9558341addfa05fcd85598aa0ae1adb33e22dc80a925e734"
+zmm_instructions = 0
+
+[build.md4c_release]
+command = "clang-23 -O3 -DNDEBUG -march=x86-64-v3 -Ibuild/vendor/md4c/src c/main.c build/vendor/md4c/src/md4c.c build/vendor/md4c/src/md4c-html.c build/vendor/md4c/src/entity.c -o out/md_md4c_rel"
+binary = "out/md_md4c_rel"
+strip_all_bytes = 219624
+strip_all_sha256 = "4036fcc55d3aae7dd8ca6110854b8b6b915f99d5568049979e3245bc4d46caa2"
+zmm_instructions = 0
+
+[build.md4c_thin]
+command = "clang-23 -O3 -DNDEBUG -march=x86-64-v3 -flto=thin -fuse-ld=lld -Ibuild/vendor/md4c/src c/main.c build/vendor/md4c/src/md4c.c build/vendor/md4c/src/md4c-html.c build/vendor/md4c/src/entity.c -o out/md_md4c_thin"
+binary = "out/md_md4c_thin"
+strip_all_bytes = 214520
+strip_all_sha256 = "75bcabe8a640febab176463cc1cf5e26ce29b40b4b42897a59d9f71fe2c398a"
+zmm_instructions = 0
+
+[build.pulldown_release]
+command = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked --manifest-path rust-pulldown/Cargo.toml"
+binary = "out/md_pulldown_rel"
+strip_all_bytes = 781312
+strip_all_sha256 = "f232de5ac2983796a29b68f2884feece62198afe7f7c87603b809b861696233e"
+zmm_instructions = 0
+
+[build.pulldown_thin]
+command = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --profile release-thin --locked --manifest-path rust-pulldown/Cargo.toml"
+binary = "out/md_pulldown_thin"
+strip_all_bytes = 768464
+strip_all_sha256 = "4c03b6fb73d7de4782421f27e25ec2483ece461e705c7bdec1f13218319917eb"
+zmm_instructions = 0
+
+[build.pulldown_simd_release]
+command = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked --manifest-path rust-pulldown-simd/Cargo.toml"
+binary = "out/md_pulldown_simd_rel"
+strip_all_bytes = 793520
+strip_all_sha256 = "2ecb60ddcb8ec12d98132df76a02bb5171d78a3cd1a83a1789dbaea12fa0340f"
+zmm_instructions = 0
+
+[build.pulldown_simd_thin]
+command = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --profile release-thin --locked --manifest-path rust-pulldown-simd/Cargo.toml"
+binary = "out/md_pulldown_simd_thin"
+strip_all_bytes = 770616
+strip_all_sha256 = "659dd71541a6da40736f5c2b486fe4cdef96c723bd17302c007b23750ba8ee24"
+zmm_instructions = 0
+
+[build.comrak_release]
+command = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --release --locked --manifest-path rust-comrak/Cargo.toml"
+binary = "out/md_comrak_rel"
+strip_all_bytes = 1162280
+strip_all_sha256 = "f0c549ac49aeb2b4a7948ba5f725c575e4292966b0227655894328fef89be16a"
+zmm_instructions = 923
+
+[build.comrak_thin]
+command = "RUSTFLAGS='-C target-cpu=x86-64-v3' cargo build --profile release-thin --locked --manifest-path rust-comrak/Cargo.toml"
+binary = "out/md_comrak_thin"
+strip_all_bytes = 1111840
+strip_all_sha256 = "a44bbabc57e912d29685fe5d36dcc573ba544f65fc6049d478f9edeaa03cfcfc"
+zmm_instructions = 923
+
+[data]
+verifier = "python3 data/verify.py out data/generated"
+spec_json_url = "https://spec.commonmark.org/0.31.2/spec.json"
+spec_json_bytes = 140487
+spec_json_sha256 = "d431b29d97b6f73e69d547109cf5081578fac931e72afe95639ebe766c1b2a20"
+cm_spec_20x_bytes = 4100519
+cm_spec_20x_sha256 = "7f1b024db2d77202b56520dd24c8047140981b6f02a528ad62a978983c1bfcc5"
+gfm_spec_16x_bytes = 3466895
+gfm_spec_16x_sha256 = "c1361ce948a546efdbc79ac94545dca79eaca1f6f901dfae306d88e9ade7ee0a"
+real_docs_bytes = 3513590
+real_docs_sha256 = "20e1813ecf64692329db8e44a89906122221c87eb71642a43a10fe8439a20898"
+
+[[data.sources]]
+file = "rust_1.85.0_RELEASES.md"
+url = "https://raw.githubusercontent.com/rust-lang/rust/1.85.0/RELEASES.md"
+bytes = 793500
+sha256 = "7d6a1892e6ecf23f5cb5056f57e6db0ba0be95915843f69d663e403a80fa4c61"
+
+[[data.sources]]
+file = "node_v22.14.0_CHANGELOG_V22.md"
+url = "https://raw.githubusercontent.com/nodejs/node/v22.14.0/doc/changelogs/CHANGELOG_V22.md"
+bytes = 497527
+sha256 = "b287c0c8e7712e8e8ce4d41b387540ff01bc8ab55d0651b91fa9c3d3825e90b4"
+
+[[data.sources]]
+file = "node_v22.14.0_CHANGELOG_V20.md"
+url = "https://raw.githubusercontent.com/nodejs/node/v22.14.0/doc/changelogs/CHANGELOG_V20.md"
+bytes = 451598
+sha256 = "92f66acde6895fbdbbaf6ddf4debe54c27334bbe7dab09d60b022959d388cce2"
+
+[[data.sources]]
+file = "cargo_0.86.0_CHANGELOG.md"
+url = "https://raw.githubusercontent.com/rust-lang/cargo/0.86.0/CHANGELOG.md"
+bytes = 324435
+sha256 = "f66cd9d4b25fc9635f545e2ca0961bc3d190df0c95b2c8766792794da3c6021d"
+
+[[data.sources]]
+file = "node_v22.14.0_fs.md"
+url = "https://raw.githubusercontent.com/nodejs/node/v22.14.0/doc/api/fs.md"
+bytes = 266824
+sha256 = "e3d3f53503aa16aa72bfee4f9e14a43cdec61b9b7a4a2d303624dbec7761adea"
+
+[[data.sources]]
+file = "ruff_0.9.7_CHANGELOG.md"
+url = "https://raw.githubusercontent.com/astral-sh/ruff/0.9.7/CHANGELOG.md"
+bytes = 256969
+sha256 = "b6cf48856623a419610f5a96a74a4735acc7338abb867251a13e01849c181d54"
+
+[[data.sources]]
+file = "gfm_spec_0.29.0.gfm.14.txt"
+url = "https://raw.githubusercontent.com/github/cmark-gfm/0.29.0.gfm.14/test/spec.txt"
+bytes = 216680
+sha256 = "7d8e5814befec287ac116786d81ff14e0adc9b13295b4494649e995408fd871c"
+
+[[data.sources]]
+file = "cm_spec_0.31.2.txt"
+url = "https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt"
+bytes = 205025
+sha256 = "257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80"
+
+[[data.sources]]
+file = "node_v22.14.0_crypto.md"
+url = "https://raw.githubusercontent.com/nodejs/node/v22.14.0/doc/api/crypto.md"
+bytes = 197814
+sha256 = "ccd599b27df99c7a52add5515e66c5a971cbbd74fa27f29adca48cd9a6324b2e"
+
+[[data.sources]]
+file = "node_v22.14.0_stream.md"
+url = "https://raw.githubusercontent.com/nodejs/node/v22.14.0/doc/api/stream.md"
+bytes = 153791
+sha256 = "edfd61d554e94406479701f101f84a93fb1f9d2c1698a78332b32954642d3952"
+
+[[data.sources]]
+file = "ripgrep_14.1.1_CHANGELOG.md"
+url = "https://raw.githubusercontent.com/BurntSushi/ripgrep/14.1.1/CHANGELOG.md"
+bytes = 82502
+sha256 = "d60f8cf2583aa295378437ca8856246991107a2c24aec62e329ef6a016bb84f4"
+
+[[data.sources]]
+file = "ripgrep_14.1.1_GUIDE.md"
+url = "https://raw.githubusercontent.com/BurntSushi/ripgrep/14.1.1/GUIDE.md"
+bytes = 40701
+sha256 = "9dd96f163700ab5b41296cef3555b535c80c19e2ea25c7925c21b133d96d9537"
+
+[[data.sources]]
+file = "md4c_v0.6.0_README.md"
+url = "https://raw.githubusercontent.com/mity/md4c/v0.6.0/README.md"
+bytes = 15801
+sha256 = "d41d56bff54ca8aa9b3fd6635fd305a1b82a82d8089cfb468c3b0800331347f6"
+
+[[data.sources]]
+file = "pulldown_0.13.6_README.md"
+url = "https://raw.githubusercontent.com/pulldown-cmark/pulldown-cmark/v0.13.6/README.md"
+bytes = 7271
+sha256 = "83c86a8d5c92c4d033667da29bc16288cdf6ba855cb8368f296bd35d49eb163d"
+
+[[data.sources]]
+file = "rust_1.85.0_README.md"
+url = "https://raw.githubusercontent.com/rust-lang/rust/1.85.0/README.md"
+bytes = 3138
+sha256 = "0f0d7a250d44e4f69929d45a1128d7ec341a4291ffc0c0a9686344cc46d8dedf"
+
+[[workload]]
+name = "cm_spec_20x"
+label = "CommonMark 0.31.2 spec.txt x 20 (3.911 MiB)"
+mode = "commonmark"
+input = "data/generated/cm_spec_20x.md"
+input_bytes = 4100519
+runs = 10
+warmup = 3
+order = "abba"
+max_load_gate = 0.5
+blood_output_bytes = 4568920
+blood_output_sha256 = "2c03224a719f9918f249208a6bf12c95e903eacbcb5b02d30184a2a1c2f9721b"
+blood_output_blake3 = "8fbf092728a3b6cd3bd4b28fad9657274bc5d8752321e7d7134b303594bc15e3"
+normalized_sha256 = "d1c69526b7034b818f750fabfbe9c12860386fa9e1b6f1ac65bb7deccf62a269"
+
+[[workload]]
+name = "real_docs_cm"
+label = "15 distinct real public Markdown docs (3.351 MiB, CommonMark 0.31.2)"
+mode = "commonmark"
+input = "data/generated/real_docs.md"
+input_bytes = 3513590
+runs = 10
+warmup = 3
+order = "abba"
+max_load_gate = 0.5
+blood_output_bytes = 4230056
+blood_output_sha256 = "4c592fa28ca4222f3bd9450d124bc4ee6b9b48933dd1f0c93e0115bda8589f3e"
+blood_output_blake3 = "73024d7f0ab46e1e5d016981f20a83972bbcb15d4f4f32006b77bccaa16c745d"
+normalized_sha256 = "ce41741d89b62845fb0e08e395f487be41ddf74264675791d5ee0602dd70464c"
+
+[[workload]]
+name = "gfm_spec_16x"
+label = "cmark-gfm 0.29.0.gfm.14 test/spec.txt x 16 (3.306 MiB, GFM)"
+mode = "gfm"
+input = "data/generated/gfm_spec_16x.md"
+input_bytes = 3466895
+runs = 10
+warmup = 3
+order = "abba"
+max_load_gate = 0.5
+blood_output_bytes = 3881648
+blood_output_sha256 = "e6c417ac351045cc091dc88509e6287a8ed2c73d881905464baa84d9ff4d98f7"
+blood_output_blake3 = "978bef81971873f5cf13a5abac91f359f6a4538dccb43fb7e50c163c5b8308e0"
+normalized_sha256 = "1325789b2740747185b1bd7f355c3ba01dfeac541ee37b55995eefbebb79197a"
+
+[[workload]]
+name = "real_docs_gfm"
+label = "15 distinct real public Markdown docs (3.351 MiB, GFM)"
+mode = "gfm"
+input = "data/generated/real_docs.md"
+input_bytes = 3513590
+runs = 10
+warmup = 3
+order = "abba"
+max_load_gate = 0.5
+blood_output_bytes = 4230711
+blood_output_sha256 = "0a7a649049fe4480fb8a6f898f11eb224cebcaf22b96fb5e7335559b8da85993"
+blood_output_blake3 = "c8e8e04dd985f9fddf8d852854c8a6084db183c9dbc37944d555311e1da1b8c0"
+normalized_sha256 = "be9a20ac04c761140569e2ac531c6a09e975b0524709e99d3f4d79d9be10e7b8"
+
+[[workload]]
+name = "real_docs_blood_modes"
+label = "Blood-only mode comparison on real_docs.md (commonmark, gfm, plain HTML5, ansi 80-col)"
+mode = "multi"
+input = "data/generated/real_docs.md"
+input_bytes = 3513590
+runs = 10
+warmup = 3
+order = "abba"
+max_load_gate = 2.0
+plain_output_bytes = 4325506
+plain_output_sha256 = "664c85efbcf4fcf0acccf88b617af75131ce77e65fefa034bcbc896c851c73d5"
+ansi_output_bytes = 4150544
+ansi_output_sha256 = "67c97a4833d9de467dc1c42b557f9abc7fd6d7ce3ed0991a92ace5c43ee23f0a"

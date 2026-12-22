@@ -1,0 +1,2573 @@
+/// Linear-time, backtrack-free Thompson NFA regex engine, SIMD byte/newline helpers,
+/// Russ Cox-style trigram expression extractor, and required-literal prefilter.
+namespace bzoekt
+
+pub enum RegexError {
+    Syntax { msg: str, pos: u64 },
+    TooComplex { msg: str },
+}
+
+pub fn regex_error_msg(err: RegexError) -> str {
+    match err {
+        RegexError.Syntax { msg, pos } => "regex syntax error at $pos: $msg",
+        RegexError.TooComplex { msg } => "regex too complex: $msg",
+    }
+}
+
+/// Fast SIMD newline counter over `buf[from..to]`.
+@overflow(wrap)
+pub fn count_newlines(buf: [u8], from: u64, to: u64) -> u32 {
+    if from >= to || to > buf.len {
+        return 0u32
+    }
+    let pos = from
+    let total: u64 = 0u64
+    while to - pos >= 64u64 {
+        let m = std.bytes.mask64(buf, pos, 10u8)
+        total += m.popcount()
+        pos += 64u64
+    }
+    while pos < to {
+        if buf[pos] == 10u8 {
+            total += 1u64
+        }
+        pos += 1u64
+    }
+    if total > 4294967295u64 { 4294967295u32 } else { total.to_u32() }
+}
+
+/// Find first case-sensitive occurrence of `needle` in `buf[from..to]`, or `to`.
+@inline
+pub fn find_bytes_cs(buf: [u8], from: u64, to: u64, needle: [u8]) -> u64 {
+    let m = needle.len
+    if m == 0u64 {
+        return from
+    }
+    if from >= to || to > buf.len || to - from < m {
+        return to
+    }
+    if m == 1u64 {
+        return std.bytes.find_byte(buf, from, to, needle[0u64])
+    }
+    std.bytes.find(buf, from, to, needle)
+}
+
+@inline
+priv fn is_lower_alpha(b: u8) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+@inline
+priv fn is_ascii_alnum(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+@inline
+priv fn byte_rarity_rank(b: u8) -> u8 {
+    // Lower rank = rarer byte in typical source code (good SIMD prefilter anchor).
+    if b == 32u8 || b == 10u8 || b == 9u8 { return 250u8 }
+    if b == 101u8 || b == 116u8 || b == 97u8 || b == 105u8 || b == 111u8 || b == 110u8 || b == 115u8 || b == 114u8 { return 200u8 }
+    if b == 108u8 || b == 99u8 || b == 100u8 || b == 117u8 || b == 104u8 || b == 112u8 || b == 109u8 { return 140u8 }
+    if b == 102u8 || b == 103u8 || b == 119u8 || b == 121u8 || b == 98u8 || b == 118u8 || b == 107u8 { return 80u8 }
+    if b == 106u8 || b == 120u8 || b == 113u8 || b == 122u8 { return 20u8 }
+    if b >= 48u8 && b <= 57u8 { return 60u8 }
+    if b == 95u8 || b == 46u8 || b == 40u8 || b == 41u8 || b == 47u8 { return 160u8 }
+    40u8
+}
+
+priv fn pick_rare_pair(lower_needle: [u8]) -> (u64, u64) requires lower_needle.len >= 2u64 {
+    let m = lower_needle.len
+    let best1: u64 = 0u64
+    let r1 = byte_rarity_rank(lower_needle[0u64])
+    for i: u64 in 1..m {
+        let r = byte_rarity_rank(lower_needle[i])
+        if r < r1 {
+            r1 = r
+            best1 = i
+        }
+    }
+    let best2: u64 = if best1 == 0u64 { m - 1u64 } else { 0u64 }
+    let r2 = byte_rarity_rank(lower_needle[best2])
+    for i: u64 in 0..m {
+        if i != best1 {
+            let r = byte_rarity_rank(lower_needle[i])
+            if r < r2 || (r == r2 && lower_needle[i] != lower_needle[best1]) {
+                r2 = r
+                best2 = i
+            }
+        }
+    }
+    (best1, best2)
+}
+
+@inline
+priv fn matches_icase_at(buf: [u8], at: u64, lower_needle: [u8]) -> bool {
+    let m = lower_needle.len
+    for i: u64 in 0..m {
+        if fold_ascii(buf[at + i]) != lower_needle[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// Find first case-insensitive (ASCII) occurrence of `lower_needle` (already lowercased)
+/// in `buf[from..to]`, or `to`. Uses AVX2 32-byte paired-byte SIMD filtering (0 `%zmm`).
+@overflow(wrap)
+pub fn find_bytes_icase(buf: [u8], from: u64, to: u64, lower_needle: [u8]) -> u64 {
+    let m = lower_needle.len
+    if m == 0u64 {
+        return from
+    }
+    if from >= to || to > buf.len || to - from < m {
+        return to
+    }
+    let first_lo = lower_needle[0u64]
+    if m == 1u64 {
+        if is_lower_alpha(first_lo) {
+            return std.bytes.find_byte2(buf, from, to, first_lo, first_lo - 32u8)
+        }
+        return std.bytes.find_byte(buf, from, to, first_lo)
+    }
+    let (off1, off2) = pick_rare_pair(lower_needle)
+    let c1 = lower_needle[off1]
+    let c2 = lower_needle[off2]
+    let m1: u8 = if is_lower_alpha(c1) { 32u8 } else { 0u8 }
+    let m2: u8 = if is_lower_alpha(c2) { 32u8 } else { 0u8 }
+    let starts = to - m + 1u64
+    let pos = from
+
+    if starts - pos >= 32u64 {
+        let vm1 = std.simd.u8x32.splat(m1)
+        let vm2 = std.simd.u8x32.splat(m2)
+        if starts - pos >= 128u64 {
+            let lim128 = starts - 128u64
+            while pos <= lim128 {
+                let p1 = pos + off1
+                let p2 = pos + off2
+                let h0: simd<bool, 32> = ((std.simd.u8x32.load(buf, p1) | vm1) == c1) & ((std.simd.u8x32.load(buf, p2) | vm2) == c2)
+                let h1: simd<bool, 32> = ((std.simd.u8x32.load(buf, p1 + 32u64) | vm1) == c1) & ((std.simd.u8x32.load(buf, p2 + 32u64) | vm2) == c2)
+                let h2: simd<bool, 32> = ((std.simd.u8x32.load(buf, p1 + 64u64) | vm1) == c1) & ((std.simd.u8x32.load(buf, p2 + 64u64) | vm2) == c2)
+                let h3: simd<bool, 32> = ((std.simd.u8x32.load(buf, p1 + 96u64) | vm1) == c1) & ((std.simd.u8x32.load(buf, p2 + 96u64) | vm2) == c2)
+                if ((h0 | h1) | (h2 | h3)).bitmask() != 0u32 {
+                    let lo: u64 = h0.bitmask().to_u64() | (h1.bitmask().to_u64() << 32u64)
+                    while lo != 0u64 {
+                        let cand = pos + lo.trailing_zeros()
+                        if matches_icase_at(buf, cand, lower_needle) { return cand }
+                        lo = lo.clear_lowest()
+                    }
+                    let hi: u64 = h2.bitmask().to_u64() | (h3.bitmask().to_u64() << 32u64)
+                    while hi != 0u64 {
+                        let cand = pos + 64u64 + hi.trailing_zeros()
+                        if matches_icase_at(buf, cand, lower_needle) { return cand }
+                        hi = hi.clear_lowest()
+                    }
+                }
+                pos += 128u64
+            }
+        }
+        while starts - pos >= 32u64 {
+            let h: simd<bool, 32> = ((std.simd.u8x32.load(buf, pos + off1) | vm1) == c1) & ((std.simd.u8x32.load(buf, pos + off2) | vm2) == c2)
+            let bits = h.bitmask().to_u64()
+            while bits != 0u64 {
+                let cand = pos + bits.trailing_zeros()
+                if matches_icase_at(buf, cand, lower_needle) { return cand }
+                bits = bits.clear_lowest()
+            }
+            pos += 32u64
+        }
+    }
+    while pos < starts {
+        if (buf[pos + off1] | m1) == c1 && (buf[pos + off2] | m2) == c2 && matches_icase_at(buf, pos, lower_needle) {
+            return pos
+        }
+        pos += 1u64
+    }
+    to
+}
+
+/// Find first occurrence of `needle` (or `lower_needle` when `!case_sensitive`) in `buf[from..to]`.
+@inline
+pub fn find_substr(buf: [u8], from: u64, to: u64, needle: [u8], lower_needle: [u8], case_sensitive: bool) -> u64 {
+    if case_sensitive {
+        find_bytes_cs(buf, from, to, needle)
+    } else {
+        find_bytes_icase(buf, from, to, lower_needle)
+    }
+}
+
+/// Returns true if `pat` contains an unescaped ASCII uppercase letter
+/// outside inline flag headers (`(?i)`, `(?m:`), used for smart-case.
+pub fn has_ascii_upper_regex(pat: str) -> bool {
+    let n = pat.len()
+    let i: u64 = 0u64
+    let in_class = false
+    while i < n {
+        let b = pat.byte(i)
+        if b == 92u8 { // '\'
+            i += 2u64
+        } else if !in_class && b == 40u8 && i + 2u64 < n && pat.byte(i + 1u64) == 63u8 {
+            // Skip inline flag header `(?i)` / `(?m:`.
+            i += 2u64
+            while i < n {
+                let fb = pat.byte(i)
+                i += 1u64
+                if fb == 41u8 || fb == 58u8 {
+                    break
+                }
+            }
+        } else if !in_class && b == 91u8 { // '['
+            in_class = true
+            i += 1u64
+            if i < n && pat.byte(i) == 94u8 { i += 1u64 }
+            if i < n && pat.byte(i) == 93u8 { i += 1u64 }
+        } else if in_class && b == 93u8 { // ']'
+            in_class = false
+            i += 1u64
+        } else {
+            if is_ascii_upper(b) {
+                return true
+            }
+            i += 1u64
+        }
+    }
+    false
+}
+
+pub fn has_ascii_upper_str(s: str) -> bool {
+    for i: u64 in 0..s.len() {
+        if is_ascii_upper(s.byte(i)) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn lower_ascii_slice(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(b.len)
+    for i: u64 in 0..b.len {
+        out.push(fold_ascii(b[i]))
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Trigram boolean expression arena
+// ---------------------------------------------------------------------------
+
+pub const TRI_ANY: u8 = 0u8
+pub const TRI_NONE: u8 = 1u8
+pub const TRI_LEAF: u8 = 2u8
+pub const TRI_AND: u8 = 3u8
+pub const TRI_OR: u8 = 4u8
+
+@derive(Copy, Eq)
+pub struct TriNode {
+    kind: u8,
+    tri: u32,
+    off: u32,
+    len: u32,
+}
+
+pub struct TriExpr {
+    nodes: Vec<TriNode>,
+    kids: Vec<u32>,
+    root: u32,
+}
+
+pub fn tri_expr_any() -> TriExpr {
+    let nodes: Vec<TriNode> = Vec.new()
+    nodes.push(TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+    TriExpr { nodes, kids: Vec.new(), root: 0u32 }
+}
+
+priv fn te_push(mut te: TriExpr, node: TriNode) -> u32 {
+    let id = te.nodes.len().to_u32()
+    te.nodes.push(node)
+    id
+}
+
+priv fn te_and(mut te: TriExpr, mut items: Vec<u32>) -> u32 {
+    let kept: Vec<u32> = Vec.new()
+    for i: u64 in 0..items.len() {
+        let id = items[i]
+        let k = te.nodes[id.to_u64()].kind
+        if k == TRI_NONE {
+            return te_push(mut te, TriNode { kind: TRI_NONE, tri: 0u32, off: 0u32, len: 0u32 })
+        }
+        if k != TRI_ANY {
+            kept.push(id)
+        }
+    }
+    if kept.is_empty() {
+        return te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+    }
+    if kept.len() == 1u64 {
+        return kept[0u64]
+    }
+    let off = te.kids.len().to_u32()
+    for i: u64 in 0..kept.len() {
+        te.kids.push(kept[i])
+    }
+    te_push(mut te, TriNode { kind: TRI_AND, tri: 0u32, off, len: kept.len().to_u32() })
+}
+
+priv fn te_or(mut te: TriExpr, mut items: Vec<u32>) -> u32 {
+    let kept: Vec<u32> = Vec.new()
+    for i: u64 in 0..items.len() {
+        let id = items[i]
+        let k = te.nodes[id.to_u64()].kind
+        if k == TRI_ANY {
+            return te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+        }
+        if k != TRI_NONE {
+            kept.push(id)
+        }
+    }
+    if kept.is_empty() {
+        return te_push(mut te, TriNode { kind: TRI_NONE, tri: 0u32, off: 0u32, len: 0u32 })
+    }
+    if kept.len() == 1u64 {
+        return kept[0u64]
+    }
+    let off = te.kids.len().to_u32()
+    for i: u64 in 0..kept.len() {
+        te.kids.push(kept[i])
+    }
+    te_push(mut te, TriNode { kind: TRI_OR, tri: 0u32, off, len: kept.len().to_u32() })
+}
+
+priv fn te_and2(mut te: TriExpr, a: u32, b: u32) -> u32 {
+    let items: Vec<u32> = Vec.new()
+    items.push(a)
+    items.push(b)
+    te_and(mut te, mut items)
+}
+
+priv fn te_from_lower_bytes(mut te: TriExpr, s: [u8]) -> u32 {
+    if s.len < 3u64 {
+        return te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+    }
+    let items: Vec<u32> = Vec.new()
+    let seen: Vec<u32> = Vec.new()
+    let limit = s.len - 2u64
+    let i: u64 = 0u64
+    while i < limit && seen.len() < 32u64 {
+        let t = (s[i].to_u32() << 16u32) | (s[i + 1u64].to_u32() << 8u32) | s[i + 2u64].to_u32()
+        let dup = false
+        for j: u64 in 0..seen.len() {
+            if seen[j] == t {
+                dup = true
+                break
+            }
+        }
+        if !dup {
+            seen.push(t)
+            items.push(te_push(mut te, TriNode { kind: TRI_LEAF, tri: t, off: 0u32, len: 0u32 }))
+        }
+        i += 1u64
+    }
+    te_and(mut te, mut items)
+}
+
+// ---------------------------------------------------------------------------
+// Regex AST (flat arena)
+// ---------------------------------------------------------------------------
+
+const RX_EMPTY: u8 = 0u8
+const RX_BYTE: u8 = 1u8
+const RX_ANY_NONL: u8 = 2u8
+const RX_CLASS: u8 = 3u8
+const RX_ASSERT: u8 = 4u8
+const RX_CONCAT: u8 = 5u8
+const RX_ALT: u8 = 6u8
+const RX_REPEAT: u8 = 7u8
+
+pub const ASSERT_BOL: u8 = 0u8
+pub const ASSERT_EOL: u8 = 1u8
+pub const ASSERT_WORD: u8 = 2u8
+pub const ASSERT_NON_WORD: u8 = 3u8
+pub const ASSERT_BOS: u8 = 4u8
+pub const ASSERT_EOS: u8 = 5u8
+
+const INF_MAX: u32 = 4294967295u32
+
+@derive(Copy, Eq)
+struct RxNode {
+    kind: u8,
+    byte_val: u8,
+    case_sens: bool,
+    a: u32,
+    b: u32,
+}
+
+struct RxAst {
+    nodes: Vec<RxNode>,
+    kids: Vec<u32>,
+    classes: Vec<u64>, // 4 u64 words per class (256-bit bitmap)
+}
+
+priv fn class_new() -> [u64; 4] {
+    [0u64, 0u64, 0u64, 0u64]
+}
+
+priv fn class_set(mut c: [u64; 4], b: u8) {
+    let w = (b >> 6u8).to_u64()
+    let bit = (b & 63u8).to_u64()
+    c[w] = c[w] | (1u64 << bit)
+}
+
+priv fn class_set_range(mut c: [u64; 4], lo: u8, hi: u8) {
+    let v = lo.to_u32()
+    let end = hi.to_u32()
+    while v <= end {
+        class_set(mut c, v.to_u8())
+        v += 1u32
+    }
+}
+
+priv fn class_invert(mut c: [u64; 4]) {
+    let all = std.u64.MAX
+    c[0u64] = c[0u64] ^ all
+    c[1u64] = c[1u64] ^ all
+    c[2u64] = c[2u64] ^ all
+    c[3u64] = c[3u64] ^ all
+}
+
+priv fn class_or(mut dst: [u64; 4], src: [u64; 4]) {
+    dst[0u64] = dst[0u64] | src[0u64]
+    dst[1u64] = dst[1u64] | src[1u64]
+    dst[2u64] = dst[2u64] | src[2u64]
+    dst[3u64] = dst[3u64] | src[3u64]
+}
+
+priv fn class_fold_ascii(mut c: [u64; 4]) {
+    for b: u64 in 65..91 {
+        let lo = b + 32u64
+        let has_hi = ((c[b >> 6u64] >> (b & 63u64)) & 1u64) != 0u64
+        let has_lo = ((c[lo >> 6u64] >> (lo & 63u64)) & 1u64) != 0u64
+        if has_hi || has_lo {
+            class_set(mut c, b.to_u8())
+            class_set(mut c, lo.to_u8())
+        }
+    }
+}
+
+priv fn class_has(c: [u64; 4], b: u8) -> bool {
+    let w = (b >> 6u8).to_u64()
+    let bit = (b & 63u8).to_u64()
+    ((c[w] >> bit) & 1u64) != 0u64
+}
+
+priv fn class_digit() -> [u64; 4] {
+    let c = class_new()
+    class_set_range(mut c, 48u8, 57u8)
+    c
+}
+
+priv fn class_word() -> [u64; 4] {
+    let c = class_new()
+    class_set_range(mut c, 48u8, 57u8)
+    class_set_range(mut c, 65u8, 90u8)
+    class_set_range(mut c, 97u8, 122u8)
+    class_set(mut c, 95u8)
+    c
+}
+
+priv fn class_space() -> [u64; 4] {
+    let c = class_new()
+    class_set(mut c, 9u8)
+    class_set(mut c, 10u8)
+    class_set(mut c, 11u8)
+    class_set(mut c, 12u8)
+    class_set(mut c, 13u8)
+    class_set(mut c, 32u8)
+    c
+}
+
+priv fn ast_push_class(mut ast: RxAst, c: [u64; 4]) -> u32 {
+    let cid = (ast.classes.len() / 4u64).to_u32()
+    ast.classes.push(c[0u64])
+    ast.classes.push(c[1u64])
+    ast.classes.push(c[2u64])
+    ast.classes.push(c[3u64])
+    cid
+}
+
+priv fn ast_push(mut ast: RxAst, n: RxNode) -> u32 {
+    let id = ast.nodes.len().to_u32()
+    ast.nodes.push(n)
+    id
+}
+
+priv fn ast_class_word(ast: RxAst, cid: u32, w: u64) -> u64 {
+    ast.classes[cid.to_u64() * 4u64 + w]
+}
+
+priv fn ast_class_has(ast: RxAst, cid: u32, b: u8) -> bool {
+    let w = (b >> 6u8).to_u64()
+    let bit = (b & 63u8).to_u64()
+    ((ast_class_word(ast, cid, w) >> bit) & 1u64) != 0u64
+}
+
+struct RxParser {
+    pat: str,
+    pos: u64,
+    depth: u32,
+    case_sens: bool,
+    ast: RxAst,
+}
+
+priv fn parse_class_atom(mut p: RxParser, mut out_c: [u64; 4]) -> Option<u8> fails { RegexError } {
+    if p.pos >= p.pat.len() {
+        fail RegexError.Syntax { msg: "unterminated character class", pos: p.pos }
+    }
+    let b = p.pat.byte(p.pos)
+    p.pos += 1u64
+    if b != 92u8 { // '\'
+        return .Some(b)
+    }
+    if p.pos >= p.pat.len() {
+        fail RegexError.Syntax { msg: "trailing backslash in class", pos: p.pos }
+    }
+    let e = p.pat.byte(p.pos)
+    p.pos += 1u64
+    if e == 100u8 { // d
+        class_or(mut out_c, class_digit())
+        .None
+    } else if e == 68u8 { // D
+        let c = class_digit()
+        class_invert(mut c)
+        class_or(mut out_c, c)
+        .None
+    } else if e == 119u8 { // w
+        class_or(mut out_c, class_word())
+        .None
+    } else if e == 87u8 { // W
+        let c = class_word()
+        class_invert(mut c)
+        class_or(mut out_c, c)
+        .None
+    } else if e == 115u8 { // s
+        class_or(mut out_c, class_space())
+        .None
+    } else if e == 83u8 { // S
+        let c = class_space()
+        class_invert(mut c)
+        class_or(mut out_c, c)
+        .None
+    } else if e == 110u8 { .Some(10u8) }
+    else if e == 114u8 { .Some(13u8) }
+    else if e == 116u8 { .Some(9u8) }
+    else if e == 102u8 { .Some(12u8) }
+    else if e == 118u8 { .Some(11u8) }
+    else if is_ascii_alnum(e) {
+        fail RegexError.Syntax { msg: "unsupported escape sequence in character class", pos: p.pos - 1u64 }
+    } else { .Some(e) }
+}
+
+priv fn parse_char_class(mut p: RxParser) -> u32 fails { RegexError } {
+    let c = class_new()
+    let neg = false
+    if p.pos < p.pat.len() && p.pat.byte(p.pos) == 94u8 {
+        neg = true
+        p.pos += 1u64
+    }
+    let first = true
+    while p.pos < p.pat.len() {
+        let cur = p.pat.byte(p.pos)
+        if cur == 93u8 && !first {
+            p.pos += 1u64
+            if !p.case_sens {
+                class_fold_ascii(mut c)
+            }
+            if neg {
+                class_invert(mut c)
+            }
+            let cid = ast_push_class(mut p.ast, c)
+            return ast_push(mut p.ast, RxNode { kind: RX_CLASS, byte_val: 0u8, case_sens: p.case_sens, a: cid, b: 0u32 })
+        }
+        if cur == 91u8 && p.pos + 2u64 < p.pat.len() {
+            let nxt = p.pat.byte(p.pos + 1u64)
+            if nxt == 58u8 || nxt == 46u8 || nxt == 61u8 {
+                let k = p.pos + 2u64
+                while k + 1u64 < p.pat.len() {
+                    if p.pat.byte(k) == nxt && p.pat.byte(k + 1u64) == 93u8 {
+                        fail RegexError.Syntax { msg: "unsupported POSIX character class", pos: p.pos }
+                    }
+                    if p.pat.byte(k) == 93u8 {
+                        break
+                    }
+                    k += 1u64
+                }
+            }
+        }
+        first = false
+        let atom = parse_class_atom(mut p, mut c)?
+        match atom {
+            .None => (),
+            .Some(lo) => {
+                if p.pos + 1u64 < p.pat.len() && p.pat.byte(p.pos) == 45u8 && p.pat.byte(p.pos + 1u64) != 93u8 {
+                    p.pos += 1u64
+                    let hi_atom = parse_class_atom(mut p, mut c)?
+                    match hi_atom {
+                        .None => {
+                            class_set(mut c, lo)
+                            class_set(mut c, 45u8)
+                        },
+                        .Some(hi) => {
+                            if hi < lo {
+                                fail RegexError.Syntax { msg: "invalid character range", pos: p.pos }
+                            }
+                            class_set_range(mut c, lo, hi)
+                        },
+                    }
+                } else {
+                    class_set(mut c, lo)
+                }
+            },
+        }
+    }
+    fail RegexError.Syntax { msg: "unterminated character class", pos: p.pos }
+}
+
+priv fn parse_escape(mut p: RxParser) -> u32 fails { RegexError } {
+    if p.pos >= p.pat.len() {
+        fail RegexError.Syntax { msg: "trailing backslash", pos: p.pos }
+    }
+    let e = p.pat.byte(p.pos)
+    p.pos += 1u64
+    let cs = p.case_sens
+    if e == 100u8 { // d
+        let cid = ast_push_class(mut p.ast, class_digit())
+        return ast_push(mut p.ast, RxNode { kind: RX_CLASS, byte_val: 0u8, case_sens: true, a: cid, b: 0u32 })
+    }
+    if e == 68u8 { // D
+        let c = class_digit()
+        class_invert(mut c)
+        let cid = ast_push_class(mut p.ast, c)
+        return ast_push(mut p.ast, RxNode { kind: RX_CLASS, byte_val: 0u8, case_sens: true, a: cid, b: 0u32 })
+    }
+    if e == 119u8 { // w
+        let cid = ast_push_class(mut p.ast, class_word())
+        return ast_push(mut p.ast, RxNode { kind: RX_CLASS, byte_val: 0u8, case_sens: true, a: cid, b: 0u32 })
+    }
+    if e == 87u8 { // W
+        let c = class_word()
+        class_invert(mut c)
+        let cid = ast_push_class(mut p.ast, c)
+        return ast_push(mut p.ast, RxNode { kind: RX_CLASS, byte_val: 0u8, case_sens: true, a: cid, b: 0u32 })
+    }
+    if e == 115u8 { // s
+        let cid = ast_push_class(mut p.ast, class_space())
+        return ast_push(mut p.ast, RxNode { kind: RX_CLASS, byte_val: 0u8, case_sens: true, a: cid, b: 0u32 })
+    }
+    if e == 83u8 { // S
+        let c = class_space()
+        class_invert(mut c)
+        let cid = ast_push_class(mut p.ast, c)
+        return ast_push(mut p.ast, RxNode { kind: RX_CLASS, byte_val: 0u8, case_sens: true, a: cid, b: 0u32 })
+    }
+    if e == 98u8 { // b
+        return ast_push(mut p.ast, RxNode { kind: RX_ASSERT, byte_val: ASSERT_WORD, case_sens: true, a: 0u32, b: 0u32 })
+    }
+    if e == 66u8 { // B
+        return ast_push(mut p.ast, RxNode { kind: RX_ASSERT, byte_val: ASSERT_NON_WORD, case_sens: true, a: 0u32, b: 0u32 })
+    }
+    if e == 65u8 { // A
+        return ast_push(mut p.ast, RxNode { kind: RX_ASSERT, byte_val: ASSERT_BOS, case_sens: true, a: 0u32, b: 0u32 })
+    }
+    if e == 122u8 { // z
+        return ast_push(mut p.ast, RxNode { kind: RX_ASSERT, byte_val: ASSERT_EOS, case_sens: true, a: 0u32, b: 0u32 })
+    }
+    let lit = if e == 110u8 { 10u8 }
+        else if e == 114u8 { 13u8 }
+        else if e == 116u8 { 9u8 }
+        else if e == 102u8 { 12u8 }
+        else if e == 118u8 { 11u8 }
+        else if is_ascii_alnum(e) {
+            fail RegexError.Syntax { msg: "unsupported escape sequence", pos: p.pos - 1u64 }
+        } else { e }
+    ast_push(mut p.ast, RxNode { kind: RX_BYTE, byte_val: lit, case_sens: cs, a: 0u32, b: 0u32 })
+}
+
+priv fn parse_small_uint(pat: str, mut pos: u64) -> Option<u32> {
+    let start = pos
+    let acc: u32 = 0u32
+    while pos < pat.len() {
+        let b = pat.byte(pos)
+        if b < 48u8 || b > 57u8 {
+            break
+        }
+        let d = (b - 48u8).to_u32()
+        if acc <= 1000u32 {
+            acc = acc * 10u32 + d
+        }
+        pos += 1u64
+    }
+    if pos == start { .None } else { .Some(acc) }
+}
+
+const MAX_REGEX_AST_NODES: u64 = 16384u64
+
+priv fn parse_atom(mut p: RxParser) -> u32 fails { RegexError } {
+    if p.ast.nodes.len() >= MAX_REGEX_AST_NODES {
+        fail RegexError.TooComplex { msg: "regex AST exceeds 16384 nodes" }
+    }
+    let b = p.pat.byte(p.pos)
+    if b == 46u8 { // '.'
+        p.pos += 1u64
+        return ast_push(mut p.ast, RxNode { kind: RX_ANY_NONL, byte_val: 0u8, case_sens: true, a: 0u32, b: 0u32 })
+    }
+    if b == 94u8 { // '^'
+        p.pos += 1u64
+        return ast_push(mut p.ast, RxNode { kind: RX_ASSERT, byte_val: ASSERT_BOL, case_sens: true, a: 0u32, b: 0u32 })
+    }
+    if b == 36u8 { // '$'
+        p.pos += 1u64
+        return ast_push(mut p.ast, RxNode { kind: RX_ASSERT, byte_val: ASSERT_EOL, case_sens: true, a: 0u32, b: 0u32 })
+    }
+    if b == 91u8 { // '['
+        p.pos += 1u64
+        return parse_char_class(mut p)?
+    }
+    if b == 92u8 { // '\'
+        p.pos += 1u64
+        return parse_escape(mut p)?
+    }
+    if b == 40u8 { // '('
+        p.pos += 1u64
+        if p.depth >= 64u32 {
+            fail RegexError.TooComplex { msg: "parenthesis nesting too deep" }
+        }
+        let saved_cs = p.case_sens
+        let is_flag_only = false
+        if p.pos < p.pat.len() && p.pat.byte(p.pos) == 63u8 { // '?'
+            p.pos += 1u64
+            let neg = false
+            while p.pos < p.pat.len() {
+                let fb = p.pat.byte(p.pos)
+                if fb == 45u8 { // '-'
+                    neg = true
+                    p.pos += 1u64
+                } else if fb == 105u8 { // 'i'
+                    p.case_sens = neg
+                    p.pos += 1u64
+                } else if fb == 109u8 { // 'm' (always on)
+                    if neg {
+                        fail RegexError.Syntax { msg: "unsupported group flag '-m'", pos: p.pos }
+                    }
+                    p.pos += 1u64
+                } else if fb == 58u8 { // ':'
+                    p.pos += 1u64
+                    break
+                } else if fb == 41u8 { // ')'
+                    p.pos += 1u64
+                    is_flag_only = true
+                    break
+                } else {
+                    fail RegexError.Syntax { msg: "unsupported group flag", pos: p.pos }
+                }
+            }
+        }
+        if is_flag_only {
+            return ast_push(mut p.ast, RxNode { kind: RX_EMPTY, byte_val: 0u8, case_sens: true, a: 0u32, b: 0u32 })
+        }
+        p.depth += 1u32
+        let inner = parse_alt(mut p)?
+        p.depth -= 1u32
+        p.case_sens = saved_cs
+        if p.pos >= p.pat.len() || p.pat.byte(p.pos) != 41u8 {
+            fail RegexError.Syntax { msg: "missing closing ')'", pos: p.pos }
+        }
+        p.pos += 1u64
+        return inner
+    }
+    if b == 42u8 || b == 43u8 || b == 63u8 {
+        fail RegexError.Syntax { msg: "nothing to repeat", pos: p.pos }
+    }
+    p.pos += 1u64
+    ast_push(mut p.ast, RxNode { kind: RX_BYTE, byte_val: b, case_sens: p.case_sens, a: 0u32, b: 0u32 })
+}
+
+priv fn parse_quant(mut p: RxParser) -> u32 fails { RegexError } {
+    let node = parse_atom(mut p)?
+    let quant_count: u32 = 0u32
+    while p.pos < p.pat.len() {
+        let b = p.pat.byte(p.pos)
+        if b == 42u8 || b == 43u8 || b == 63u8 {
+            if quant_count >= 1u32 {
+                fail RegexError.Syntax { msg: "invalid chained quantifier", pos: p.pos }
+            }
+            p.pos += 1u64
+            if p.pos < p.pat.len() && p.pat.byte(p.pos) == 63u8 { p.pos += 1u64 }
+            let mn: u32 = if b == 43u8 { 1u32 } else { 0u32 }
+            let mx: u32 = if b == 63u8 { 1u32 } else { INF_MAX }
+            let k_off = p.ast.kids.len().to_u32()
+            p.ast.kids.push(node)
+            p.ast.kids.push(mn)
+            p.ast.kids.push(mx)
+            node = ast_push(mut p.ast, RxNode { kind: RX_REPEAT, byte_val: 0u8, case_sens: true, a: k_off, b: 3u32 })
+            quant_count += 1u32
+        } else if b == 123u8 { // '{m,n}'
+            let save = p.pos
+            let qpos = p.pos + 1u64
+            let min_opt = parse_small_uint(p.pat, mut qpos)
+            match min_opt {
+                .None => break,
+                .Some(mn) => {
+                    if qpos >= p.pat.len() { break }
+                    let sep = p.pat.byte(qpos)
+                    let mx = mn
+                    if sep == 125u8 { // '}'
+                        qpos += 1u64
+                    } else if sep == 44u8 { // ','
+                        qpos += 1u64
+                        if qpos < p.pat.len() && p.pat.byte(qpos) == 125u8 {
+                            mx = INF_MAX
+                            qpos += 1u64
+                        } else {
+                            let max_opt = parse_small_uint(p.pat, mut qpos)
+                            match max_opt {
+                                .None => break,
+                                .Some(mv) => {
+                                    if qpos >= p.pat.len() || p.pat.byte(qpos) != 125u8 { break }
+                                    qpos += 1u64
+                                    mx = mv
+                                },
+                            }
+                        }
+                    } else {
+                        break
+                    }
+                    if quant_count >= 1u32 {
+                        fail RegexError.Syntax { msg: "invalid chained quantifier", pos: save }
+                    }
+                    if mx != INF_MAX && mx < mn {
+                        fail RegexError.Syntax { msg: "invalid repeat range", pos: save }
+                    }
+                    if mn > 100u32 || (mx != INF_MAX && mx > 100u32) {
+                        fail RegexError.TooComplex { msg: "repeat bound exceeds 100" }
+                    }
+                    p.pos = qpos
+                    if p.pos < p.pat.len() && p.pat.byte(p.pos) == 63u8 { p.pos += 1u64 }
+                    let k_off = p.ast.kids.len().to_u32()
+                    p.ast.kids.push(node)
+                    p.ast.kids.push(mn)
+                    p.ast.kids.push(mx)
+                    node = ast_push(mut p.ast, RxNode { kind: RX_REPEAT, byte_val: 0u8, case_sens: true, a: k_off, b: 3u32 })
+                    quant_count += 1u32
+                },
+            }
+        } else {
+            break
+        }
+    }
+    node
+}
+
+priv fn parse_concat(mut p: RxParser) -> u32 fails { RegexError } {
+    let items: Vec<u32> = Vec.new()
+    while p.pos < p.pat.len() {
+        let b = p.pat.byte(p.pos)
+        if b == 41u8 || b == 124u8 { // ')' or '|'
+            break
+        }
+        let q = parse_quant(mut p)?
+        if p.ast.nodes[q.to_u64()].kind != RX_EMPTY {
+            items.push(q)
+        }
+    }
+    if items.is_empty() {
+        return ast_push(mut p.ast, RxNode { kind: RX_EMPTY, byte_val: 0u8, case_sens: true, a: 0u32, b: 0u32 })
+    }
+    if items.len() == 1u64 {
+        return items[0u64]
+    }
+    let off = p.ast.kids.len().to_u32()
+    for i: u64 in 0..items.len() {
+        p.ast.kids.push(items[i])
+    }
+    ast_push(mut p.ast, RxNode { kind: RX_CONCAT, byte_val: 0u8, case_sens: true, a: off, b: items.len().to_u32() })
+}
+
+priv fn parse_alt(mut p: RxParser) -> u32 fails { RegexError } {
+    let branches: Vec<u32> = Vec.new()
+    let saved_cs = p.case_sens
+    branches.push(parse_concat(mut p)?)
+    while p.pos < p.pat.len() && p.pat.byte(p.pos) == 124u8 {
+        p.pos += 1u64
+        p.case_sens = saved_cs
+        branches.push(parse_concat(mut p)?)
+    }
+    if branches.len() == 1u64 {
+        return branches[0u64]
+    }
+    let off = p.ast.kids.len().to_u32()
+    for i: u64 in 0..branches.len() {
+        p.ast.kids.push(branches[i])
+    }
+    ast_push(mut p.ast, RxNode { kind: RX_ALT, byte_val: 0u8, case_sens: true, a: off, b: branches.len().to_u32() })
+}
+
+// ---------------------------------------------------------------------------
+// AST properties: literal check, newline capability, prefilter, trigrams
+// ---------------------------------------------------------------------------
+
+priv fn collect_pure_literal(ast: RxAst, id: u32, expected_cs: bool, mut out: Vec<u8>) -> bool {
+    let n = ast.nodes[id.to_u64()]
+    if n.kind == RX_EMPTY {
+        return true
+    }
+    if n.kind == RX_BYTE {
+        let b = n.byte_val
+        let is_alpha = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        if is_alpha && n.case_sens != expected_cs {
+            return false
+        }
+        out.push(b)
+        return true
+    }
+    if n.kind == RX_CONCAT {
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = ast.kids[n.a.to_u64() + i]
+            if !collect_pure_literal(ast, kid, expected_cs, mut out) {
+                return false
+            }
+        }
+        return true
+    }
+    false
+}
+
+priv fn node_can_match_nl(ast: RxAst, id: u32) -> bool {
+    let n = ast.nodes[id.to_u64()]
+    if n.kind == RX_EMPTY || n.kind == RX_ANY_NONL || n.kind == RX_ASSERT {
+        return false
+    }
+    if n.kind == RX_BYTE {
+        return n.byte_val == 10u8
+    }
+    if n.kind == RX_CLASS {
+        return ast_class_has(ast, n.a, 10u8)
+    }
+    if n.kind == RX_CONCAT || n.kind == RX_ALT {
+        for i: u64 in 0..n.b.to_u64() {
+            if node_can_match_nl(ast, ast.kids[n.a.to_u64() + i]) {
+                return true
+            }
+        }
+        return false
+    }
+    if n.kind == RX_REPEAT {
+        let sub = ast.kids[n.a.to_u64()]
+        let mx = ast.kids[n.a.to_u64() + 2u64]
+        if mx == 0u32 { return false }
+        return node_can_match_nl(ast, sub)
+    }
+    true
+}
+
+priv fn extract_best_literal(ast: RxAst, id: u32) -> Vec<u8> {
+    let n = ast.nodes[id.to_u64()]
+    if n.kind == RX_BYTE {
+        let v: Vec<u8> = Vec.new()
+        v.push(fold_ascii(n.byte_val))
+        return v
+    }
+    if n.kind == RX_CONCAT {
+        let best: Vec<u8> = Vec.new()
+        let run: Vec<u8> = Vec.new()
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = ast.kids[n.a.to_u64() + i]
+            let kn = ast.nodes[kid.to_u64()]
+            if kn.kind == RX_BYTE {
+                run.push(fold_ascii(kn.byte_val))
+            } else {
+                if run.len() > best.len() {
+                    best = run.clone()
+                }
+                run.clear()
+                let sub = extract_best_literal(ast, kid)
+                if sub.len() > best.len() {
+                    best = move sub
+                }
+            }
+        }
+        if run.len() > best.len() {
+            best = move run
+        }
+        return best
+    }
+    if n.kind == RX_REPEAT {
+        let sub = ast.kids[n.a.to_u64()]
+        let mn = ast.kids[n.a.to_u64() + 1u64]
+        if mn >= 1u32 {
+            return extract_best_literal(ast, sub)
+        }
+    }
+    Vec.new()
+}
+
+/// Extract a leading literal prefix (allowing leading `^` / `\A` anchors before the first byte).
+priv fn extract_prefix_literal(
+    ast: RxAst,
+    id: u32,
+    mut out_raw: Vec<u8>,
+    mut out_lower: Vec<u8>,
+    mut all_cs: bool,
+    mut bol: bool,
+    mut bos: bool,
+) -> bool {
+    let n = ast.nodes[id.to_u64()]
+    if n.kind == RX_BYTE {
+        out_raw.push(n.byte_val)
+        out_lower.push(fold_ascii(n.byte_val))
+        if !n.case_sens && ((n.byte_val >= 65u8 && n.byte_val <= 90u8) || (n.byte_val >= 97u8 && n.byte_val <= 122u8)) {
+            all_cs = false
+        }
+        return true
+    }
+    if n.kind == RX_EMPTY {
+        return true
+    }
+    if n.kind == RX_ASSERT && out_raw.is_empty() {
+        if n.byte_val == ASSERT_BOL {
+            bol = true
+            return true
+        }
+        if n.byte_val == ASSERT_BOS {
+            bos = true
+            return true
+        }
+    }
+    if n.kind == RX_CONCAT {
+        for i: u64 in 0..n.b.to_u64() {
+            let kid = ast.kids[n.a.to_u64() + i]
+            if !extract_prefix_literal(ast, kid, mut out_raw, mut out_lower, mut all_cs, mut bol, mut bos) {
+                return false
+            }
+        }
+        return true
+    }
+    false
+}
+
+/// Bounded set of ASCII-lowercased short strings for Cox's trigram algebra.
+struct StrSet {
+    known: bool,
+    data: Vec<u8>,
+    offs: Vec<u32>,
+}
+
+const STRSET_CAP: u64 = 48u64
+
+priv fn ss_unknown() -> StrSet {
+    let offs: Vec<u32> = Vec.new()
+    offs.push(0u32)
+    StrSet { known: false, data: Vec.new(), offs }
+}
+
+priv fn ss_empty_set() -> StrSet {
+    let offs: Vec<u32> = Vec.new()
+    offs.push(0u32)
+    StrSet { known: true, data: Vec.new(), offs }
+}
+
+priv fn ss_count(s: StrSet) -> u64 {
+    if s.offs.len() == 0u64 { 0u64 } else { s.offs.len() - 1u64 }
+}
+
+priv fn ss_contains(s: StrSet, item: [u8]) -> bool {
+    let cnt = ss_count(s)
+    for i: u64 in 0..cnt {
+        let a = s.offs[i].to_u64()
+        let b = s.offs[i + 1u64].to_u64()
+        if b - a == item.len {
+            let eq = true
+            for j: u64 in 0..item.len {
+                if s.data[a + j] != item[j] {
+                    eq = false
+                    break
+                }
+            }
+            if eq { return true }
+        }
+    }
+    false
+}
+
+priv fn ss_push(mut s: StrSet, item: [u8]) {
+    if !s.known { return () }
+    if ss_contains(s, item) { return () }
+    if ss_count(s) >= STRSET_CAP {
+        s.known = false
+        return ()
+    }
+    for i: u64 in 0..item.len {
+        s.data.push(item[i])
+    }
+    s.offs.push(s.data.len().to_u32())
+}
+
+priv fn ss_union(a: StrSet, b: StrSet) -> StrSet {
+    if !a.known || !b.known {
+        return ss_unknown()
+    }
+    let out = ss_empty_set()
+    let ca = ss_count(a)
+    for i: u64 in 0..ca {
+        let s = a.offs[i].to_u64()
+        let e = a.offs[i + 1u64].to_u64()
+        ss_push(mut out, a.data.view_of()[s..e])
+    }
+    let cb = ss_count(b)
+    for i: u64 in 0..cb {
+        let s = b.offs[i].to_u64()
+        let e = b.offs[i + 1u64].to_u64()
+        ss_push(mut out, b.data.view_of()[s..e])
+    }
+    out
+}
+
+priv fn ss_cross(a: StrSet, b: StrSet, max_len: u64, keep_suffix: bool) -> StrSet {
+    if !a.known || !b.known {
+        return ss_unknown()
+    }
+    let ca = ss_count(a)
+    let cb = ss_count(b)
+    if ca == 0u64 || cb == 0u64 {
+        return ss_empty_set()
+    }
+    let out = ss_empty_set()
+    let tmp: Vec<u8> = Vec.new()
+    for i: u64 in 0..ca {
+        let as0 = a.offs[i].to_u64()
+        let ae0 = a.offs[i + 1u64].to_u64()
+        for j: u64 in 0..cb {
+            let bs0 = b.offs[j].to_u64()
+            let be0 = b.offs[j + 1u64].to_u64()
+            tmp.clear()
+            for k: u64 in as0..ae0 { tmp.push(a.data[k]) }
+            for k: u64 in bs0..be0 { tmp.push(b.data[k]) }
+            if max_len > 0u64 && tmp.len() > max_len {
+                if keep_suffix {
+                    let drop = tmp.len() - max_len
+                    ss_push(mut out, tmp.view_of()[drop..tmp.len()])
+                } else {
+                    ss_push(mut out, tmp.view_of()[0..max_len])
+                }
+            } else {
+                ss_push(mut out, tmp.view_of())
+            }
+            if !out.known {
+                return ss_unknown()
+            }
+        }
+    }
+    out
+}
+
+priv fn te_from_strset(mut te: TriExpr, s: StrSet) -> u32 {
+    if !s.known {
+        return te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+    }
+    let cnt = ss_count(s)
+    if cnt == 0u64 {
+        return te_push(mut te, TriNode { kind: TRI_NONE, tri: 0u32, off: 0u32, len: 0u32 })
+    }
+    let alts: Vec<u32> = Vec.new()
+    for i: u64 in 0..cnt {
+        let a = s.offs[i].to_u64()
+        let b = s.offs[i + 1u64].to_u64()
+        let q = te_from_lower_bytes(mut te, s.data.view_of()[a..b])
+        if te.nodes[q.to_u64()].kind == TRI_ANY {
+            return q
+        }
+        alts.push(q)
+    }
+    te_or(mut te, mut alts)
+}
+
+priv fn ss_clone(s: StrSet) -> StrSet {
+    StrSet { known: s.known, data: s.data.clone(), offs: s.offs.clone() }
+}
+
+priv fn ss_trunc(s: StrSet, max_len: u64, keep_suffix: bool) -> StrSet {
+    if !s.known { return ss_unknown() }
+    let out = ss_empty_set()
+    let cnt = ss_count(s)
+    for i: u64 in 0..cnt {
+        let a = s.offs[i].to_u64()
+        let b = s.offs[i + 1u64].to_u64()
+        if b - a > max_len {
+            if keep_suffix {
+                ss_push(mut out, s.data.view_of()[(b - max_len)..b])
+            } else {
+                ss_push(mut out, s.data.view_of()[a..(a + max_len)])
+            }
+        } else {
+            ss_push(mut out, s.data.view_of()[a..b])
+        }
+    }
+    out
+}
+
+struct TriInfo {
+    exact: StrSet,
+    prefix: StrSet,
+    suffix: StrSet,
+    match_q: u32,
+}
+
+priv fn tri_info_any(mut te: TriExpr) -> TriInfo {
+    let q = te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+    TriInfo { exact: ss_unknown(), prefix: ss_unknown(), suffix: ss_unknown(), match_q: q }
+}
+
+priv fn tri_info_empty(mut te: TriExpr) -> TriInfo {
+    let s = ss_empty_set()
+    let empty_arr: [u8; 0] = []
+    ss_push(mut s, empty_arr[0..0])
+    let q = te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+    TriInfo { exact: ss_clone(s), prefix: ss_clone(s), suffix: move s, match_q: q }
+}
+
+priv fn tri_info_concat(mut te: TriExpr, a: TriInfo, b: TriInfo) -> TriInfo {
+    let mq = te_and2(mut te, a.match_q, b.match_q)
+    if a.exact.known && b.exact.known {
+        let joined = ss_cross(a.exact, b.exact, 0u64, false)
+        if joined.known {
+            // Keep exact bounded in string length by emitting trigrams once strings reach >= 24.
+            let pref = ss_trunc(joined, 2u64, false)
+            let suff = ss_trunc(joined, 2u64, true)
+            let j_len_ok = true
+            let cnt = ss_count(joined)
+            for i: u64 in 0..cnt {
+                if joined.offs[i + 1u64] - joined.offs[i] > 24u32 {
+                    j_len_ok = false
+                    break
+                }
+            }
+            if j_len_ok {
+                return TriInfo { exact: move joined, prefix: move pref, suffix: move suff, match_q: mq }
+            }
+            let eq = te_from_strset(mut te, joined)
+            return TriInfo { exact: ss_unknown(), prefix: move pref, suffix: move suff, match_q: te_and2(mut te, mq, eq) }
+        }
+    }
+    let mq2 = mq
+    if a.exact.known {
+        let aq = te_from_strset(mut te, a.exact)
+        mq2 = te_and2(mut te, mq2, aq)
+    }
+    if b.exact.known {
+        let bq = te_from_strset(mut te, b.exact)
+        mq2 = te_and2(mut te, mq2, bq)
+    }
+    // Cross-boundary trigrams from a.suffix * b.prefix.
+    let a_suf = if a.exact.known { ss_trunc(a.exact, 2u64, true) } else { ss_clone(a.suffix) }
+    let b_pre = if b.exact.known { ss_trunc(b.exact, 2u64, false) } else { ss_clone(b.prefix) }
+    if a_suf.known && b_pre.known {
+        let cross = ss_cross(a_suf, b_pre, 0u64, false)
+        if cross.known {
+            let cq = te_from_strset(mut te, cross)
+            mq2 = te_and2(mut te, mq2, cq)
+        }
+    }
+    let new_pre = if a.exact.known {
+        ss_cross(a.exact, b_pre, 2u64, false)
+    } else {
+        ss_clone(a.prefix)
+    }
+    let new_suf = if b.exact.known {
+        ss_cross(a_suf, b.exact, 2u64, true)
+    } else {
+        ss_clone(b.suffix)
+    }
+    TriInfo { exact: ss_unknown(), prefix: move new_pre, suffix: move new_suf, match_q: mq2 }
+}
+
+const MAX_TRI_NODES: u64 = 2048u64
+
+priv fn analyze_trigrams(ast: RxAst, id: u32, mut te: TriExpr, mut budget: u32) -> TriInfo {
+    if budget == 0u32 || te.nodes.len() > MAX_TRI_NODES {
+        budget = 0u32
+        return tri_info_any(mut te)
+    }
+    budget -= 1u32
+    let n = ast.nodes[id.to_u64()]
+    if n.kind == RX_EMPTY || n.kind == RX_ASSERT {
+        return tri_info_empty(mut te)
+    }
+    if n.kind == RX_BYTE {
+        let s = ss_empty_set()
+        let arr: [u8; 1] = [fold_ascii(n.byte_val)]
+        ss_push(mut s, arr[0..1])
+        let q = te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+        return TriInfo { exact: ss_clone(s), prefix: ss_clone(s), suffix: move s, match_q: q }
+    }
+    if n.kind == RX_CLASS {
+        // Count distinct ASCII-folded bytes in this class; expand if <= 8.
+        let folded: Vec<u8> = Vec.new()
+        let too_big = false
+        for b: u64 in 0..256 {
+            let bu = b.to_u8()
+            if ast_class_has(ast, n.a, bu) {
+                let fb = fold_ascii(bu)
+                let dup = false
+                for j: u64 in 0..folded.len() {
+                    if folded[j] == fb { dup = true; break }
+                }
+                if !dup {
+                    folded.push(fb)
+                    if folded.len() > 8u64 {
+                        too_big = true
+                        break
+                    }
+                }
+            }
+        }
+        if too_big {
+            return tri_info_any(mut te)
+        }
+        let s = ss_empty_set()
+        for j: u64 in 0..folded.len() {
+            let arr: [u8; 1] = [folded[j]]
+            ss_push(mut s, arr[0..1])
+        }
+        let q = if folded.is_empty() {
+            te_push(mut te, TriNode { kind: TRI_NONE, tri: 0u32, off: 0u32, len: 0u32 })
+        } else {
+            te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+        }
+        return TriInfo { exact: ss_clone(s), prefix: ss_clone(s), suffix: move s, match_q: q }
+    }
+    if n.kind == RX_ANY_NONL {
+        return tri_info_any(mut te)
+    }
+    if n.kind == RX_CONCAT {
+        let acc = tri_info_empty(mut te)
+        for i: u64 in 0..n.b.to_u64() {
+            if budget == 0u32 { return tri_info_any(mut te) }
+            let kid = ast.kids[n.a.to_u64() + i]
+            let ki = analyze_trigrams(ast, kid, mut te, mut budget)
+            if budget == 0u32 { return tri_info_any(mut te) }
+            acc = tri_info_concat(mut te, acc, ki)
+        }
+        return acc
+    }
+    if n.kind == RX_ALT {
+        let first = analyze_trigrams(ast, ast.kids[n.a.to_u64()], mut te, mut budget)
+        if budget == 0u32 { return tri_info_any(mut te) }
+        let exact = ss_clone(first.exact)
+        let pref = if first.exact.known { ss_trunc(first.exact, 2u64, false) } else { ss_clone(first.prefix) }
+        let suf = if first.exact.known { ss_trunc(first.exact, 2u64, true) } else { ss_clone(first.suffix) }
+        let alts: Vec<u32> = Vec.new()
+        let fq = if first.exact.known { let fsq = te_from_strset(mut te, first.exact); te_and2(mut te, first.match_q, fsq) } else { first.match_q }
+        alts.push(fq)
+        for i: u64 in 1..n.b.to_u64() {
+            if budget == 0u32 { return tri_info_any(mut te) }
+            let kid = ast.kids[n.a.to_u64() + i]
+            let ki = analyze_trigrams(ast, kid, mut te, mut budget)
+            if budget == 0u32 { return tri_info_any(mut te) }
+            exact = ss_union(exact, ki.exact)
+            let kp = if ki.exact.known { ss_trunc(ki.exact, 2u64, false) } else { ss_clone(ki.prefix) }
+            let ks = if ki.exact.known { ss_trunc(ki.exact, 2u64, true) } else { ss_clone(ki.suffix) }
+            pref = ss_union(pref, kp)
+            suf = ss_union(suf, ks)
+            let kq = if ki.exact.known { let ksq = te_from_strset(mut te, ki.exact); te_and2(mut te, ki.match_q, ksq) } else { ki.match_q }
+            alts.push(kq)
+        }
+        let mq = if exact.known {
+            te_push(mut te, TriNode { kind: TRI_ANY, tri: 0u32, off: 0u32, len: 0u32 })
+        } else {
+            te_or(mut te, mut alts)
+        }
+        return TriInfo { exact: move exact, prefix: move pref, suffix: move suf, match_q: mq }
+    }
+    if n.kind == RX_REPEAT {
+        let sub = ast.kids[n.a.to_u64()]
+        let mn = ast.kids[n.a.to_u64() + 1u64]
+        let mx = ast.kids[n.a.to_u64() + 2u64]
+        if mn == 0u32 {
+            return tri_info_any(mut te)
+        }
+        if mn == mx && mn <= 6u32 {
+            let acc = tri_info_empty(mut te)
+            for _i: u32 in 0..mn {
+                if budget == 0u32 { return tri_info_any(mut te) }
+                let ki = analyze_trigrams(ast, sub, mut te, mut budget)
+                if budget == 0u32 { return tri_info_any(mut te) }
+                acc = tri_info_concat(mut te, acc, ki)
+            }
+            return acc
+        }
+        // Plus / {m,n} with m >= 1: sound over-approximation.
+        let ki = analyze_trigrams(ast, sub, mut te, mut budget)
+        let kq = if ki.exact.known { let ksq = te_from_strset(mut te, ki.exact); te_and2(mut te, ki.match_q, ksq) } else { ki.match_q }
+        let kp = if ki.exact.known { ss_trunc(ki.exact, 2u64, false) } else { ss_clone(ki.prefix) }
+        let ks = if ki.exact.known { ss_trunc(ki.exact, 2u64, true) } else { ss_clone(ki.suffix) }
+        return TriInfo { exact: ss_unknown(), prefix: move kp, suffix: move ks, match_q: kq }
+    }
+    tri_info_any(mut te)
+}
+
+// ---------------------------------------------------------------------------
+// Thompson NFA compiler
+// ---------------------------------------------------------------------------
+
+const OP_MATCH: u8 = 0u8
+const OP_BYTE: u8 = 1u8
+const OP_BYTE_ICASE: u8 = 2u8
+const OP_ANY_NONL: u8 = 3u8
+const OP_CLASS: u8 = 4u8
+const OP_SPLIT: u8 = 5u8
+const OP_ASSERT: u8 = 6u8
+
+@derive(Copy, Eq)
+pub struct Inst {
+    op: u8,
+    arg: u8,
+    a: u32,
+    b: u32,
+}
+
+pub struct CompiledRegex {
+    insts: Vec<Inst>,
+    classes: Vec<u64>,
+    start: u32,
+    can_match_nl: bool,
+    prefilter_lower: Vec<u8>,
+    prefix_raw: Vec<u8>,
+    prefix_lower: Vec<u8>,
+    prefix_cs: bool,
+    prefix_bol: bool,
+    prefix_bos: bool,
+    anchored_bol: bool,
+    start_mask_known: bool,
+    start_mask: [u64; 4],
+    sb_count: u8,
+    sb0: u8,
+    sb1: u8,
+    sb2: u8,
+    tri_expr: TriExpr,
+}
+
+struct EmitState {
+    words: Vec<u64>,
+    dirty: Vec<u64>,
+    last: u32,
+    needs_sort: bool,
+}
+
+pub struct NfaScratch {
+    cur: Vec<u32>,
+    nxt: Vec<u32>,
+    gen: Vec<u32>,
+    stamp: u32,
+    stack: Vec<u32>,
+    cur_line: Vec<u32>,
+    nxt_line: Vec<u32>,
+    order: Vec<u64>,
+    emit: EmitState,
+}
+
+pub fn nfa_scratch_new() -> NfaScratch {
+    NfaScratch {
+        cur: Vec.with_capacity(32u64),
+        nxt: Vec.with_capacity(32u64),
+        gen: Vec.new(),
+        stamp: 1u32,
+        stack: Vec.with_capacity(32u64),
+        cur_line: Vec.with_capacity(32u64),
+        nxt_line: Vec.with_capacity(32u64),
+        order: Vec.new(),
+        emit: EmitState { words: Vec.new(), dirty: Vec.new(), last: 0u32, needs_sort: false },
+    }
+}
+
+priv fn ensure_scratch(mut sc: NfaScratch, nstates: u64) {
+    while sc.gen.len() < nstates {
+        sc.gen.push(0u32)
+    }
+}
+
+priv fn emit(mut insts: Vec<Inst>, op: u8, arg: u8, a: u32, b: u32) -> u32 {
+    let id = insts.len().to_u32()
+    insts.push(Inst { op, arg, a, b })
+    id
+}
+
+/// Compile `id` to run and continue at `cont`. Returns entry instruction index.
+priv fn compile_node(ast: RxAst, id: u32, cont: u32, mut insts: Vec<Inst>, mut steps: u32) -> u32 fails { RegexError } {
+    if steps == 0u32 || insts.len() > 8192u64 {
+        fail RegexError.TooComplex { msg: "compiled NFA exceeds complexity limit" }
+    }
+    steps -= 1u32
+    let n = ast.nodes[id.to_u64()]
+    if n.kind == RX_EMPTY {
+        return cont
+    }
+    if n.kind == RX_BYTE {
+        let b = n.byte_val
+        let is_alpha = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        if !n.case_sens && is_alpha {
+            return emit(mut insts, OP_BYTE_ICASE, fold_ascii(b), cont, 0u32)
+        }
+        return emit(mut insts, OP_BYTE, b, cont, 0u32)
+    }
+    if n.kind == RX_ANY_NONL {
+        return emit(mut insts, OP_ANY_NONL, 0u8, cont, 0u32)
+    }
+    if n.kind == RX_CLASS {
+        return emit(mut insts, OP_CLASS, 0u8, n.a, cont)
+    }
+    if n.kind == RX_ASSERT {
+        return emit(mut insts, OP_ASSERT, n.byte_val, cont, 0u32)
+    }
+    if n.kind == RX_CONCAT {
+        let cur = cont
+        let i = n.b.to_u64()
+        while i > 0u64 {
+            i -= 1u64
+            let kid = ast.kids[n.a.to_u64() + i]
+            cur = compile_node(ast, kid, cur, mut insts, mut steps)?
+        }
+        return cur
+    }
+    if n.kind == RX_ALT {
+        let cnt = n.b.to_u64()
+        let cur = compile_node(ast, ast.kids[n.a.to_u64() + cnt - 1u64], cont, mut insts, mut steps)?
+        let i = cnt - 1u64
+        while i > 0u64 {
+            i -= 1u64
+            let lhs = compile_node(ast, ast.kids[n.a.to_u64() + i], cont, mut insts, mut steps)?
+            cur = emit(mut insts, OP_SPLIT, 0u8, lhs, cur)
+        }
+        return cur
+    }
+    if n.kind == RX_REPEAT {
+        let sub = ast.kids[n.a.to_u64()]
+        let mn = ast.kids[n.a.to_u64() + 1u64]
+        let mx = ast.kids[n.a.to_u64() + 2u64]
+        let tail = cont
+        if mx == INF_MAX {
+            // sub*
+            let split = emit(mut insts, OP_SPLIT, 0u8, 0u32, tail)
+            let body = compile_node(ast, sub, split, mut insts, mut steps)?
+            insts[split.to_u64()] = Inst { op: OP_SPLIT, arg: 0u8, a: body, b: tail }
+            tail = split
+        } else {
+            let opt_cnt = mx - mn
+            for _i: u32 in 0..opt_cnt {
+                let body = compile_node(ast, sub, tail, mut insts, mut steps)?
+                tail = emit(mut insts, OP_SPLIT, 0u8, body, tail)
+            }
+        }
+        for _i: u32 in 0..mn {
+            tail = compile_node(ast, sub, tail, mut insts, mut steps)?
+        }
+        return tail
+    }
+    cont
+}
+
+priv fn compute_start_mask(insts: [Inst], classes: [u64], start: u32) -> (bool, [u64; 4]) {
+    let mask = class_new()
+    let seen: Vec<bool> = Vec.filled(insts.len, false)
+    let stack: Vec<u32> = Vec.new()
+    stack.push(start)
+    let known = true
+    while !stack.is_empty() {
+        let s = stack.pop() catch { std.NotFound { .. } => break }
+        if seen[s.to_u64()] { continue() }
+        seen[s.to_u64()] = true
+        let ins = insts[s.to_u64()]
+        if ins.op == OP_MATCH {
+            known = false
+            break
+        } else if ins.op == OP_SPLIT {
+            stack.push(ins.a)
+            stack.push(ins.b)
+        } else if ins.op == OP_ASSERT {
+            stack.push(ins.a)
+        } else if ins.op == OP_BYTE {
+            class_set(mut mask, ins.arg)
+        } else if ins.op == OP_BYTE_ICASE {
+            class_set(mut mask, ins.arg)
+            class_set(mut mask, ins.arg - 32u8)
+        } else if ins.op == OP_ANY_NONL {
+            let all = class_new()
+            class_invert(mut all)
+            // clear '\n' (bit 10)
+            all[0u64] = all[0u64] ^ (1u64 << 10u64)
+            class_or(mut mask, all)
+        } else if ins.op == OP_CLASS {
+            let base = ins.a.to_u64() * 4u64
+            let c: [u64; 4] = [classes[base], classes[base + 1u64], classes[base + 2u64], classes[base + 3u64]]
+            class_or(mut mask, c)
+        }
+    }
+    if known {
+        // Count bits; if all 256 set, mask isn't selective.
+        let bits = mask[0u64].popcount() + mask[1u64].popcount() + mask[2u64].popcount() + mask[3u64].popcount()
+        if bits >= 255u64 {
+            known = false
+        }
+    }
+    (known, mask)
+}
+
+priv fn node_starts_with_bol(ast: RxAst, id: u32) -> bool {
+    let n = ast.nodes[id.to_u64()]
+    if n.kind == RX_ASSERT {
+        return n.byte_val == ASSERT_BOL || n.byte_val == ASSERT_BOS
+    }
+    if n.kind == RX_CONCAT && n.b > 0u32 {
+        return node_starts_with_bol(ast, ast.kids[n.a.to_u64()])
+    }
+    false
+}
+
+pub enum CompiledPattern {
+    Literal { raw: Vec<u8>, lower: Vec<u8>, case_sens: bool },
+    Regex { rx: CompiledRegex },
+}
+
+pub fn compile_pattern(pat: str, case_sens: bool) -> CompiledPattern fails { RegexError } {
+    let p = RxParser {
+        pat: pat.clone(),
+        pos: 0u64,
+        depth: 0u32,
+        case_sens,
+        ast: RxAst { nodes: Vec.new(), kids: Vec.new(), classes: Vec.new() },
+    }
+    let root = parse_alt(mut p)?
+    if p.pos < p.pat.len() {
+        fail RegexError.Syntax { msg: "unexpected ')'", pos: p.pos }
+    }
+    let lit: Vec<u8> = Vec.new()
+    if collect_pure_literal(p.ast, root, case_sens, mut lit) {
+        let lower = lower_ascii_slice(lit.view_of())
+        return CompiledPattern.Literal { raw: move lit, lower: move lower, case_sens }
+    }
+    let can_nl = node_can_match_nl(p.ast, root)
+    let pref = extract_best_literal(p.ast, root)
+    let prefix_raw: Vec<u8> = Vec.new()
+    let prefix_lower: Vec<u8> = Vec.new()
+    let prefix_cs = true
+    let prefix_bol = false
+    let prefix_bos = false
+    let _ = extract_prefix_literal(p.ast, root, mut prefix_raw, mut prefix_lower, mut prefix_cs, mut prefix_bol, mut prefix_bos)
+    let bol = node_starts_with_bol(p.ast, root)
+
+    // Compile NFA first so the 8,192-instruction and step caps protect trigram analysis.
+    let insts: Vec<Inst> = Vec.new()
+    let match_id = emit(mut insts, OP_MATCH, 0u8, 0u32, 0u32)
+    let compile_steps: u32 = 16384u32
+    let start = compile_node(p.ast, root, match_id, mut insts, mut compile_steps)?
+    if insts.len() > 8192u64 {
+        fail RegexError.TooComplex { msg: "compiled NFA exceeds 8192 instructions" }
+    }
+
+    let te = TriExpr { nodes: Vec.new(), kids: Vec.new(), root: 0u32 }
+    let tri_budget: u32 = 1024u32
+    let tinfo = analyze_trigrams(p.ast, root, mut te, mut tri_budget)
+    if tri_budget == 0u32 || te.nodes.len() > MAX_TRI_NODES {
+        te = tri_expr_any()
+    } else {
+        let final_q = if tinfo.exact.known {
+            let tsq = te_from_strset(mut te, tinfo.exact)
+            te_and2(mut te, tinfo.match_q, tsq)
+        } else {
+            tinfo.match_q
+        }
+        te.root = final_q
+    }
+    let (sm_known, sm) = compute_start_mask(insts.view_of(), p.ast.classes.view_of(), start)
+
+    let sb_count: u8 = 0u8
+    let sb0: u8 = 0u8
+    let sb1: u8 = 0u8
+    let sb2: u8 = 0u8
+    if sm_known {
+        let bits = sm[0u64].popcount() + sm[1u64].popcount() + sm[2u64].popcount() + sm[3u64].popcount()
+        if bits >= 1u64 && bits <= 3u64 {
+            sb_count = bits.to_u8()
+            let found: u8 = 0u8
+            for b: u64 in 0..256 {
+                let bu = b.to_u8()
+                if class_has(sm, bu) {
+                    if found == 0u8 { sb0 = bu }
+                    else if found == 1u8 { sb1 = bu }
+                    else { sb2 = bu }
+                    found += 1u8
+                }
+            }
+        }
+    }
+
+    CompiledPattern.Regex {
+        rx: CompiledRegex {
+            insts: move insts,
+            classes: move p.ast.classes,
+            start,
+            can_match_nl: can_nl,
+            prefilter_lower: move pref,
+            prefix_raw: move prefix_raw,
+            prefix_lower: move prefix_lower,
+            prefix_cs,
+            prefix_bol,
+            prefix_bos,
+            anchored_bol: bol,
+            start_mask_known: sm_known,
+            start_mask: sm,
+            sb_count,
+            sb0,
+            sb1,
+            sb2,
+            tri_expr: move te,
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Thompson NFA execution (guaranteed O(N * M), zero backtracking)
+// ---------------------------------------------------------------------------
+
+@inline
+priv fn eval_assert(kind: u8, buf: [u8], base: u64, end: u64, pos: u64) -> bool {
+    if kind == ASSERT_BOL {
+        return pos == base || buf[pos - 1u64] == 10u8
+    }
+    if kind == ASSERT_EOL {
+        return pos == end || buf[pos] == 10u8
+    }
+    if kind == ASSERT_BOS {
+        return pos == base
+    }
+    if kind == ASSERT_EOS {
+        return pos == end
+    }
+    let pw = pos > base && is_word_byte(buf[pos - 1u64])
+    let cw = pos < end && is_word_byte(buf[pos])
+    if kind == ASSERT_WORD {
+        return pw != cw
+    }
+    pw == cw
+}
+
+priv fn add_state_raw(
+    insts: [Inst],
+    start_s: u32,
+    buf: [u8],
+    base: u64,
+    end: u64,
+    pos: u64,
+    stamp: u32,
+    mut stack: Vec<u32>,
+    mut gen: Vec<u32>,
+    mut dst: Vec<u32>,
+) -> bool {
+    stack.clear()
+    stack.push(start_s)
+    let matched = false
+    while !stack.is_empty() {
+        let s = stack.pop() catch { std.NotFound { .. } => break }
+        let su = s.to_u64()
+        if gen[su] == stamp {
+            continue()
+        }
+        gen[su] = stamp
+        let ins = insts[su]
+        if ins.op == OP_MATCH {
+            matched = true
+        } else if ins.op == OP_SPLIT {
+            stack.push(ins.b)
+            stack.push(ins.a)
+        } else if ins.op == OP_ASSERT {
+            if eval_assert(ins.arg, buf, base, end, pos) {
+                stack.push(ins.a)
+            }
+        } else {
+            dst.push(s)
+        }
+    }
+    matched
+}
+
+@inline
+priv fn bump_stamp(mut stamp: u32, mut gen: Vec<u32>) -> u32 {
+    if stamp >= 4294967290u32 {
+        for i: u64 in 0..gen.len() { gen[i] = 0u32 }
+        stamp = 1u32
+    } else {
+        stamp += 1u32
+    }
+    stamp
+}
+
+priv fn step_nfa(
+    rx: CompiledRegex,
+    src: [u32],
+    b: u8,
+    buf: [u8],
+    base: u64,
+    end: u64,
+    npos: u64,
+    stamp: u32,
+    mut stack: Vec<u32>,
+    mut gen: Vec<u32>,
+    mut dst: Vec<u32>,
+) -> bool {
+    let fb = fold_ascii(b)
+    let insts = rx.insts.view_of()
+    for i: u64 in 0..src.len {
+        let ins = insts[src[i].to_u64()]
+        let hit = if ins.op == OP_BYTE {
+            b == ins.arg
+        } else if ins.op == OP_BYTE_ICASE {
+            fb == ins.arg
+        } else if ins.op == OP_ANY_NONL {
+            b != 10u8
+        } else if ins.op == OP_CLASS {
+            let w = ins.a.to_u64() * 4u64 + (b >> 6u8).to_u64()
+            ((rx.classes[w] >> (b & 63u8).to_u64()) & 1u64) != 0u64
+        } else {
+            false
+        }
+        if hit {
+            let target = if ins.op == OP_CLASS { ins.b } else { ins.a }
+            if add_state_raw(insts, target, buf, base, end, npos, stamp, mut stack, mut gen, mut dst) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Returns true if `rx` matches starting at exact offset `at` within `buf[base..end]`.
+/// Reuses `sc` buffers with zero heap allocations.
+pub fn nfa_match_at(rx: CompiledRegex, buf: [u8], base: u64, end: u64, at: u64, mut sc: NfaScratch) -> bool {
+    ensure_scratch(mut sc, rx.insts.len())
+    let insts = rx.insts.view_of()
+    sc.cur.clear()
+    let st0 = bump_stamp(mut sc.stamp, mut sc.gen)
+    if add_state_raw(insts, rx.start, buf, base, end, at, st0, mut sc.stack, mut sc.gen, mut sc.cur) {
+        return true
+    }
+    let pos = at
+    let cur_is_a = true
+    while pos < end {
+        let empty = if cur_is_a { sc.cur.is_empty() } else { sc.nxt.is_empty() }
+        if empty { return false }
+        let b = buf[pos]
+        let npos = pos + 1u64
+        let st = bump_stamp(mut sc.stamp, mut sc.gen)
+        let matched = if cur_is_a {
+            sc.nxt.clear()
+            step_nfa(rx, sc.cur.view_of(), b, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.nxt)
+        } else {
+            sc.cur.clear()
+            step_nfa(rx, sc.nxt.view_of(), b, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.cur)
+        }
+        if matched { return true }
+        cur_is_a = !cur_is_a
+        pos = npos
+    }
+    false
+}
+
+@inline
+priv fn find_start_byte(rx: CompiledRegex, buf: [u8], from: u64, to: u64) -> u64 {
+    if rx.sb_count == 1u8 {
+        return std.bytes.find_byte(buf, from, to, rx.sb0)
+    }
+    if rx.sb_count == 2u8 {
+        return std.bytes.find_byte2(buf, from, to, rx.sb0, rx.sb1)
+    }
+    if rx.sb_count == 3u8 {
+        return std.bytes.find_byte3(buf, from, to, rx.sb0, rx.sb1, rx.sb2)
+    }
+    let p = from
+    while p < to && !class_has(rx.start_mask, buf[p]) {
+        p += 1u64
+    }
+    p
+}
+
+@inline
+priv fn matches_prefix_at(rx: CompiledRegex, buf: [u8], at: u64, to: u64) -> bool {
+    let m = rx.prefix_lower.len()
+    if at > to || to - at < m {
+        return false
+    }
+    if rx.prefix_cs {
+        for i: u64 in 0..m {
+            if buf[at + i] != rx.prefix_raw[i] {
+                return false
+            }
+        }
+        true
+    } else {
+        matches_icase_at(buf, at, rx.prefix_lower.view_of())
+    }
+}
+
+priv fn find_next_prefix(rx: CompiledRegex, buf: [u8], base: u64, from: u64, to: u64) -> u64 {
+    let m = rx.prefix_lower.len()
+    if from >= to || to - from < m {
+        return to
+    }
+    if rx.prefix_bos {
+        if from != base {
+            return to
+        }
+        return if matches_prefix_at(rx, buf, base, to) { base } else { to }
+    }
+    let p = from
+    while p < to {
+        if to - p < m {
+            return to
+        }
+        let h = find_substr(buf, p, to, rx.prefix_raw.view_of(), rx.prefix_lower.view_of(), rx.prefix_cs)
+        if h >= to {
+            return to
+        }
+        if !rx.prefix_bol || h == base || buf[h - 1u64] == 10u8 {
+            return h
+        }
+        // `prefix_bol` is set and `h` is not at BOL; jump straight to the next line start.
+        let nl = std.bytes.find_byte(buf, h + 1u64, to, 10u8)
+        p = if nl < to { nl + 1u64 } else { to }
+    }
+    to
+}
+
+@inline
+priv fn can_start_prefix_at(rx: CompiledRegex, buf: [u8], base: u64, limit: u64, pos: u64) -> bool {
+    if pos >= limit {
+        return false
+    }
+    if rx.prefix_bos && pos != base {
+        return false
+    }
+    if rx.prefix_bol && pos != base && buf[pos - 1u64] != 10u8 {
+        return false
+    }
+    !rx.start_mask_known || class_has(rx.start_mask, buf[pos])
+}
+
+/// Returns true if `rx` matches anywhere inside `buf[from..to]`.
+/// `base` and `end` define the full document boundaries for `\A`/`\z`/`^`/`$`/`\b`.
+pub fn nfa_match_in(rx: CompiledRegex, buf: [u8], base: u64, end: u64, from: u64, to: u64, mut sc: NfaScratch) -> bool {
+    ensure_scratch(mut sc, rx.insts.len())
+    // Single-pass Thompson NFA with SIMD prefix jump when the active thread set is empty.
+    if rx.prefix_lower.len() >= 2u64 {
+        return nfa_match_scan(rx, buf, base, end, from, to, true, mut sc)
+    }
+    // Fast interior prefilter for single-line regexes (disjoint lines).
+    if !rx.can_match_nl && rx.prefilter_lower.len() >= 2u64 && to - from > 128u64 {
+        let p = from
+        let last_ls: u64 = std.u64.MAX
+        while p < to {
+            let h = find_bytes_icase(buf, p, to, rx.prefilter_lower.view_of())
+            if h >= to {
+                return false
+            }
+            let ls = h
+            while ls > from && buf[ls - 1u64] != 10u8 {
+                ls -= 1u64
+            }
+            let le = std.bytes.find_byte(buf, h, to, 10u8)
+            if ls != last_ls {
+                last_ls = ls
+                if nfa_match_scan(rx, buf, base, end, ls, le, false, mut sc) {
+                    return true
+                }
+            }
+            p = if le < to { le + 1u64 } else { to }
+        }
+        return false
+    }
+    if rx.anchored_bol && !rx.can_match_nl {
+        let ls = from
+        while ls <= to {
+            let le = std.bytes.find_byte(buf, ls, to, 10u8)
+            if nfa_match_at(rx, buf, base, end, ls, mut sc) {
+                return true
+            }
+            if le >= to { break }
+            ls = le + 1u64
+        }
+        return false
+    }
+    nfa_match_scan(rx, buf, base, end, from, to, false, mut sc)
+}
+
+priv fn nfa_match_scan(rx: CompiledRegex, buf: [u8], base: u64, end: u64, from: u64, to: u64, use_prefix: bool, mut sc: NfaScratch) -> bool {
+    let insts = rx.insts.view_of()
+    sc.cur.clear()
+    let pos = from
+    let cur_is_a = true
+    if !use_prefix && (!rx.start_mask_known || pos == to || class_has(rx.start_mask, buf[pos])) {
+        let st0 = bump_stamp(mut sc.stamp, mut sc.gen)
+        if add_state_raw(insts, rx.start, buf, base, end, pos, st0, mut sc.stack, mut sc.gen, mut sc.cur) {
+            return true
+        }
+    }
+    while pos < to {
+        let empty = if cur_is_a { sc.cur.is_empty() } else { sc.nxt.is_empty() }
+        if empty {
+            if use_prefix {
+                pos = find_next_prefix(rx, buf, base, pos, to)
+                if pos >= to { break }
+                let sts = bump_stamp(mut sc.stamp, mut sc.gen)
+                let hit0 = if cur_is_a {
+                    add_state_raw(insts, rx.start, buf, base, end, pos, sts, mut sc.stack, mut sc.gen, mut sc.cur)
+                } else {
+                    add_state_raw(insts, rx.start, buf, base, end, pos, sts, mut sc.stack, mut sc.gen, mut sc.nxt)
+                }
+                if hit0 { return true }
+                let still_empty = if cur_is_a { sc.cur.is_empty() } else { sc.nxt.is_empty() }
+                if still_empty {
+                    pos += 1u64
+                    continue()
+                }
+            } else if rx.start_mask_known {
+                pos = find_start_byte(rx, buf, pos, to)
+                if pos >= to { break }
+                let sts = bump_stamp(mut sc.stamp, mut sc.gen)
+                let hit0 = if cur_is_a {
+                    add_state_raw(insts, rx.start, buf, base, end, pos, sts, mut sc.stack, mut sc.gen, mut sc.cur)
+                } else {
+                    add_state_raw(insts, rx.start, buf, base, end, pos, sts, mut sc.stack, mut sc.gen, mut sc.nxt)
+                }
+                if hit0 { return true }
+                let still_empty = if cur_is_a { sc.cur.is_empty() } else { sc.nxt.is_empty() }
+                if still_empty {
+                    pos += 1u64
+                    continue()
+                }
+            }
+        }
+        let b = buf[pos]
+        let npos = pos + 1u64
+        let st = bump_stamp(mut sc.stamp, mut sc.gen)
+        let matched = if cur_is_a {
+            sc.nxt.clear()
+            let m = step_nfa(rx, sc.cur.view_of(), b, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.nxt)
+            if m {
+                true
+            } else if use_prefix {
+                if !sc.nxt.is_empty() && can_start_prefix_at(rx, buf, base, to, npos) {
+                    add_state_raw(insts, rx.start, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.nxt)
+                } else {
+                    false
+                }
+            } else if !rx.start_mask_known || npos == to || class_has(rx.start_mask, buf[npos]) {
+                add_state_raw(insts, rx.start, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.nxt)
+            } else {
+                false
+            }
+        } else {
+            sc.cur.clear()
+            let m = step_nfa(rx, sc.nxt.view_of(), b, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.cur)
+            if m {
+                true
+            } else if use_prefix {
+                if !sc.cur.is_empty() && can_start_prefix_at(rx, buf, base, to, npos) {
+                    add_state_raw(insts, rx.start, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.cur)
+                } else {
+                    false
+                }
+            } else if !rx.start_mask_known || npos == to || class_has(rx.start_mask, buf[npos]) {
+                add_state_raw(insts, rx.start, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.cur)
+            } else {
+                false
+            }
+        }
+        if matched { return true }
+        cur_is_a = !cur_is_a
+        pos = npos
+    }
+    false
+}
+
+/// Single-pass Thompson NFA line collector for single-line regexes (`!can_match_nl`)
+/// with a literal prefix of length >= 2. Jumps via SIMD only when active threads are empty.
+priv fn nfa_collect_lines_prefix_single(
+    rx: CompiledRegex,
+    buf: [u8],
+    base: u64,
+    end: u64,
+    mut sc: NfaScratch,
+    mut out_lines: Vec<u32>,
+) {
+    let insts = rx.insts.view_of()
+    sc.cur.clear()
+    let pos = base
+    let line: u32 = 1u32
+    let last_pushed: u32 = 0u32
+    let cur_is_a = true
+    while pos < end {
+        let empty = if cur_is_a { sc.cur.is_empty() } else { sc.nxt.is_empty() }
+        if empty {
+            let h = find_next_prefix(rx, buf, base, pos, end)
+            if h >= end { break }
+            if h > pos {
+                line += count_newlines(buf, pos, h)
+                pos = h
+            }
+            let sts = bump_stamp(mut sc.stamp, mut sc.gen)
+            let hit0 = if cur_is_a {
+                add_state_raw(insts, rx.start, buf, base, end, pos, sts, mut sc.stack, mut sc.gen, mut sc.cur)
+            } else {
+                add_state_raw(insts, rx.start, buf, base, end, pos, sts, mut sc.stack, mut sc.gen, mut sc.nxt)
+            }
+            if hit0 {
+                if line != last_pushed {
+                    out_lines.push(line)
+                    last_pushed = line
+                }
+                if cur_is_a { sc.cur.clear() } else { sc.nxt.clear() }
+                let le = std.bytes.find_byte(buf, pos, end, 10u8)
+                if le >= end { break }
+                pos = le + 1u64
+                line += 1u32
+                continue()
+            }
+            let still_empty = if cur_is_a { sc.cur.is_empty() } else { sc.nxt.is_empty() }
+            if still_empty {
+                if buf[pos] == 10u8 { line += 1u32 }
+                pos += 1u64
+                continue()
+            }
+        }
+        let b = buf[pos]
+        if b == 10u8 {
+            // Single-line regex: no active thread can cross '\n'.
+            if cur_is_a { sc.cur.clear() } else { sc.nxt.clear() }
+            pos += 1u64
+            line += 1u32
+            continue()
+        }
+        let npos = pos + 1u64
+        let st = bump_stamp(mut sc.stamp, mut sc.gen)
+        let matched = if cur_is_a {
+            sc.nxt.clear()
+            let m = step_nfa(rx, sc.cur.view_of(), b, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.nxt)
+            if m {
+                true
+            } else if !sc.nxt.is_empty() && can_start_prefix_at(rx, buf, base, end, npos) {
+                add_state_raw(insts, rx.start, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.nxt)
+            } else {
+                false
+            }
+        } else {
+            sc.cur.clear()
+            let m = step_nfa(rx, sc.nxt.view_of(), b, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.cur)
+            if m {
+                true
+            } else if !sc.cur.is_empty() && can_start_prefix_at(rx, buf, base, end, npos) {
+                add_state_raw(insts, rx.start, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.cur)
+            } else {
+                false
+            }
+        }
+        if matched {
+            if line != last_pushed {
+                out_lines.push(line)
+                last_pushed = line
+            }
+            sc.cur.clear()
+            sc.nxt.clear()
+            let le = std.bytes.find_byte(buf, npos, end, 10u8)
+            if le >= end { break }
+            pos = le + 1u64
+            line += 1u32
+            continue()
+        }
+        cur_is_a = !cur_is_a
+        pos = npos
+    }
+}
+
+/// Append all 1-based matching line numbers in `buf[base..end]` to `out_lines` in ascending order.
+pub fn nfa_collect_lines(rx: CompiledRegex, buf: [u8], base: u64, end: u64, mut sc: NfaScratch, mut out_lines: Vec<u32>) {
+    if base >= end {
+        return ()
+    }
+    ensure_scratch(mut sc, rx.insts.len())
+    let has_prefix = rx.prefix_lower.len() >= 2u64
+    if rx.can_match_nl {
+        nfa_collect_lines_multiline(rx, buf, base, end, has_prefix, mut sc, mut out_lines)
+        return ()
+    }
+    if has_prefix {
+        nfa_collect_lines_prefix_single(rx, buf, base, end, mut sc, mut out_lines)
+        return ()
+    }
+    if rx.prefilter_lower.len() >= 2u64 {
+        let p = base
+        let cur_off = base
+        let cur_line: u32 = 1u32
+        let last_ls: u64 = std.u64.MAX
+        while p < end {
+            let h = find_bytes_icase(buf, p, end, rx.prefilter_lower.view_of())
+            if h >= end { break }
+            let ls = h
+            while ls > base && buf[ls - 1u64] != 10u8 {
+                ls -= 1u64
+            }
+            let le = std.bytes.find_byte(buf, h, end, 10u8)
+            if ls != last_ls {
+                last_ls = ls
+                let matched = if rx.anchored_bol {
+                    nfa_match_at(rx, buf, base, end, ls, mut sc)
+                } else {
+                    nfa_match_scan(rx, buf, base, end, ls, le, false, mut sc)
+                }
+                if matched {
+                    cur_line += count_newlines(buf, cur_off, ls)
+                    cur_off = ls
+                    out_lines.push(cur_line)
+                }
+            }
+            p = if le < end { le + 1u64 } else { end }
+        }
+        return ()
+    }
+    if rx.sb_count >= 1u8 && rx.sb_count <= 3u8 {
+        let p = base
+        let cur_off = base
+        let cur_line: u32 = 1u32
+        let last_ls: u64 = std.u64.MAX
+        while p < end {
+            let h = find_start_byte(rx, buf, p, end)
+            if h >= end { break }
+            let ls = h
+            while ls > base && buf[ls - 1u64] != 10u8 {
+                ls -= 1u64
+            }
+            let le = std.bytes.find_byte(buf, h, end, 10u8)
+            if ls != last_ls {
+                last_ls = ls
+                let matched = if rx.anchored_bol {
+                    nfa_match_at(rx, buf, base, end, ls, mut sc)
+                } else {
+                    nfa_match_scan(rx, buf, base, end, ls, le, false, mut sc)
+                }
+                if matched {
+                    cur_line += count_newlines(buf, cur_off, ls)
+                    cur_off = ls
+                    out_lines.push(cur_line)
+                }
+            }
+            p = if le < end { le + 1u64 } else { end }
+        }
+        return ()
+    }
+    // Line-by-line scan for single-line regex without strong prefilter.
+    let ls = base
+    let line: u32 = 1u32
+    while ls < end {
+        let le = std.bytes.find_byte(buf, ls, end, 10u8)
+        let matched = if rx.anchored_bol {
+            nfa_match_at(rx, buf, base, end, ls, mut sc)
+        } else {
+            nfa_match_scan(rx, buf, base, end, ls, le, false, mut sc)
+        }
+        if matched {
+            out_lines.push(line)
+        }
+        if le >= end { break }
+        ls = le + 1u64
+        line += 1u32
+    }
+}
+
+@inline
+priv fn is_line_emitted(words: [u64], ln: u32) -> bool {
+    if ln == 0u32 { return true }
+    let bit_idx = (ln - 1u32).to_u64()
+    let w = bit_idx >> 6u64
+    w < words.len && ((words[w] >> (bit_idx & 63u64)) & 1u64) != 0u64
+}
+
+priv fn mark_line_emitted(mut emit_st: EmitState, ln: u32, mut out_lines: Vec<u32>) {
+    if ln == 0u32 { return () }
+    let bit_idx = (ln - 1u32).to_u64()
+    let w = bit_idx >> 6u64
+    let mask = 1u64 << (bit_idx & 63u64)
+    while emit_st.words.len() <= w {
+        emit_st.words.push(0u64)
+    }
+    if (emit_st.words[w] & mask) == 0u64 {
+        if emit_st.words[w] == 0u64 {
+            emit_st.dirty.push(w)
+        }
+        emit_st.words[w] = emit_st.words[w] | mask
+        if ln < emit_st.last {
+            emit_st.needs_sort = true
+        } else {
+            emit_st.last = ln
+        }
+        out_lines.push(ln)
+    }
+}
+
+priv fn reset_emit_state(mut emit_st: EmitState) {
+    for i: u64 in 0..emit_st.dirty.len() {
+        emit_st.words[emit_st.dirty[i]] = 0u64
+    }
+    emit_st.dirty.clear()
+    emit_st.last = 0u32
+    emit_st.needs_sort = false
+}
+
+/// Epsilon-closure for tracked multiline simulation. Callers invoke this in
+/// non-decreasing `start_line` order so the first visit to each NFA state holds
+/// its earliest un-emitted starting line, guaranteeing O(M) closure per byte.
+priv fn add_state_tracked(
+    insts: [Inst],
+    start_s: u32,
+    start_line: u32,
+    buf: [u8],
+    base: u64,
+    end: u64,
+    pos: u64,
+    stamp: u32,
+    mut stack: Vec<u32>,
+    mut gen: Vec<u32>,
+    mut dst: Vec<u32>,
+    mut dst_line: Vec<u32>,
+    mut emit_st: EmitState,
+    mut out_lines: Vec<u32>,
+) {
+    stack.clear()
+    stack.push(start_s)
+    while !stack.is_empty() {
+        let s = stack.pop() catch { std.NotFound { .. } => break }
+        let su = s.to_u64()
+        let ins = insts[su]
+        if ins.op == OP_MATCH {
+            mark_line_emitted(mut emit_st, start_line, mut out_lines)
+            return ()
+        }
+        if gen[su] == stamp {
+            continue()
+        }
+        gen[su] = stamp
+        if ins.op == OP_SPLIT {
+            stack.push(ins.b)
+            stack.push(ins.a)
+        } else if ins.op == OP_ASSERT {
+            if eval_assert(ins.arg, buf, base, end, pos) {
+                stack.push(ins.a)
+            }
+        } else {
+            dst.push(s)
+            dst_line.push(start_line)
+        }
+    }
+}
+
+priv fn step_nfa_tracked(
+    rx: CompiledRegex,
+    src: [u32],
+    src_line: [u32],
+    b: u8,
+    buf: [u8],
+    base: u64,
+    end: u64,
+    npos: u64,
+    stamp: u32,
+    mut stack: Vec<u32>,
+    mut gen: Vec<u32>,
+    mut dst: Vec<u32>,
+    mut dst_line: Vec<u32>,
+    mut emit_st: EmitState,
+    mut out_lines: Vec<u32>,
+) {
+    let fb = fold_ascii(b)
+    let insts = rx.insts.view_of()
+    for i: u64 in 0..src.len {
+        let sl = src_line[i]
+        if is_line_emitted(emit_st.words.view_of(), sl) {
+            continue()
+        }
+        let ins = insts[src[i].to_u64()]
+        let hit = if ins.op == OP_BYTE {
+            b == ins.arg
+        } else if ins.op == OP_BYTE_ICASE {
+            fb == ins.arg
+        } else if ins.op == OP_ANY_NONL {
+            b != 10u8
+        } else if ins.op == OP_CLASS {
+            let w = ins.a.to_u64() * 4u64 + (b >> 6u8).to_u64()
+            ((rx.classes[w] >> (b & 63u8).to_u64()) & 1u64) != 0u64
+        } else {
+            false
+        }
+        if hit {
+            let target = if ins.op == OP_CLASS { ins.b } else { ins.a }
+            add_state_tracked(insts, target, sl, buf, base, end, npos, stamp, mut stack, mut gen, mut dst, mut dst_line, mut emit_st, mut out_lines)
+        }
+    }
+}
+
+priv fn ensure_sorted_by_line(mut states: Vec<u32>, mut lines: Vec<u32>, mut order: Vec<u64>) {
+    let n = states.len()
+    if n <= 1u64 { return () }
+    let sorted = true
+    for i: u64 in 1..n {
+        if lines[i] < lines[i - 1u64] {
+            sorted = false
+            break
+        }
+    }
+    if sorted { return () }
+    order.clear()
+    for i: u64 in 0..n {
+        order.push((lines[i].to_u64() << 32u64) | states[i].to_u64())
+    }
+    order.sort_u64()
+    for i: u64 in 0..n {
+        let v = order[i]
+        lines[i] = (v >> 32u64).to_u32()
+        states[i] = (v & 4294967295u64).to_u32()
+    }
+}
+
+/// Unified single-pass Thompson NFA line collector for multiline regexes (`can_match_nl`),
+/// shared by both prefix-prefiltered and general paths. Tracks the earliest un-emitted
+/// starting line per active NFA state and retains earlier-starting active threads when
+/// a later-starting thread completes a match (e.g. `a[\s\S]*z|b` on `"a\nb\nz"` -> `[1, 2]`).
+/// When two un-emitted threads coalesce onto the same NFA state, only the earlier starting
+/// line is kept so worst-case runtime stays O(N * M).
+priv fn nfa_collect_lines_multiline(
+    rx: CompiledRegex,
+    buf: [u8],
+    base: u64,
+    end: u64,
+    use_prefix: bool,
+    mut sc: NfaScratch,
+    mut out_lines: Vec<u32>,
+) requires base < end {
+    let insts = rx.insts.view_of()
+    let orig_len = out_lines.len()
+    sc.cur.clear()
+    sc.cur_line.clear()
+    sc.nxt.clear()
+    sc.nxt_line.clear()
+    sc.emit.last = 0u32
+    sc.emit.needs_sort = false
+
+    let pos = base
+    let line: u32 = 1u32
+    let cur_is_a = true
+
+    while pos < end {
+        let empty = if cur_is_a { sc.cur.is_empty() } else { sc.nxt.is_empty() }
+        if empty {
+            if use_prefix {
+                let h = find_next_prefix(rx, buf, base, pos, end)
+                if h >= end { break }
+                if h > pos {
+                    line += count_newlines(buf, pos, h)
+                    pos = h
+                }
+            } else if rx.start_mask_known {
+                let h = find_start_byte(rx, buf, pos, end)
+                if h >= end { break }
+                if h > pos {
+                    line += count_newlines(buf, pos, h)
+                    pos = h
+                }
+            }
+            if is_line_emitted(sc.emit.words.view_of(), line) {
+                let nl = std.bytes.find_byte(buf, pos, end, 10u8)
+                if nl >= end { break }
+                pos = nl + 1u64
+                line += 1u32
+                continue()
+            }
+            let sts = bump_stamp(mut sc.stamp, mut sc.gen)
+            if cur_is_a {
+                add_state_tracked(insts, rx.start, line, buf, base, end, pos, sts, mut sc.stack, mut sc.gen, mut sc.cur, mut sc.cur_line, mut sc.emit, mut out_lines)
+            } else {
+                add_state_tracked(insts, rx.start, line, buf, base, end, pos, sts, mut sc.stack, mut sc.gen, mut sc.nxt, mut sc.nxt_line, mut sc.emit, mut out_lines)
+            }
+            let still_empty = if cur_is_a { sc.cur.is_empty() } else { sc.nxt.is_empty() }
+            if still_empty {
+                if buf[pos] == 10u8 { line += 1u32 }
+                pos += 1u64
+                continue()
+            }
+        }
+
+        let b = buf[pos]
+        let npos = pos + 1u64
+        let nline = if b == 10u8 { line + 1u32 } else { line }
+        let st = bump_stamp(mut sc.stamp, mut sc.gen)
+        if cur_is_a {
+            ensure_sorted_by_line(mut sc.cur, mut sc.cur_line, mut sc.order)
+            sc.nxt.clear()
+            sc.nxt_line.clear()
+            step_nfa_tracked(rx, sc.cur.view_of(), sc.cur_line.view_of(), b, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.nxt, mut sc.nxt_line, mut sc.emit, mut out_lines)
+            if !sc.nxt.is_empty() && npos < end && !is_line_emitted(sc.emit.words.view_of(), nline) {
+                let can_start = if use_prefix {
+                    can_start_prefix_at(rx, buf, base, end, npos)
+                } else {
+                    !rx.start_mask_known || class_has(rx.start_mask, buf[npos])
+                }
+                if can_start {
+                    add_state_tracked(insts, rx.start, nline, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.nxt, mut sc.nxt_line, mut sc.emit, mut out_lines)
+                }
+            }
+        } else {
+            ensure_sorted_by_line(mut sc.nxt, mut sc.nxt_line, mut sc.order)
+            sc.cur.clear()
+            sc.cur_line.clear()
+            step_nfa_tracked(rx, sc.nxt.view_of(), sc.nxt_line.view_of(), b, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.cur, mut sc.cur_line, mut sc.emit, mut out_lines)
+            if !sc.cur.is_empty() && npos < end && !is_line_emitted(sc.emit.words.view_of(), nline) {
+                let can_start = if use_prefix {
+                    can_start_prefix_at(rx, buf, base, end, npos)
+                } else {
+                    !rx.start_mask_known || class_has(rx.start_mask, buf[npos])
+                }
+                if can_start {
+                    add_state_tracked(insts, rx.start, nline, buf, base, end, npos, st, mut sc.stack, mut sc.gen, mut sc.cur, mut sc.cur_line, mut sc.emit, mut out_lines)
+                }
+            }
+        }
+        cur_is_a = !cur_is_a
+        pos = npos
+        line = nline
+    }
+
+    // Check empty match right at EOF when the document does not end with '\n'.
+    if !use_prefix && !rx.start_mask_known && buf[end - 1u64] != 10u8 && !is_line_emitted(sc.emit.words.view_of(), line) {
+        let ste = bump_stamp(mut sc.stamp, mut sc.gen)
+        sc.cur.clear()
+        sc.cur_line.clear()
+        add_state_tracked(insts, rx.start, line, buf, base, end, end, ste, mut sc.stack, mut sc.gen, mut sc.cur, mut sc.cur_line, mut sc.emit, mut out_lines)
+    }
+
+    if sc.emit.needs_sort && out_lines.len() > orig_len + 1u64 {
+        let cnt = out_lines.len() - orig_len
+        sc.order.clear()
+        for i: u64 in 0..cnt {
+            sc.order.push(out_lines[orig_len + i].to_u64())
+        }
+        sc.order.sort_u64()
+        for i: u64 in 0..cnt {
+            out_lines[orig_len + i] = sc.order[i].to_u32()
+        }
+    }
+    if !sc.emit.dirty.is_empty() {
+        reset_emit_state(mut sc.emit)
+    }
+}

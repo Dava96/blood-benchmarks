@@ -1,0 +1,473 @@
+/// Zero-copy PDF 1.4-1.7 tokenizer and string/name escape decoders.
+namespace bpdf
+
+// 0 = regular, 1 = PDF whitespace (NUL HT LF FF CR SP), 2 = delimiter
+const CHAR_CLASS: [u8; 256] = [
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 0, 0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 0, 0, 0, 2,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+const HEX_VAL: [u8; 256] = [
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+      0,   1,   2,   3,   4,   5,   6,   7,   8,   9, 255, 255, 255, 255, 255, 255,
+    255,  10,  11,  12,  13,  14,  15, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255,  10,  11,  12,  13,  14,  15, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+]
+
+@inline
+pub fn is_pdf_ws(b: u8) -> bool {
+    CHAR_CLASS[b.to_u64()] == 1
+}
+
+@inline
+pub fn is_pdf_regular(b: u8) -> bool {
+    CHAR_CLASS[b.to_u64()] == 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Lexer {
+    pub pos: u64,
+    pub end: u64,
+}
+
+pub fn Lexer.new(start: u64, end: u64) -> Lexer {
+    Lexer { pos: start, end }
+}
+
+@derive(Copy, Eq, Show)
+pub enum TokKind {
+    Eof,
+    Int(i64),
+    Real,
+    LitStr { needs_decode: bool },
+    HexStr,
+    Name { has_hash: bool },
+    LBracket,
+    RBracket,
+    LDict,
+    RDict,
+    Kw,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Token {
+    pub kind: TokKind,
+    pub start: u64,
+    pub end: u64,
+    pub tok_start: u64,
+    pub tok_end: u64,
+}
+
+@inline
+pub fn tok_eq(src: [u8], tok: Token, lit: [u8]) -> bool {
+    let n = tok.end - tok.start
+    if n != lit.len() { return false }
+    std.bytes.eq(src[tok.start..tok.end], lit)
+}
+
+@inline
+pub fn skip_ws_comments(src: [u8], mut lex: Lexer) {
+    let lim = std.num.min<u64>(lex.end, src.len())
+    let p = lex.pos
+    while p < lim {
+        let b = src[p]
+        if CHAR_CLASS[b.to_u64()] == 1 {
+            p += 1
+        } else if b == '%' {
+            p = std.bytes.find_byte2(src, p + 1, lim, '\n', '\r')
+        } else {
+            break
+        }
+    }
+    lex.pos = p
+}
+
+pub fn peek_token(src: [u8], lex: Lexer) -> Token fails { PdfError } {
+    let copy = lex
+    next_token(src, mut copy)?
+}
+
+pub fn next_token(src: [u8], mut lex: Lexer) -> Token fails { PdfError } {
+    let lim = std.num.min<u64>(lex.end, src.len())
+    skip_ws_comments(src, mut lex)
+    let p = lex.pos
+    if p >= lim {
+        return Token { kind: .Eof, start: p, end: p, tok_start: p, tok_end: p }
+    }
+    let b = src[p]
+    if b == '[' {
+        lex.pos = p + 1
+        return Token { kind: .LBracket, start: p, end: p + 1, tok_start: p, tok_end: p + 1 }
+    }
+    if b == ']' {
+        lex.pos = p + 1
+        return Token { kind: .RBracket, start: p, end: p + 1, tok_start: p, tok_end: p + 1 }
+    }
+    if b == '/' {
+        return lex_name(src, p, lim, mut lex)
+    }
+    if b == '(' {
+        return lex_lit_str(src, p, lim, mut lex)?
+    }
+    if b == '<' {
+        if p + 1 < lim && src[p + 1] == '<' {
+            lex.pos = p + 2
+            return Token { kind: .LDict, start: p, end: p + 2, tok_start: p, tok_end: p + 2 }
+        }
+        return lex_hex_str(src, p, lim, mut lex)?
+    }
+    if b == '>' {
+        if p + 1 < lim && src[p + 1] == '>' {
+            lex.pos = p + 2
+            return Token { kind: .RDict, start: p, end: p + 2, tok_start: p, tok_end: p + 2 }
+        }
+        fail .Syntax { at: p, msg: "unexpected '>'" }
+    }
+    if b == ')' {
+        fail .Syntax { at: p, msg: "unexpected ')'" }
+    }
+    if b == '{' || b == '}' {
+        lex.pos = p + 1
+        return Token { kind: .Kw, start: p, end: p + 1, tok_start: p, tok_end: p + 1 }
+    }
+    if (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.' {
+        return lex_number(src, p, lim, mut lex)?
+    }
+    let start = p
+    p += 1
+    while p < lim && CHAR_CLASS[src[p].to_u64()] == 0 {
+        p += 1
+    }
+    lex.pos = p
+    Token { kind: .Kw, start, end: p, tok_start: start, tok_end: p }
+}
+
+@inline
+fn lex_name(src: [u8], start: u64, lim: u64, mut lex: Lexer) -> Token {
+    let p = start + 1
+    let has_hash = false
+    while p < lim {
+        let b = src[p]
+        if CHAR_CLASS[b.to_u64()] != 0 { break }
+        if b == '#' { has_hash = true }
+        p += 1
+    }
+    lex.pos = p
+    Token { kind: .Name { has_hash }, start: start + 1, end: p, tok_start: start, tok_end: p }
+}
+
+fn lex_lit_str(src: [u8], start: u64, lim: u64, mut lex: Lexer) -> Token fails { PdfError } {
+    let p = start + 1
+    let depth: u64 = 1
+    let needs_decode = false
+    while p < lim {
+        let b = src[p]
+        if b == '\\' {
+            needs_decode = true
+            p += 1
+            if p >= lim { fail .UnexpectedEof { at: p } }
+            p += 1
+        } else if b == '(' {
+            depth += 1
+            if depth > MAX_PAREN_DEPTH { fail .DepthLimitExceeded }
+            p += 1
+        } else if b == ')' {
+            depth -= 1
+            if depth == 0 {
+                lex.pos = p + 1
+                return Token {
+                    kind: .LitStr { needs_decode },
+                    start: start + 1,
+                    end: p,
+                    tok_start: start,
+                    tok_end: p + 1,
+                }
+            }
+            p += 1
+        } else if b == '\r' {
+            needs_decode = true
+            p += 1
+        } else {
+            p += 1
+        }
+    }
+    fail .UnexpectedEof { at: lim }
+}
+
+fn lex_hex_str(src: [u8], start: u64, lim: u64, mut lex: Lexer) -> Token fails { PdfError } {
+    let close = std.bytes.find_byte(src, start + 1, lim, '>')
+    if close >= lim { fail .UnexpectedEof { at: lim } }
+    lex.pos = close + 1
+    Token { kind: .HexStr, start: start + 1, end: close, tok_start: start, tok_end: close + 1 }
+}
+
+@inline
+fn lex_number(src: [u8], start: u64, lim: u64, mut lex: Lexer) -> Token fails { PdfError } {
+    let p = start
+    let neg = false
+    let first = src[p]
+    if first == '-' {
+        neg = true
+        p += 1
+    } else if first == '+' {
+        p += 1
+    }
+    let has_dot = false
+    let digits: u64 = 0
+    let acc: u64 = 0
+    let overflow = false
+    while p < lim {
+        let b = src[p]
+        if b >= '0' && b <= '9' {
+            digits += 1
+            if !has_dot && !overflow {
+                let d = (b - '0').to_u64()
+                if acc > 922_337_203_685_477_580 || (acc == 922_337_203_685_477_580 && d > 8) {
+                    overflow = true
+                } else {
+                    acc = acc * 10 + d
+                }
+            }
+            p += 1
+        } else if b == '.' && !has_dot {
+            has_dot = true
+            p += 1
+        } else if CHAR_CLASS[b.to_u64()] != 0 {
+            break
+        } else {
+            fail .Syntax { at: p, msg: "malformed number token" }
+        }
+    }
+    if digits == 0 {
+        fail .Syntax { at: start, msg: "number has no digits" }
+    }
+    lex.pos = p
+    if has_dot || overflow {
+        return Token { kind: .Real, start, end: p, tok_start: start, tok_end: p }
+    }
+    let val: i64 = if neg {
+        if acc == 9_223_372_036_854_775_808 {
+            -9_223_372_036_854_775_807 - 1
+        } else {
+            0 - acc.to_i64()
+        }
+    } else {
+        if acc > 9_223_372_036_854_775_807 {
+            return Token { kind: .Real, start, end: p, tok_start: start, tok_end: p }
+        }
+        acc.to_i64()
+    }
+    Token { kind: .Int(val), start, end: p, tok_start: start, tok_end: p }
+}
+
+pub fn decode_name_into(src: [u8], start: u64, end: u64, mut out: std.bytes.Bytes) fails { PdfError } {
+    if start > end || end > src.len() { fail .UnexpectedEof { at: end } }
+    out.reserve(end - start)
+    let p = start
+    while p < end {
+        let b = src[p]
+        if b == '#' {
+            if p + 2 >= end { fail .Syntax { at: p, msg: "incomplete hex escape in name" } }
+            let hi = HEX_VAL[src[p + 1].to_u64()]
+            let lo = HEX_VAL[src[p + 2].to_u64()]
+            if hi == 255 || lo == 255 { fail .Syntax { at: p, msg: "invalid hex escape in name" } }
+            let v = (hi << 4) | lo
+            if v == 0 { fail .Syntax { at: p, msg: "NUL escape forbidden in PDF name" } }
+            out.push_byte(v)
+            p += 3
+        } else {
+            out.push_byte(b)
+            p += 1
+        }
+    }
+}
+
+pub fn decode_lit_str_into(src: [u8], start: u64, end: u64, mut out: std.bytes.Bytes) fails { PdfError } {
+    if start > end || end > src.len() { fail .UnexpectedEof { at: end } }
+    out.reserve(end - start)
+    let p = start
+    while p < end {
+        let b = src[p]
+        if b == '\\' {
+            p += 1
+            if p >= end { fail .UnexpectedEof { at: p } }
+            let e = src[p]
+            if e == 'n' {
+                out.push_byte('\n')
+                p += 1
+            } else if e == 'r' {
+                out.push_byte('\r')
+                p += 1
+            } else if e == 't' {
+                out.push_byte('\t')
+                p += 1
+            } else if e == 'b' {
+                out.push_byte(8)
+                p += 1
+            } else if e == 'f' {
+                out.push_byte(12)
+                p += 1
+            } else if e == '(' || e == ')' || e == '\\' {
+                out.push_byte(e)
+                p += 1
+            } else if e == '\r' {
+                p += 1
+                if p < end && src[p] == '\n' { p += 1 }
+            } else if e == '\n' {
+                p += 1
+            } else if e >= '0' && e <= '7' {
+                let v: u32 = (e - '0').to_u32()
+                p += 1
+                if p < end && src[p] >= '0' && src[p] <= '7' {
+                    v = v * 8 + (src[p] - '0').to_u32()
+                    p += 1
+                    if p < end && src[p] >= '0' && src[p] <= '7' {
+                        v = v * 8 + (src[p] - '0').to_u32()
+                        p += 1
+                    }
+                }
+                out.push_byte((v & 0xFF).to_u8())
+            } else {
+                // PDF 1.7 7.3.4.2: reverse solidus is ignored for other characters
+                out.push_byte(e)
+                p += 1
+            }
+        } else if b == '\r' {
+            out.push_byte('\n')
+            p += 1
+            if p < end && src[p] == '\n' { p += 1 }
+        } else {
+            out.push_byte(b)
+            p += 1
+        }
+    }
+}
+
+pub fn decode_hex_str_into(src: [u8], start: u64, end: u64, mut out: std.bytes.Bytes) fails { PdfError } {
+    if start > end || end > src.len() { fail .UnexpectedEof { at: end } }
+    out.reserve((end - start + 1) / 2)
+    let have_hi = false
+    let hi_val: u8 = 0
+    for p in start..end {
+        let b = src[p]
+        if CHAR_CLASS[b.to_u64()] == 1 {
+            continue
+        }
+        let d = HEX_VAL[b.to_u64()]
+        if d == 255 {
+            fail .Syntax { at: p, msg: "invalid hex digit in hex string" }
+        }
+        if !have_hi {
+            hi_val = d
+            have_hi = true
+        } else {
+            out.push_byte((hi_val << 4) | d)
+            have_hi = false
+        }
+    }
+    if have_hi {
+        out.push_byte(hi_val << 4)
+    }
+}
+
+/// Fast ASCII decimal float parser for PDF `Td`/`TD`/`Tm` coordinates (no exponent in PDF reals).
+pub fn parse_pdf_real(src: [u8], start: u64, end: u64) -> f64 {
+    if start >= end || end > src.len() { return 0.0 }
+    let p = start
+    let neg = false
+    if src[p] == '-' {
+        neg = true
+        p += 1
+    } else if src[p] == '+' {
+        p += 1
+    }
+    let val: f64 = 0.0
+    while p < end && src[p] >= '0' && src[p] <= '9' {
+        val = val * 10.0 + (src[p] - '0').to_f64()
+        p += 1
+    }
+    if p < end && src[p] == '.' {
+        p += 1
+        let scale: f64 = 0.1
+        while p < end && src[p] >= '0' && src[p] <= '9' {
+            val = val + (src[p] - '0').to_f64() * scale
+            scale = scale * 0.1
+            p += 1
+        }
+    }
+    if neg { 0.0 - val } else { val }
+}
+/// Attempts to match `<gen> R` immediately after a non-negative integer token,
+/// advancing `lex` past `R` and returning `(gen, r_end)` on success.
+@inline
+pub fn try_read_ref_tail(src: [u8], mut lex: Lexer) -> Option<(u16, u64)> {
+    let lim = std.num.min<u64>(lex.end, src.len())
+    let p = lex.pos
+    while p < lim {
+        let b = src[p]
+        if CHAR_CLASS[b.to_u64()] == 1 {
+            p += 1
+        } else if b == '%' {
+            p = std.bytes.find_byte2(src, p + 1, lim, '\n', '\r')
+        } else {
+            break
+        }
+    }
+    if p >= lim || src[p] < '0' || src[p] > '9' {
+        return .None
+    }
+    let gen: u64 = 0
+    while p < lim && src[p] >= '0' && src[p] <= '9' {
+        gen = gen * 10 + (src[p] - '0').to_u64()
+        if gen > 65535 { return .None }
+        p += 1
+    }
+    if p < lim && CHAR_CLASS[src[p].to_u64()] == 0 {
+        return .None
+    }
+    while p < lim {
+        let b = src[p]
+        if CHAR_CLASS[b.to_u64()] == 1 {
+            p += 1
+        } else if b == '%' {
+            p = std.bytes.find_byte2(src, p + 1, lim, '\n', '\r')
+        } else {
+            break
+        }
+    }
+    if p >= lim || src[p] != 'R' {
+        return .None
+    }
+    let r_end = p + 1
+    if r_end < lim && CHAR_CLASS[src[r_end].to_u64()] == 0 {
+        return .None
+    }
+    lex.pos = r_end
+    .Some((gen.to_u16(), r_end))
+}

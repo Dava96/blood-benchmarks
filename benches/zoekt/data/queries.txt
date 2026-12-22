@@ -1,0 +1,56 @@
+# 0: rare literal
+ExpandFileContent
+# 1: rare literal (multi-repo)
+NewDirectorySearcher
+# 2: medium literal
+posting
+# 3: common literal
+timeout
+# 4: very common literal
+return
+# 5: smart-case uppercase (case-sensitive)
+SearchOptions
+# 6: case:no on uppercase
+case:no SEARCHOPTIONS
+# 7: case:yes lowercase
+case:yes shard
+# 8: multi-word AND
+trigram posting
+# 9: OR boolean (Zoekt uses lowercase `or`; bzoekt accepts both `or` and `OR`)
+SplitMix64 or splitmix
+# 10: negation NOT
+posting -file:test
+# 11: file: regex filter
+file:\.rs$
+# 12: file: + content
+file:\.go$ NewSearcher
+# 13: -file: + repo:
+repo:zoekt trigram -file:_test\.go$
+# 14: repo: filter
+repo:^fd$ edition
+# 15: quoted phrase
+"NewDirectorySearcher"
+# 16: quoted multi-word phrase
+"index format version"
+# 17: regex with literal prefix + BOL anchor
+regex:^func\s+New[A-Z]\w+
+# 18: regex with alternation
+regex:(ShardBuilder|IndexBuilder)
+# 19: regex + file filter
+file:\.rs$ regex:^pub\s+fn\s+[a-z_]+
+# 20: short 2-char query (scoped to repo)
+repo:^fd$ fn
+# 21: zero-match query
+zz_nonexistent_trigram_probe_999
+# 22: filename + content match
+Cargo.toml
+# 23: parenthesized boolean
+(ngram or bigram) (shard or posting)
+# 24: content-only c: filter
+c:Cargo.toml repo:^fd$
+# 25: binary file filename match
+file:\.png$
+# 26: lang:go filter + literal
+lang:go NewSearcher
+# 27: lang:rust filter + literal
+lang:rust "fn main"

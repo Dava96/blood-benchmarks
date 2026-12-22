@@ -1,0 +1,554 @@
+/// Binary framed, IEEE CRC-32 checksummed append-only WAL with group-commit support.
+///
+/// File layout (all integers little-endian):
+///   - File header (8 bytes): ASCII `BFWAL001`
+///   - Repeated frames (48 + key_len + payload_len bytes):
+///       0..4   magic       u32 = 0x314C5742 ("BWL1")
+///       4      flags       u8  = 0
+///       5      kind        u8  (EventKind tag)
+///       6..8   key_len     u16
+///       8..16  workflow_id u64
+///       16..24 seq         u64
+///       24..32 timestamp   u64 (virtual ms)
+///       32..40 aux_u64     u64 (attempt / fire_at_ms / timer_seq / seed / random)
+///       40..44 payload_len u32
+///       44..   key         [u8; key_len]
+///       ..     payload     [u8; payload_len]
+///       ..+4   crc32       u32 (IEEE CRC-32 over header + key + payload)
+namespace bflow
+
+pub const WAL_FILE_HEADER: [u8; 8] = b"BFWAL001"
+pub const WAL_FRAME_MAGIC: u32 = 0x314C5742
+pub const WAL_HEADER_BYTES: u64 = 44
+pub const WAL_TRAILER_BYTES: u64 = 4
+pub const WAL_OVERHEAD_BYTES: u64 = WAL_HEADER_BYTES + WAL_TRAILER_BYTES
+pub const FNV_OFFSET_BASIS: u64 = 14695981039346656037
+pub const FNV_PRIME: u64 = 1099511628211
+
+@derive(Copy, Eq, Show)
+pub enum WalMode {
+    InMem
+    Fsync
+    BufferedDisk
+}
+
+@derive(Eq, Show)
+pub enum WalError {
+    BadFileHeader
+    BadFrameMagic { offset: u64 }
+    TruncatedFrame { offset: u64 }
+    ChecksumMismatch { offset: u64, expected: u32, got: u32 }
+    UnknownEventKind { offset: u64, tag: u8 }
+    InvalidUtf8 { offset: u64 }
+    NonMonotonicSeq { offset: u64, workflow_id: u64, prev_seq: u64, seq: u64 }
+    KeyTooLong { len: u64 }
+    PayloadTooLong { len: u64 }
+    Io { msg: str }
+}
+
+@derive(Copy, Eq, Show)
+pub struct WalStats {
+    frames: u64 = 0
+    bytes_written: u64 = 0
+    commits: u64 = 0
+    rolling_hash: u64 = FNV_OFFSET_BASIS
+}
+
+@cold
+pub fn wal_error_summary(e: WalError) -> str {
+    match e {
+        .BadFileHeader => "BadFileHeader"
+        .BadFrameMagic { offset } => "BadFrameMagic(offset=$offset)"
+        .TruncatedFrame { offset } => "TruncatedFrame(offset=$offset)"
+        .ChecksumMismatch { offset, expected, got } => "ChecksumMismatch(offset=$offset, expected=$expected, got=$got)"
+        .UnknownEventKind { offset, tag } => "UnknownEventKind(offset=$offset, tag=$tag)"
+        .InvalidUtf8 { offset } => "InvalidUtf8(offset=$offset)"
+        .NonMonotonicSeq { offset, workflow_id, prev_seq, seq } => "NonMonotonicSeq(offset=$offset, wf=$workflow_id, prev=$prev_seq, seq=$seq)"
+        .KeyTooLong { len } => "KeyTooLong(len=$len)"
+        .PayloadTooLong { len } => "PayloadTooLong(len=$len)"
+        .Io { msg } => "Io: $msg"
+    }
+}
+
+pub struct WalDecoded {
+    events: Vec<Event>
+    bytes_consumed: u64
+    rolling_hash: u64
+    truncated_tail: bool
+}
+
+const WAL_FRAME_MAGIC_INV: u32 = WAL_FRAME_MAGIC ^ 0xFFFFFFFF
+
+/// Standard IEEE CRC-32 (`0xEDB88320`), bit-identical to `std.hash.crc32` and Go's `ChecksumIEEE`.
+/// Blood 0.0.12's `std.hash.crc32_from` dispatches to PCLMULQDQ only for `len >= 64`. For
+/// `4 <= len < 64`, left-padding to 64 bytes with zeros, seeding `crc32_from(0xFFFFFFFF, ...)`
+/// (raw state 0), and XORing the first 4 payload bytes with `0xFFFFFFFF` is mathematically
+/// identical and hits the 64-byte PCLMULQDQ path with no lookup table.
+@inline
+pub fn crc32_ieee(d: [u8]) -> u32 {
+    let n = d.len()
+    if n >= 64 {
+        return std.hash.crc32(d)
+    }
+    if n >= 4 {
+        let pad = 64 - n
+        let p: [u8; 64] = [0u8; 64]
+        let i: u64 = 0
+        while i + 8 <= n {
+            std.bytes.store_u64_le_slice(mut p, pad + i, std.bytes.load_u64_le(d, i))
+            i += 8
+        }
+        while i < n {
+            p[pad + i] = d[i]
+            i += 1
+        }
+        let w0 = std.bytes.load_u32_le(p, pad) ^ 0xFFFFFFFF
+        std.bytes.store_u32_le_slice(mut p, pad, w0)
+        return std.hash.crc32_from(0xFFFFFFFF, p)
+    }
+    let c: u32 = 0xFFFFFFFF
+    for i in 0..n {
+        c = c ^ d[i].to_u32()
+        for _ in 0..8 {
+            c = if (c & 1) != 0 { (c >> 1) ^ 0xEDB88320 } else { c >> 1 }
+        }
+    }
+    c ^ 0xFFFFFFFF
+}
+/// Mixes one frame's IEEE CRC-32 into a rolling 64-bit FNV-1a accumulator.
+@overflow(wrap)
+pub fn wal_mix_u32(acc: u64, v: u32) -> u64 {
+    (acc ^ v.to_u64()) * FNV_PRIME
+}
+
+/// Mixes a byte slice into a rolling 64-bit FNV-1a accumulator.
+@overflow(wrap)
+pub fn wal_mix_bytes(acc: u64, d: [u8]) -> u64 {
+    let h = acc
+    for i in 0..d.len() {
+        h = (h ^ d[i].to_u64()) * FNV_PRIME
+    }
+    h
+}
+
+/// Appends the 8-byte WAL file header to `buf`.
+pub fn write_wal_header(mut buf: std.bytes.Bytes) {
+    buf.push_bytes(WAL_FILE_HEADER)
+}
+
+@cold
+fn encode_frame_large(
+    mut buf: std.bytes.Bytes,
+    workflow_id: u64,
+    seq: u64,
+    kind: EventKind,
+    timestamp_ms: u64,
+    aux_u64: u64,
+    key: str,
+    payload: str,
+) -> u32 {
+    let klen = key.len()
+    let plen = payload.len()
+    let start = buf.len()
+    let hdr: [u8; 44] = [0u8; 44]
+    std.bytes.store_u32_le_slice(mut hdr, 0, WAL_FRAME_MAGIC)
+    hdr[5] = kind.tag()
+    std.bytes.store_u16_le_slice(mut hdr, 6, klen.to_u16())
+    std.bytes.store_u64_le_slice(mut hdr, 8, workflow_id)
+    std.bytes.store_u64_le_slice(mut hdr, 16, seq)
+    std.bytes.store_u64_le_slice(mut hdr, 24, timestamp_ms)
+    std.bytes.store_u64_le_slice(mut hdr, 32, aux_u64)
+    std.bytes.store_u32_le_slice(mut hdr, 40, plen.to_u32())
+    buf.push_bytes(hdr)
+    if klen > 0 {
+        buf.push_str(key)
+    }
+    if plen > 0 {
+        buf.push_str(payload)
+    }
+    let body_end = buf.len()
+    let crc = crc32_ieee(buf.view_range(start, body_end))
+    buf.push_u32_le(crc)
+    crc
+}
+
+/// Encodes a single framed event into `buf` after the caller verified `klen <= 65535` and `plen <= 2^32 - 1`.
+/// Frames with `key.len() + payload.len() <= 20` (body `<= 64` bytes) are assembled right-aligned
+/// inside a zero-initialized 68-byte stack buffer, checksummed in one 64-byte PCLMULQDQ call via
+/// `crc32_from(0xFFFFFFFF, frame[0..64])`, and appended to `buf` in a single `push_bytes` call.
+@inline
+pub fn encode_frame_unchecked(
+    mut buf: std.bytes.Bytes,
+    workflow_id: u64,
+    seq: u64,
+    kind: EventKind,
+    timestamp_ms: u64,
+    aux_u64: u64,
+    key: str,
+    payload: str,
+) -> u32 {
+    let klen = key.len()
+    let plen = payload.len()
+    let extra = klen + plen
+    if extra <= 20 {
+        let pad = 20 - extra
+        let frame: [u8; 68] = [0u8; 68]
+        std.bytes.store_u32_le_slice(mut frame, pad, WAL_FRAME_MAGIC_INV)
+        frame[pad + 5] = kind.tag()
+        std.bytes.store_u16_le_slice(mut frame, pad + 6, klen.to_u16())
+        std.bytes.store_u64_le_slice(mut frame, pad + 8, workflow_id)
+        std.bytes.store_u64_le_slice(mut frame, pad + 16, seq)
+        std.bytes.store_u64_le_slice(mut frame, pad + 24, timestamp_ms)
+        std.bytes.store_u64_le_slice(mut frame, pad + 32, aux_u64)
+        std.bytes.store_u32_le_slice(mut frame, pad + 40, plen.to_u32())
+        if klen > 0 {
+            let ko = pad + 44
+            let kb: [u8] = key
+            if klen >= 8 {
+                std.bytes.store_u64_le_slice(mut frame, ko, std.bytes.load_u64_le(kb, 0))
+                if klen > 16 {
+                    std.bytes.store_u64_le_slice(mut frame, ko + 8, std.bytes.load_u64_le(kb, 8))
+                }
+                std.bytes.store_u64_le_slice(mut frame, ko + klen - 8, std.bytes.load_u64_le(kb, klen - 8))
+            } else if klen >= 4 {
+                std.bytes.store_u32_le_slice(mut frame, ko, std.bytes.load_u32_le(kb, 0))
+                std.bytes.store_u32_le_slice(mut frame, ko + klen - 4, std.bytes.load_u32_le(kb, klen - 4))
+            } else {
+                for i in 0..klen {
+                    frame[ko + i] = kb[i]
+                }
+            }
+        }
+        if plen > 0 {
+            let po = pad + 44 + klen
+            let pb: [u8] = payload
+            if plen >= 8 {
+                std.bytes.store_u64_le_slice(mut frame, po, std.bytes.load_u64_le(pb, 0))
+                if plen > 16 {
+                    std.bytes.store_u64_le_slice(mut frame, po + 8, std.bytes.load_u64_le(pb, 8))
+                }
+                std.bytes.store_u64_le_slice(mut frame, po + plen - 8, std.bytes.load_u64_le(pb, plen - 8))
+            } else if plen >= 4 {
+                std.bytes.store_u32_le_slice(mut frame, po, std.bytes.load_u32_le(pb, 0))
+                std.bytes.store_u32_le_slice(mut frame, po + plen - 4, std.bytes.load_u32_le(pb, plen - 4))
+            } else {
+                for i in 0..plen {
+                    frame[po + i] = pb[i]
+                }
+            }
+        }
+        let crc = std.hash.crc32_from(0xFFFFFFFF, frame[0..64])
+        std.bytes.store_u32_le_slice(mut frame, pad, WAL_FRAME_MAGIC)
+        std.bytes.store_u32_le_slice(mut frame, 64, crc)
+        buf.push_bytes(frame[pad..68])
+        return crc
+    }
+    encode_frame_large(mut buf, workflow_id, seq, kind, timestamp_ms, aux_u64, key, payload)
+}
+
+/// Encodes a single framed event directly into `buf` and returns its IEEE CRC-32.
+pub fn encode_frame_into(
+    mut buf: std.bytes.Bytes,
+    workflow_id: u64,
+    seq: u64,
+    kind: EventKind,
+    timestamp_ms: u64,
+    aux_u64: u64,
+    key: str,
+    payload: str,
+) -> u32 fails { WalError } {
+    let klen = key.len()
+    let plen = payload.len()
+    if klen > 65535 {
+        fail .KeyTooLong { len: klen }
+    }
+    if plen > 4_294_967_295 {
+        fail .PayloadTooLong { len: plen }
+    }
+    encode_frame_unchecked(mut buf, workflow_id, seq, kind, timestamp_ms, aux_u64, key, payload)
+}
+pub fn encode_event_into(mut buf: std.bytes.Bytes, ev: Event) -> u32 fails { WalError } {
+    encode_frame_into(
+        mut buf,
+        ev.workflow_id,
+        ev.seq,
+        ev.kind,
+        ev.timestamp_ms,
+        ev.aux_u64,
+        ev.key,
+        ev.payload,
+    )?
+}
+
+/// Returns `true` if `data[from..]` contains at least one syntactically and CRC-32 valid WAL frame.
+/// Used only on the error path of lenient (`strict_tail = false`) recovery to distinguish a torn or
+/// crash-extended final tail from mid-log corruption.
+fn has_valid_frame_after(data: [u8], from: u64) -> bool {
+    let n = data.len()
+    if n < WAL_OVERHEAD_BYTES || from > n - WAL_OVERHEAD_BYTES {
+        return false
+    }
+    let scan = from
+    let limit = n - WAL_OVERHEAD_BYTES
+    while scan <= limit {
+        if std.bytes.load_u32_le(data, scan) == WAL_FRAME_MAGIC {
+            let tag = data[scan + 5]
+            if EventKind.from_tag(tag) is .Some(_) {
+                let klen = std.bytes.load_u16_le(data, scan + 6).to_u64()
+                let plen = std.bytes.load_u32_le(data, scan + 40).to_u64()
+                let body_len = WAL_HEADER_BYTES + klen + plen
+                let frame_len = body_len + WAL_TRAILER_BYTES
+                if frame_len <= n - scan {
+                    let stored = std.bytes.load_u32_le(data, scan + body_len)
+                    if stored == crc32_ieee(data[scan..scan + body_len]) {
+                        return true
+                    }
+                }
+            }
+        }
+        scan += 1
+    }
+    false
+}
+
+/// Decodes and verifies a full binary WAL buffer, enforcing 1-based strictly monotonic `seq`
+/// per `workflow_id`.
+/// When `strict_tail` is `true`, any trailing incomplete frame, bad magic, or CRC-32 mismatch fails.
+/// When `strict_tail` is `false`, a torn trailing frame — including a `BadFrameMagic` or
+/// `ChecksumMismatch` on the final frame with no valid frame following it (such as a crash-extended
+/// zero-filled or garbage tail) — is truncated (`truncated_tail = true`), while mid-log corruption
+/// followed by a valid frame still fails loudly.
+pub fn decode_wal(data: [u8], strict_tail: bool) -> WalDecoded fails { WalError } {
+    let n = data.len()
+    if n < 8 {
+        fail .BadFileHeader
+    }
+    for i in 0..8 {
+        if data[i] != WAL_FILE_HEADER[i] {
+            fail .BadFileHeader
+        }
+    }
+    let events: Vec<Event> = []
+    let last_seq_by_wf: std.Map<u64, u64> = std.Map.new<u64, u64>()
+    let pos: u64 = 8
+    let rolling: u64 = FNV_OFFSET_BASIS
+    let truncated: bool = false
+    while pos < n {
+        if n - pos < WAL_OVERHEAD_BYTES {
+            if strict_tail {
+                fail .TruncatedFrame { offset: pos }
+            }
+            truncated = true
+            break
+        }
+        let magic = std.bytes.load_u32_le(data, pos)
+        if magic != WAL_FRAME_MAGIC {
+            if strict_tail || has_valid_frame_after(data, pos + 1) {
+                fail .BadFrameMagic { offset: pos }
+            }
+            truncated = true
+            break
+        }
+        let tag = data[pos + 5]
+        let klen = std.bytes.load_u16_le(data, pos + 6).to_u64()
+        let workflow_id = std.bytes.load_u64_le(data, pos + 8)
+        let seq = std.bytes.load_u64_le(data, pos + 16)
+        let timestamp_ms = std.bytes.load_u64_le(data, pos + 24)
+        let aux_u64 = std.bytes.load_u64_le(data, pos + 32)
+        let plen = std.bytes.load_u32_le(data, pos + 40).to_u64()
+        let body_len = WAL_HEADER_BYTES + klen + plen
+        let frame_len = body_len + WAL_TRAILER_BYTES
+        if frame_len > n - pos {
+            if strict_tail || has_valid_frame_after(data, pos + 1) {
+                fail .TruncatedFrame { offset: pos }
+            }
+            truncated = true
+            break
+        }
+        let stored_crc = std.bytes.load_u32_le(data, pos + body_len)
+        let calc_crc = crc32_ieee(data[pos..pos + body_len])
+        if stored_crc != calc_crc {
+            if strict_tail || has_valid_frame_after(data, pos + 1) {
+                fail .ChecksumMismatch { offset: pos, expected: stored_crc, got: calc_crc }
+            }
+            truncated = true
+            break
+        }
+        let .Some(kind) = EventKind.from_tag(tag) else {
+            fail .UnknownEventKind { offset: pos, tag }
+        }
+        let prev_seq = last_seq_by_wf.get_cloned(workflow_id) ?? 0
+        if seq == 0 || seq <= prev_seq {
+            fail .NonMonotonicSeq { offset: pos, workflow_id, prev_seq, seq }
+        }
+        last_seq_by_wf.insert(workflow_id, seq)
+        let key_start = pos + WAL_HEADER_BYTES
+        let key_end = key_start + klen
+        let pay_end = key_end + plen
+        let key = if klen == 0 {
+            ""
+        } else {
+            try {
+                std.text.from_utf8_slice(data[key_start..key_end])?
+            } catch {
+                std.Malformed { .. } => fail .InvalidUtf8 { offset: pos }
+            }
+        }
+        let payload = if plen == 0 {
+            ""
+        } else {
+            try {
+                std.text.from_utf8_slice(data[key_end..pay_end])?
+            } catch {
+                std.Malformed { .. } => fail .InvalidUtf8 { offset: pos }
+            }
+        }
+        events.push(Event {
+            workflow_id,
+            seq,
+            kind,
+            timestamp_ms,
+            aux_u64,
+            key,
+            payload,
+        })
+        rolling = wal_mix_u32(rolling, stored_crc)
+        pos += frame_len
+    }
+    WalDecoded {
+        events,
+        bytes_consumed: pos,
+        rolling_hash: rolling,
+        truncated_tail: truncated,
+    }
+}
+
+/// Linear WAL writer supporting in-memory and durable disk (`fsync`) group commit.
+pub linear struct WalSink {
+    mode: WalMode
+    fd: Option<std.os.Fd>
+    stats: WalStats
+    retain: bool
+    retained: std.bytes.Bytes
+}
+
+pub fn WalSink.open_in_mem(retain: bool) -> WalSink {
+    let retained = std.bytes.Bytes.new()
+    if retain {
+        write_wal_header(mut retained)
+    }
+    WalSink {
+        mode: .InMem,
+        fd: .None,
+        stats: WalStats { bytes_written: 8 },
+        retain,
+        retained,
+    }
+}
+
+pub fn WalSink.open_file(path: str, fsync: bool) -> WalSink needs { std.sys.Fs } fails { WalError } {
+    let fd = try {
+        std.sys.Fs.open(path, .Truncate)?
+    } catch {
+        std.sys.IoError { .. } => fail .Io { msg: "failed to open WAL file" }
+    }
+    try {
+        std.sys.Fs.write_all(fd, WAL_FILE_HEADER)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail .Io { msg: "failed to write WAL header" }
+        }
+    }
+    WalSink {
+        mode: if fsync { .Fsync } else { .BufferedDisk },
+        fd: .Some(move fd),
+        stats: WalStats { bytes_written: 8 },
+        retain: false,
+        retained: std.bytes.Bytes.new(),
+    }
+}
+
+/// Commits an already-framed batch of bytes to the WAL sink (calling `fsync` in `Fsync` mode).
+pub fn WalSink.commit_batch(
+    mut sink: WalSink,
+    bytes: [u8],
+    frames: u64,
+    batch_hash: u64,
+) needs { std.sys.Fs } fails { WalError } {
+    let n = bytes.len()
+    if n == 0 && frames == 0 {
+        return
+    }
+    match sink.mode {
+        .InMem => {
+            if sink.retain {
+                sink.retained.push_bytes(bytes)
+            }
+        }
+        .BufferedDisk => {
+            if sink.fd is .Some(fd) {
+                try {
+                    std.sys.Fs.write_all(fd, bytes)?
+                } catch {
+                    std.sys.IoError { .. } => fail .Io { msg: "failed to write WAL batch" }
+                }
+            }
+        }
+        .Fsync => {
+            if sink.fd is .Some(fd) {
+                try {
+                    std.sys.Fs.write_all(fd, bytes)?
+                    std.sys.Fs.sync(fd, .Stable)?
+                } catch {
+                    std.sys.IoError { .. } => fail .Io { msg: "failed to write/fsync WAL batch" }
+                }
+            }
+        }
+    }
+    sink.stats.frames += frames
+    sink.stats.bytes_written += n
+    sink.stats.commits += 1
+    sink.stats.rolling_hash = batch_hash
+}
+
+pub fn WalSink.close(move sink: WalSink) -> WalStats needs { std.sys.Fs } fails { WalError } {
+    let WalSink { fd, stats, .. } = move sink
+    match move fd {
+        .Some(f) => {
+            try {
+                std.sys.Fs.close(move f)?
+            } catch {
+                std.sys.IoError { .. } => fail .Io { msg: "failed to close WAL file" }
+            }
+        }
+        .None => {}
+    }
+    stats
+}
+
+/// Closes an in-memory WAL sink and returns its stats and retained bytes.
+/// If handed a disk-backed sink, closes its descriptor cleanly first and fails with `WalError.Io`.
+pub fn WalSink.close_in_mem_retained(
+    move sink: WalSink,
+) -> (WalStats, std.bytes.Bytes) needs { std.sys.Fs } fails { WalError } {
+    let WalSink { fd, stats, retained, .. } = move sink
+    match move fd {
+        .Some(f) => {
+            std.sys.Fs.close_quiet(move f)
+            fail .Io { msg: "close_in_mem_retained requires an in-memory WAL sink" }
+        }
+        .None => (stats, move retained)
+    }
+}
+
+/// Reads a full WAL file from disk and decodes every frame.
+pub fn read_wal_file(path: str, strict_tail: bool) -> WalDecoded needs { std.sys.Fs } fails { WalError } {
+    let buf = std.bytes.Bytes.new()
+    try {
+        std.sys.Fs.read_into(path, mut buf)?
+    } catch {
+        std.sys.IoError { .. } => fail .Io { msg: "failed to read WAL file" }
+    }
+    decode_wal(buf, strict_tail)?
+}

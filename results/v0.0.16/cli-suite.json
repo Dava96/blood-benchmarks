@@ -1,0 +1,3478 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-21T09:44:33Z",
+  "source": {
+    "repo": "anomalyco/blood",
+    "tag": "v0.0.16",
+    "commit": "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5",
+    "subpath": "bench/cli-suite",
+    "runner_subpath": "apps/bdev/bench/cli",
+    "pinned_file_sha256_verified": true,
+    "pinned_file_count": 8
+  },
+  "machine": {
+    "os": "Linux",
+    "arch": "x86_64",
+    "kernel": "6.12.115",
+    "cpu": "AMD EPYC 9554P 64-Core Processor",
+    "cores": 8,
+    "distro": "Ubuntu 24.04.5 LTS",
+    "ram_bytes": 33642639360
+  },
+  "toolchain": {
+    "blood": "blood 0.0.16 (#62d025a9, store vintage #84bcc50f)",
+    "blood_dev": "blood-dev 0.4.0",
+    "blood_cpu": "x86-64-v3",
+    "blood_cc": "Ubuntu clang version 23.1.6 (++20261108033755+c47d7823685a-1~exp1~20261108153854.96)",
+    "blood_std_store": 0,
+    "locale": "C"
+  },
+  "runner": {
+    "name": "bench/cli-suite/run.sh",
+    "schema": 1,
+    "version": 1,
+    "engine": "bbench",
+    "runs": 10,
+    "warmup": 3,
+    "order": "abba",
+    "pin_core": "2",
+    "counters": null,
+    "script": "blood-dev bench-cli-suite",
+    "blood": {
+      "path": "<blood-bin>",
+      "version": "blood 0.0.16 (#62d025a9, store vintage #84bcc50f)"
+    },
+    "bbench": {
+      "path": "<bench-bin>/bbench",
+      "version": "bbench 0.1.0"
+    },
+    "wrapper": "benches/cli-suite/run.sh",
+    "execution_mode": "per-tool sequential with quiet gate (load_1m <= 0.42 before each tool); prebuilt into BENCH_BIN before timing",
+    "order_run": [
+      "bgrep",
+      "bjq",
+      "bawk",
+      "bdiff",
+      "bsed",
+      "bsort",
+      "bdu",
+      "bhash"
+    ],
+    "note": "Canonical PIN_CPU=2 pins both Blood and rival processes to CPU core 2 via taskset. See supplemental_bgrep for unpinned MT and -j1 comparisons."
+  },
+  "audit": {
+    "unsafe_bench_cli_suite": 0,
+    "unsafe_apps_bdev_bench_cli": 0,
+    "unsafe_apps_10_cli_tools": 0,
+    "unsafe_note": "Only doc comments, test description strings, bawk2 runtime error messages ('is unsafe'), and helper identifier `cli_unsafe_corpus` (path safety check) contain the substring `unsafe`; zero `unsafe` keywords/blocks.",
+    "zmm_instructions_all_built_blood_binaries": 0,
+    "blood_binaries_built": 9,
+    "blood_binaries_failed": 1,
+    "blood_binaries_shared_libs": [
+      "libc.so.6"
+    ]
+  },
+  "corpus": {
+    "version": "cli-suite-corpus-v3",
+    "dir": "<corpus>",
+    "artifacts": [
+      {
+        "id": "log50m",
+        "path": "log50m.txt",
+        "bytes": 50347177,
+        "sha256": "5cd8bb327d8124c941add4ff761722957628528ea7ac02b142b62b2ff62663a4"
+      },
+      {
+        "id": "ndjson100k",
+        "path": "events.ndjson",
+        "bytes": 15098057,
+        "sha256": "ca25d73500cfdbb3433aba9c949a497a42019a85e24788ba2d73484ad4b5a446"
+      },
+      {
+        "id": "json15m",
+        "path": "array15m.json",
+        "bytes": 15098059,
+        "sha256": "5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc"
+      },
+      {
+        "id": "tsv500k",
+        "path": "rows500k.tsv",
+        "bytes": 14955868,
+        "sha256": "104747f84fcbf0f2d9f101d50854434ea1bf41c8648735b8bb92fba322ac0a65"
+      },
+      {
+        "id": "csv500k",
+        "path": "rows500k.csv",
+        "bytes": 14955894,
+        "sha256": "d0565c2f1b9249744de82701b86a6b3f8fc1de308350d3186e437b1590da1588"
+      },
+      {
+        "id": "diff_old50k",
+        "path": "old50k.txt",
+        "bytes": 1344500,
+        "sha256": "20d1d9b37b16be28f2b487c50b959d98f56b60969bf33f1271d82dc19834556a"
+      },
+      {
+        "id": "diff_new50k",
+        "path": "new50k.txt",
+        "bytes": 1349400,
+        "sha256": "d92e4b2191c2abbd91c736d9dbee3b2e60cc6cd08ccdea8c6618e4c05cedecb1"
+      },
+      {
+        "id": "nums500k",
+        "path": "nums500k.txt",
+        "bytes": 3140848,
+        "sha256": "1b0aad54b5f8df18a98a37d111240d62f9b836d48d5cc57d6374edc963ec0522"
+      },
+      {
+        "id": "tree10k",
+        "path": "tree",
+        "files": 10000,
+        "names_sha256": "5457079e17fd4337223bab4da202b6309663d9680e91a705afcc7aac8115fbe3"
+      }
+    ]
+  },
+  "tools": [
+    {
+      "tool": "bgrep",
+      "blood": {
+        "name": "bgrep",
+        "kind": "blood",
+        "path": "<bench-bin>/bgrep",
+        "version": "bgrep 0.1.9",
+        "sha256": "623bf79d342681173e8a995fb071fedf8a085a802ece6be8148960292f4a93da"
+      },
+      "rivals": [
+        {
+          "name": "rg",
+          "kind": "rival",
+          "path": "<sys-bin>/rg",
+          "version": "ripgrep 14.1.0",
+          "sha256": "be2fbcdd985161603bfa268c7647eec670b9e94374f0e972da708d7de670a8fb"
+        }
+      ],
+      "workloads": [
+        {
+          "id": "log_count",
+          "command": "'<bench-bin>/bgrep' '-c' 'ERROR' '<corpus>/log50m.txt'",
+          "corpus": [
+            "log50m"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "75e9d29c5f54e490469438751a9abbeb32706f88b77956283e9d4620f6dcbd85",
+            "candidates": [
+              {
+                "name": "bgrep",
+                "sha256": "75e9d29c5f54e490469438751a9abbeb32706f88b77956283e9d4620f6dcbd85",
+                "exit": 0
+              },
+              {
+                "name": "rg",
+                "sha256": "75e9d29c5f54e490469438751a9abbeb32706f88b77956283e9d4620f6dcbd85",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bgrep",
+              "command": "'<bench-bin>/bgrep' '-c' 'ERROR' '<corpus>/log50m.txt'",
+              "role": "blood",
+              "median_ms": 11.959,
+              "mean_ms": 11.83,
+              "peak_rss_mib": 52.63,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "rg",
+              "command": "'<sys-bin>/rg' '-c' 'ERROR' '<corpus>/log50m.txt'",
+              "role": "rival",
+              "median_ms": 13.674,
+              "mean_ms": 13.845,
+              "peak_rss_mib": 54.06,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.8572971611214981,
+                "ci_lo": 0.8274448901210556,
+                "ci_hi": 0.8823022829345653,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "tree_count",
+          "command": "'<bench-bin>/bgrep' '-c' '--sort' 'path' 'NEEDLE_A' '<corpus>/tree'",
+          "corpus": [
+            "tree10k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "4ff6dc0f10c7ddcf42abf2145b9e194019a6ebfb5b21d4b9be39798e65f2a17e",
+            "candidates": [
+              {
+                "name": "bgrep",
+                "sha256": "4ff6dc0f10c7ddcf42abf2145b9e194019a6ebfb5b21d4b9be39798e65f2a17e",
+                "exit": 0
+              },
+              {
+                "name": "rg",
+                "sha256": "4ff6dc0f10c7ddcf42abf2145b9e194019a6ebfb5b21d4b9be39798e65f2a17e",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bgrep",
+              "command": "'<bench-bin>/bgrep' '-c' '--sort' 'path' 'NEEDLE_A' '<corpus>/tree'",
+              "role": "blood",
+              "median_ms": 44.9,
+              "mean_ms": 48.301,
+              "peak_rss_mib": 5.07,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "rg",
+              "command": "'<sys-bin>/rg' '-c' '--sort' 'path' 'NEEDLE_A' '<corpus>/tree'",
+              "role": "rival",
+              "median_ms": 76.224,
+              "mean_ms": 79.874,
+              "peak_rss_mib": 6.32,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.5927768420333765,
+                "ci_lo": 0.5775922854317413,
+                "ci_hi": 0.6374773637730018,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        }
+      ],
+      "execution": {
+        "generated_at": "2026-12-21T09:44:33Z",
+        "exit_code": 0,
+        "pre_load_1m": 0.4,
+        "post_load_1m": 0.4,
+        "waited_s": 80,
+        "elapsed_s": 3
+      }
+    },
+    {
+      "tool": "bjq",
+      "blood": {
+        "name": "bjq",
+        "kind": "blood",
+        "path": "<bench-bin>/bjq",
+        "version": "bjq 0.1.2",
+        "sha256": "6782f1d000214360d3875276cef09217ad74bc6ef6cd4d4d98cd5d9e30dc61f8"
+      },
+      "rivals": [
+        {
+          "name": "jq",
+          "kind": "rival",
+          "path": "<sys-bin>/jq",
+          "version": "jq-1.7",
+          "sha256": "59cfd58d7e470b103aede0e7589cfea929e45ee27f5471f08aa9676ac7bfc566"
+        }
+      ],
+      "workloads": [
+        {
+          "id": "json_array_select",
+          "command": "'<bench-bin>/bjq' '-r' '.[] | select(.status >= 500) | .id' '<corpus>/array15m.json'",
+          "corpus": [
+            "json15m"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "745647943717b4cb9ef3e64cd2505667fc128c9a070896a1d51ca63c21d8b625",
+            "candidates": [
+              {
+                "name": "bjq",
+                "sha256": "745647943717b4cb9ef3e64cd2505667fc128c9a070896a1d51ca63c21d8b625",
+                "exit": 0
+              },
+              {
+                "name": "jq",
+                "sha256": "745647943717b4cb9ef3e64cd2505667fc128c9a070896a1d51ca63c21d8b625",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bjq",
+              "command": "'<bench-bin>/bjq' '-r' '.[] | select(.status >= 500) | .id' '<corpus>/array15m.json'",
+              "role": "blood",
+              "median_ms": 28.343,
+              "mean_ms": 30.146,
+              "peak_rss_mib": 18.6,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "jq",
+              "command": "'<sys-bin>/jq' '-r' '.[] | select(.status >= 500) | .id' '<corpus>/array15m.json'",
+              "role": "rival",
+              "median_ms": 418.84,
+              "mean_ms": 423.61,
+              "peak_rss_mib": 146.18,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.06967911849581289,
+                "ci_lo": 0.05747158789451668,
+                "ci_hi": 0.08634973883655978,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "ndjson_levels",
+          "command": "'<bench-bin>/bjq' '-r' '.level' '<corpus>/events.ndjson'",
+          "corpus": [
+            "ndjson100k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "ac26a0e072f369fb7d5db587cb3d8f2759e0bc2ffdbf24c713fb878d1dad89d9",
+            "candidates": [
+              {
+                "name": "bjq",
+                "sha256": "ac26a0e072f369fb7d5db587cb3d8f2759e0bc2ffdbf24c713fb878d1dad89d9",
+                "exit": 0
+              },
+              {
+                "name": "jq",
+                "sha256": "ac26a0e072f369fb7d5db587cb3d8f2759e0bc2ffdbf24c713fb878d1dad89d9",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bjq",
+              "command": "'<bench-bin>/bjq' '-r' '.level' '<corpus>/events.ndjson'",
+              "role": "blood",
+              "median_ms": 26.083,
+              "mean_ms": 26.826,
+              "peak_rss_mib": 18.4,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "jq",
+              "command": "'<sys-bin>/jq' '-r' '.level' '<corpus>/events.ndjson'",
+              "role": "rival",
+              "median_ms": 226.059,
+              "mean_ms": 235.453,
+              "peak_rss_mib": 3.36,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.11391863438804958,
+                "ci_lo": 0.10877154813235339,
+                "ci_hi": 0.11796336548480679,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "ndjson_select",
+          "command": "'<bench-bin>/bjq' '-c' 'select(.status >= 400) | {id, level, ms}' '<corpus>/events.ndjson'",
+          "corpus": [
+            "ndjson100k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "065c239b693b666f7c34ad35c947889813f28334f881bfcdbb03430428483992",
+            "candidates": [
+              {
+                "name": "bjq",
+                "sha256": "065c239b693b666f7c34ad35c947889813f28334f881bfcdbb03430428483992",
+                "exit": 0
+              },
+              {
+                "name": "jq",
+                "sha256": "065c239b693b666f7c34ad35c947889813f28334f881bfcdbb03430428483992",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bjq",
+              "command": "'<bench-bin>/bjq' '-c' 'select(.status >= 400) | {id, level, ms}' '<corpus>/events.ndjson'",
+              "role": "blood",
+              "median_ms": 29.812,
+              "mean_ms": 31.674,
+              "peak_rss_mib": 18.6,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "jq",
+              "command": "'<sys-bin>/jq' '-c' 'select(.status >= 400) | {id, level, ms}' '<corpus>/events.ndjson'",
+              "role": "rival",
+              "median_ms": 310.413,
+              "mean_ms": 327.029,
+              "peak_rss_mib": 3.29,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.09453155721385684,
+                "ci_lo": 0.08656148475752583,
+                "ci_hi": 0.11118415311884645,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        }
+      ],
+      "execution": {
+        "generated_at": "2026-12-21T09:44:50Z",
+        "exit_code": 0,
+        "pre_load_1m": 0.4,
+        "post_load_1m": 0.57,
+        "waited_s": 0,
+        "elapsed_s": 17
+      }
+    },
+    {
+      "tool": "bawk",
+      "blood": {
+        "name": "bawk",
+        "kind": "blood",
+        "path": "<bench-bin>/bawk",
+        "version": "bawk 0.2.0",
+        "sha256": "6eb1484f713044f0528119f83371ca39df8e899edd3c4d0de0f7206081971dcd"
+      },
+      "rivals": [
+        {
+          "name": "gawk",
+          "kind": "rival",
+          "path": "<sys-bin>/gawk",
+          "version": "GNU Awk 5.2.1, API 3.2, PMA Avon 8-g1, (GNU MPFR 4.2.1, GNU MP 6.3.0)",
+          "sha256": "9150b42e78b22231bd83131e1db2530a7a7fa0677e189ac7c5cc1520c42c9e88"
+        },
+        {
+          "name": "mawk",
+          "kind": "rival",
+          "path": "<sys-bin>/mawk",
+          "version": "mawk 1.3.4 20240123",
+          "sha256": "3850bf893d3f4f8ec462c8b59d6d66fdbbe8ddc0715b3d404d9cc574526b781c"
+        }
+      ],
+      "workloads": [
+        {
+          "id": "csv_errors",
+          "command": "'<bench-bin>/bawk' '-F,' 'NR>1 && $5==500 {n++} END{print n}' '<corpus>/rows500k.csv'",
+          "corpus": [
+            "csv500k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "ee5599f4fdd3be2392639dec8d70d6b7daa88025f4c3770c7ebe6c874b715e33",
+            "candidates": [
+              {
+                "name": "bawk",
+                "sha256": "ee5599f4fdd3be2392639dec8d70d6b7daa88025f4c3770c7ebe6c874b715e33",
+                "exit": 0
+              },
+              {
+                "name": "mawk",
+                "sha256": "ee5599f4fdd3be2392639dec8d70d6b7daa88025f4c3770c7ebe6c874b715e33",
+                "exit": 0
+              },
+              {
+                "name": "gawk",
+                "sha256": "ee5599f4fdd3be2392639dec8d70d6b7daa88025f4c3770c7ebe6c874b715e33",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bawk",
+              "command": "'<bench-bin>/bawk' '-F,' 'NR>1 && $5==500 {n++} END{print n}' '<corpus>/rows500k.csv'",
+              "role": "blood",
+              "median_ms": 46.593,
+              "mean_ms": 48.814,
+              "peak_rss_mib": 3.91,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "mawk",
+              "command": "'<sys-bin>/mawk' '-F,' 'NR>1 && $5==500 {n++} END{print n}' '<corpus>/rows500k.csv'",
+              "role": "rival",
+              "median_ms": 94.857,
+              "mean_ms": 103.562,
+              "peak_rss_mib": 2.3,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.47925187908213474,
+                "ci_lo": 0.4578220056429855,
+                "ci_hi": 0.5006172534946229,
+                "reason": null
+              },
+              "winner": "blood"
+            },
+            {
+              "name": "gawk",
+              "command": "'<sys-bin>/gawk' '-F,' 'NR>1 && $5==500 {n++} END{print n}' '<corpus>/rows500k.csv'",
+              "role": "rival",
+              "median_ms": 162.686,
+              "mean_ms": 158.041,
+              "peak_rss_mib": 3.96,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.3170620481029861,
+                "ci_lo": 0.2747298417779297,
+                "ci_hi": 0.34444502353746914,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "tsv_sum",
+          "command": "'<bench-bin>/bawk' '-F' '\\t' '{s+=$3} END{printf \"%.0f\\n\", s}' '<corpus>/rows500k.tsv'",
+          "corpus": [
+            "tsv500k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "cac631019951062158021d18d23f8a8b3fe930e41a1ae128b9cebf259872a821",
+            "candidates": [
+              {
+                "name": "bawk",
+                "sha256": "cac631019951062158021d18d23f8a8b3fe930e41a1ae128b9cebf259872a821",
+                "exit": 0
+              },
+              {
+                "name": "mawk",
+                "sha256": "cac631019951062158021d18d23f8a8b3fe930e41a1ae128b9cebf259872a821",
+                "exit": 0
+              },
+              {
+                "name": "gawk",
+                "sha256": "cac631019951062158021d18d23f8a8b3fe930e41a1ae128b9cebf259872a821",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bawk",
+              "command": "'<bench-bin>/bawk' '-F' '\\t' '{s+=$3} END{printf \"%.0f\\n\", s}' '<corpus>/rows500k.tsv'",
+              "role": "blood",
+              "median_ms": 26.039,
+              "mean_ms": 29.768,
+              "peak_rss_mib": 3.99,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "mawk",
+              "command": "'<sys-bin>/mawk' '-F' '\\t' '{s+=$3} END{printf \"%.0f\\n\", s}' '<corpus>/rows500k.tsv'",
+              "role": "rival",
+              "median_ms": 97.05,
+              "mean_ms": 93.824,
+              "peak_rss_mib": 2.35,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.33426716703687676,
+                "ci_lo": 0.2937477811885984,
+                "ci_hi": 0.34489088406366464,
+                "reason": null
+              },
+              "winner": "blood"
+            },
+            {
+              "name": "gawk",
+              "command": "'<sys-bin>/gawk' '-F' '\\t' '{s+=$3} END{printf \"%.0f\\n\", s}' '<corpus>/rows500k.tsv'",
+              "role": "rival",
+              "median_ms": 115.964,
+              "mean_ms": 118.224,
+              "peak_rss_mib": 3.91,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.2527968436914265,
+                "ci_lo": 0.21476651707805983,
+                "ci_hi": 0.27088031728917417,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        }
+      ],
+      "execution": {
+        "generated_at": "2026-12-21T09:45:19Z",
+        "exit_code": 0,
+        "pre_load_1m": 0.41,
+        "post_load_1m": 0.45,
+        "waited_s": 20,
+        "elapsed_s": 10
+      }
+    },
+    {
+      "tool": "bdiff",
+      "blood": {
+        "name": "bdiff",
+        "kind": "blood",
+        "path": "<bench-bin>/bdiff",
+        "version": "bdiff 0.2.3",
+        "sha256": "0019b2a76afe758bf5cc45209476c39508c9d0318f8f77259156a895e35f5976"
+      },
+      "rivals": [
+        {
+          "name": "diff",
+          "kind": "rival",
+          "path": "<sys-bin>/diff",
+          "version": "diff (GNU diffutils) 3.10",
+          "sha256": "0c153b6b0a4270d47b0282651202c2fe34d6d8895f478aa383c34a8867c26b04"
+        }
+      ],
+      "workloads": [
+        {
+          "id": "unified50k",
+          "command": "'<bench-bin>/bdiff' '-u' '--label' 'old' '--label' 'new' '<corpus>/old50k.txt' '<corpus>/new50k.txt'",
+          "corpus": [
+            "diff_old50k",
+            "diff_new50k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": true,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "dab4e1f4d2db7c3b7704295794fc59a18b81a7addb4a1dd6fddf3ef69e603e55",
+            "candidates": [
+              {
+                "name": "bdiff",
+                "sha256": "dab4e1f4d2db7c3b7704295794fc59a18b81a7addb4a1dd6fddf3ef69e603e55",
+                "exit": 1
+              },
+              {
+                "name": "diff",
+                "sha256": "dab4e1f4d2db7c3b7704295794fc59a18b81a7addb4a1dd6fddf3ef69e603e55",
+                "exit": 1
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bdiff",
+              "command": "'<bench-bin>/bdiff' '-u' '--label' 'old' '--label' 'new' '<corpus>/old50k.txt' '<corpus>/new50k.txt'",
+              "role": "blood",
+              "median_ms": 3.737,
+              "mean_ms": 3.875,
+              "peak_rss_mib": 7.06,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "diff",
+              "command": "'<sys-bin>/diff' '-u' '--label' 'old' '--label' 'new' '<corpus>/old50k.txt' '<corpus>/new50k.txt'",
+              "role": "rival",
+              "median_ms": 10.309,
+              "mean_ms": 11.447,
+              "peak_rss_mib": 8.28,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.3365708240311087,
+                "ci_lo": 0.31563691636322333,
+                "ci_hi": 0.37688070204884133,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        }
+      ],
+      "execution": {
+        "generated_at": "2026-12-21T09:45:25Z",
+        "exit_code": 0,
+        "pre_load_1m": 0.42,
+        "post_load_1m": 0.38,
+        "waited_s": 5,
+        "elapsed_s": 0
+      }
+    },
+    {
+      "tool": "bsed",
+      "blood": {
+        "name": "bsed",
+        "kind": "blood",
+        "path": "<bench-bin>/bsed",
+        "version": "bsed 0.1.0",
+        "sha256": "9598b74a3f555229c2829d0b29b4e4844503f5cd0033d86bf7d9a08ea10d1c5e"
+      },
+      "rivals": [
+        {
+          "name": "sed",
+          "kind": "rival",
+          "path": "<sys-bin>/sed",
+          "version": "<sys-bin>/sed (GNU sed) 4.9",
+          "sha256": "23f70dd6496d75419823039e1cebf95a2fd0508c6dfec72ac2352f7e08391dd5"
+        }
+      ],
+      "workloads": [
+        {
+          "id": "log_delete",
+          "command": "'<bench-bin>/bsed' '/DEBUG/d' '<corpus>/log50m.txt'",
+          "corpus": [
+            "log50m"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "e185d22462c4988443325dff2ecb0aa256b4ff57a450fcac7adc599484c1df00",
+            "candidates": [
+              {
+                "name": "bsed",
+                "sha256": "e185d22462c4988443325dff2ecb0aa256b4ff57a450fcac7adc599484c1df00",
+                "exit": 0
+              },
+              {
+                "name": "sed",
+                "sha256": "e185d22462c4988443325dff2ecb0aa256b4ff57a450fcac7adc599484c1df00",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bsed",
+              "command": "'<bench-bin>/bsed' '/DEBUG/d' '<corpus>/log50m.txt'",
+              "role": "blood",
+              "median_ms": 17.252,
+              "mean_ms": 17.115,
+              "peak_rss_mib": 3.92,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sed",
+              "command": "'<sys-bin>/sed' '/DEBUG/d' '<corpus>/log50m.txt'",
+              "role": "rival",
+              "median_ms": 106.145,
+              "mean_ms": 95.855,
+              "peak_rss_mib": 2.14,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.16946533762506383,
+                "ci_lo": 0.1631901239832721,
+                "ci_hi": 0.2079698064986088,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "log_ere_multi",
+          "command": "'<bench-bin>/bsed' '-E' '-e' 's/svc-([0-9]+)/S\\1/' '-e' '1,250000s/INFO/OK/' '-e' '/DEBUG/d' '<corpus>/log50m.txt'",
+          "corpus": [
+            "log50m"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "7fe7506afcccbf7b2ca5e3595b79ddaea2cb1a85df750b601fc7bc601f2b5a28",
+            "candidates": [
+              {
+                "name": "bsed",
+                "sha256": "7fe7506afcccbf7b2ca5e3595b79ddaea2cb1a85df750b601fc7bc601f2b5a28",
+                "exit": 0
+              },
+              {
+                "name": "sed",
+                "sha256": "7fe7506afcccbf7b2ca5e3595b79ddaea2cb1a85df750b601fc7bc601f2b5a28",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bsed",
+              "command": "'<bench-bin>/bsed' '-E' '-e' 's/svc-([0-9]+)/S\\1/' '-e' '1,250000s/INFO/OK/' '-e' '/DEBUG/d' '<corpus>/log50m.txt'",
+              "role": "blood",
+              "median_ms": 88.455,
+              "mean_ms": 88.653,
+              "peak_rss_mib": 4.45,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sed",
+              "command": "'<sys-bin>/sed' '-E' '-e' 's/svc-([0-9]+)/S\\1/' '-e' '1,250000s/INFO/OK/' '-e' '/DEBUG/d' '<corpus>/log50m.txt'",
+              "role": "rival",
+              "median_ms": 506.374,
+              "mean_ms": 528.067,
+              "peak_rss_mib": 2.25,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.17233915576677244,
+                "ci_lo": 0.16004796843608587,
+                "ci_hi": 0.18146307005622625,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "log_filter",
+          "command": "'<bench-bin>/bsed' '-n' '/ERROR/p' '<corpus>/log50m.txt'",
+          "corpus": [
+            "log50m"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "fa30dd9f5f9dcff1085a6718c9052a7528c48d438d36ce39ccc7bb4b07ff2c9f",
+            "candidates": [
+              {
+                "name": "bsed",
+                "sha256": "fa30dd9f5f9dcff1085a6718c9052a7528c48d438d36ce39ccc7bb4b07ff2c9f",
+                "exit": 0
+              },
+              {
+                "name": "sed",
+                "sha256": "fa30dd9f5f9dcff1085a6718c9052a7528c48d438d36ce39ccc7bb4b07ff2c9f",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bsed",
+              "command": "'<bench-bin>/bsed' '-n' '/ERROR/p' '<corpus>/log50m.txt'",
+              "role": "blood",
+              "median_ms": 15.376,
+              "mean_ms": 15.087,
+              "peak_rss_mib": 3.48,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sed",
+              "command": "'<sys-bin>/sed' '-n' '/ERROR/p' '<corpus>/log50m.txt'",
+              "role": "rival",
+              "median_ms": 70.237,
+              "mean_ms": 71.921,
+              "peak_rss_mib": 2.13,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.21195741547134125,
+                "ci_lo": 0.1858788281248434,
+                "ci_hi": 0.24643323015547336,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "log_sub",
+          "command": "'<bench-bin>/bsed' 's/ERROR/FATAL/g' '<corpus>/log50m.txt'",
+          "corpus": [
+            "log50m"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "3df6e06645b4f2d735dba14f4f5fdff506dd082c1f9ed3277f0708b355f750f7",
+            "candidates": [
+              {
+                "name": "bsed",
+                "sha256": "3df6e06645b4f2d735dba14f4f5fdff506dd082c1f9ed3277f0708b355f750f7",
+                "exit": 0
+              },
+              {
+                "name": "sed",
+                "sha256": "3df6e06645b4f2d735dba14f4f5fdff506dd082c1f9ed3277f0708b355f750f7",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bsed",
+              "command": "'<bench-bin>/bsed' 's/ERROR/FATAL/g' '<corpus>/log50m.txt'",
+              "role": "blood",
+              "median_ms": 14.972,
+              "mean_ms": 14.722,
+              "peak_rss_mib": 2.97,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sed",
+              "command": "'<sys-bin>/sed' 's/ERROR/FATAL/g' '<corpus>/log50m.txt'",
+              "role": "rival",
+              "median_ms": 83.876,
+              "mean_ms": 83.695,
+              "peak_rss_mib": 2.13,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.17465903418069234,
+                "ci_lo": 0.16741206779859996,
+                "ci_hi": 0.1857082484489655,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        }
+      ],
+      "execution": {
+        "generated_at": "2026-12-21T09:45:52Z",
+        "exit_code": 0,
+        "pre_load_1m": 0.32,
+        "post_load_1m": 0.47,
+        "waited_s": 0,
+        "elapsed_s": 17
+      }
+    },
+    {
+      "tool": "bsort",
+      "blood": {
+        "name": "bsort",
+        "kind": "blood",
+        "path": "<bench-bin>/bsort",
+        "version": "bsort 0.1.1",
+        "sha256": "b8a701fa30c9216840fab1fd86b318f483b32a2155dad41cc1fb4e75c64d2895"
+      },
+      "rivals": [
+        {
+          "name": "sort",
+          "kind": "rival",
+          "path": "<sys-bin>/sort",
+          "version": "sort (GNU coreutils) 9.4",
+          "sha256": "0052ad741146f4c344e61a9606b37209df7113ae9d569c620d1640e176d982d3"
+        }
+      ],
+      "workloads": [
+        {
+          "id": "lex_1t",
+          "command": "'<bench-bin>/bsort' '--parallel=1' '<corpus>/log50m.txt'",
+          "corpus": [
+            "log50m"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "53ddec829cf69b0bf5cb1cb90c14d0984817a89111e4e93c0100cf71545551d7",
+            "candidates": [
+              {
+                "name": "bsort",
+                "sha256": "53ddec829cf69b0bf5cb1cb90c14d0984817a89111e4e93c0100cf71545551d7",
+                "exit": 0
+              },
+              {
+                "name": "sort",
+                "sha256": "53ddec829cf69b0bf5cb1cb90c14d0984817a89111e4e93c0100cf71545551d7",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bsort",
+              "command": "'<bench-bin>/bsort' '--parallel=1' '<corpus>/log50m.txt'",
+              "role": "blood",
+              "median_ms": 86.388,
+              "mean_ms": 85.394,
+              "peak_rss_mib": 58.88,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sort",
+              "command": "'<sys-bin>/sort' '--parallel=1' '<corpus>/log50m.txt'",
+              "role": "rival",
+              "median_ms": 200.669,
+              "mean_ms": 203.412,
+              "peak_rss_mib": 73.97,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.41960400371057804,
+                "ci_lo": 0.39024807637352144,
+                "ci_hi": 0.4405081163990717,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "numeric_1t",
+          "command": "'<bench-bin>/bsort' '--parallel=1' '-n' '<corpus>/nums500k.txt'",
+          "corpus": [
+            "nums500k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "5489263b93941066a73917d8d32754dc3c399c1cbc20ec5d47605de7722026a7",
+            "candidates": [
+              {
+                "name": "bsort",
+                "sha256": "5489263b93941066a73917d8d32754dc3c399c1cbc20ec5d47605de7722026a7",
+                "exit": 0
+              },
+              {
+                "name": "sort",
+                "sha256": "5489263b93941066a73917d8d32754dc3c399c1cbc20ec5d47605de7722026a7",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bsort",
+              "command": "'<bench-bin>/bsort' '--parallel=1' '-n' '<corpus>/nums500k.txt'",
+              "role": "blood",
+              "median_ms": 29.767,
+              "mean_ms": 30.098,
+              "peak_rss_mib": 13.12,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sort",
+              "command": "'<sys-bin>/sort' '--parallel=1' '-n' '<corpus>/nums500k.txt'",
+              "role": "rival",
+              "median_ms": 339.613,
+              "mean_ms": 331.651,
+              "peak_rss_mib": 28.89,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.0880968188531186,
+                "ci_lo": 0.08302451318627212,
+                "ci_hi": 0.09941500494606703,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "reverse_1t",
+          "command": "'<bench-bin>/bsort' '--parallel=1' '-r' '<corpus>/nums500k.txt'",
+          "corpus": [
+            "nums500k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "a6b89e9501a31dd7f491d9843337eddb48e08bf6f6c01160119fe9793a8001c3",
+            "candidates": [
+              {
+                "name": "bsort",
+                "sha256": "a6b89e9501a31dd7f491d9843337eddb48e08bf6f6c01160119fe9793a8001c3",
+                "exit": 0
+              },
+              {
+                "name": "sort",
+                "sha256": "a6b89e9501a31dd7f491d9843337eddb48e08bf6f6c01160119fe9793a8001c3",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bsort",
+              "command": "'<bench-bin>/bsort' '--parallel=1' '-r' '<corpus>/nums500k.txt'",
+              "role": "blood",
+              "median_ms": 26.96,
+              "mean_ms": 28.569,
+              "peak_rss_mib": 16.68,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sort",
+              "command": "'<sys-bin>/sort' '--parallel=1' '-r' '<corpus>/nums500k.txt'",
+              "role": "rival",
+              "median_ms": 213.402,
+              "mean_ms": 204.252,
+              "peak_rss_mib": 28.82,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.13382289784166312,
+                "ci_lo": 0.11963924073076582,
+                "ci_hi": 0.1553154029462505,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "unique_1t",
+          "command": "'<bench-bin>/bsort' '--parallel=1' '-u' '<corpus>/nums500k.txt'",
+          "corpus": [
+            "nums500k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "c324c23db6402718aafd81de7bf76beb4c0a909cb08dbe27272c48a02fa12c0d",
+            "candidates": [
+              {
+                "name": "bsort",
+                "sha256": "c324c23db6402718aafd81de7bf76beb4c0a909cb08dbe27272c48a02fa12c0d",
+                "exit": 0
+              },
+              {
+                "name": "sort",
+                "sha256": "c324c23db6402718aafd81de7bf76beb4c0a909cb08dbe27272c48a02fa12c0d",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bsort",
+              "command": "'<bench-bin>/bsort' '--parallel=1' '-u' '<corpus>/nums500k.txt'",
+              "role": "blood",
+              "median_ms": 25.773,
+              "mean_ms": 25.809,
+              "peak_rss_mib": 16.75,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sort",
+              "command": "'<sys-bin>/sort' '--parallel=1' '-u' '<corpus>/nums500k.txt'",
+              "role": "rival",
+              "median_ms": 169.747,
+              "mean_ms": 172.985,
+              "peak_rss_mib": 28.83,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.15430329824991568,
+                "ci_lo": 0.1427619602447911,
+                "ci_hi": 0.15816098054167488,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        }
+      ],
+      "execution": {
+        "generated_at": "2026-12-21T09:46:20Z",
+        "exit_code": 0,
+        "pre_load_1m": 0.4,
+        "post_load_1m": 0.57,
+        "waited_s": 10,
+        "elapsed_s": 17
+      }
+    },
+    {
+      "tool": "bdu",
+      "blood": {
+        "name": "bdu",
+        "kind": "blood",
+        "path": "<bench-bin>/bdu",
+        "version": "bdu 0.1.3",
+        "sha256": "53385b78ed15d3036b8ab0c00a987fb7c3c6d4537e39df6a511a97cca31d81a9"
+      },
+      "rivals": [
+        {
+          "name": "du",
+          "kind": "rival",
+          "path": "<sys-bin>/du",
+          "version": "du (GNU coreutils) 9.4",
+          "sha256": "872ef616defa9ecfc93c50a8da5d6144b4dfc93378882ad82198369433bd16c1"
+        }
+      ],
+      "workloads": [
+        {
+          "id": "tree_b_1t",
+          "command": "'<bench-bin>/bdu' '-j' '1' '-b' '<corpus>/tree'",
+          "corpus": [
+            "tree10k"
+          ],
+          "verify_sort": true,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "f966bfdeb9590da519854e3decef7af1d53862e367fe7277637bffbc7104abcb",
+            "candidates": [
+              {
+                "name": "bdu",
+                "sha256": "f966bfdeb9590da519854e3decef7af1d53862e367fe7277637bffbc7104abcb",
+                "exit": 0
+              },
+              {
+                "name": "du",
+                "sha256": "f966bfdeb9590da519854e3decef7af1d53862e367fe7277637bffbc7104abcb",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bdu",
+              "command": "'<bench-bin>/bdu' '-j' '1' '-b' '<corpus>/tree'",
+              "role": "blood",
+              "median_ms": 24.696,
+              "mean_ms": 25.371,
+              "peak_rss_mib": 3.38,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "du",
+              "command": "'<sys-bin>/du' '-b' '<corpus>/tree'",
+              "role": "rival",
+              "median_ms": 22.581,
+              "mean_ms": 22.848,
+              "peak_rss_mib": 1.81,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Inconclusive",
+                "ratio": 1.072108038448497,
+                "ci_lo": 0.9458306979269676,
+                "ci_hi": 1.2954864289826238,
+                "reason": "Bimodal"
+              },
+              "winner": "inconclusive"
+            }
+          ],
+          "winner": "inconclusive"
+        },
+        {
+          "id": "tree_sb_1t",
+          "command": "'<bench-bin>/bdu' '-j' '1' '-sb' '<corpus>/tree'",
+          "corpus": [
+            "tree10k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "bf5c118a620926678af2873165798bdf34fde2fd574f8f5b04c1738cd5256539",
+            "candidates": [
+              {
+                "name": "bdu",
+                "sha256": "bf5c118a620926678af2873165798bdf34fde2fd574f8f5b04c1738cd5256539",
+                "exit": 0
+              },
+              {
+                "name": "du",
+                "sha256": "bf5c118a620926678af2873165798bdf34fde2fd574f8f5b04c1738cd5256539",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bdu",
+              "command": "'<bench-bin>/bdu' '-j' '1' '-sb' '<corpus>/tree'",
+              "role": "blood",
+              "median_ms": 22.041,
+              "mean_ms": 22.087,
+              "peak_rss_mib": 3.34,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "du",
+              "command": "'<sys-bin>/du' '-sb' '<corpus>/tree'",
+              "role": "rival",
+              "median_ms": 21.932,
+              "mean_ms": 22.062,
+              "peak_rss_mib": 1.92,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Inconclusive",
+                "ratio": 1.009553032093802,
+                "ci_lo": 0.96422011197211,
+                "ci_hi": 1.0597508454701146,
+                "reason": "OverlappingCi"
+              },
+              "winner": "inconclusive"
+            }
+          ],
+          "winner": "inconclusive"
+        },
+        {
+          "id": "tree_sk_1t",
+          "command": "'<bench-bin>/bdu' '-j' '1' '-sk' '<corpus>/tree'",
+          "corpus": [
+            "tree10k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "a20a31395f018975a56a7bc9c173c70e4bc4b93449ef1acd41a5749f6af467c6",
+            "candidates": [
+              {
+                "name": "bdu",
+                "sha256": "a20a31395f018975a56a7bc9c173c70e4bc4b93449ef1acd41a5749f6af467c6",
+                "exit": 0
+              },
+              {
+                "name": "du",
+                "sha256": "a20a31395f018975a56a7bc9c173c70e4bc4b93449ef1acd41a5749f6af467c6",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bdu",
+              "command": "'<bench-bin>/bdu' '-j' '1' '-sk' '<corpus>/tree'",
+              "role": "blood",
+              "median_ms": 21.661,
+              "mean_ms": 22.799,
+              "peak_rss_mib": 3.42,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "du",
+              "command": "'<sys-bin>/du' '-sk' '<corpus>/tree'",
+              "role": "rival",
+              "median_ms": 23.084,
+              "mean_ms": 23.476,
+              "peak_rss_mib": 1.76,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Inconclusive",
+                "ratio": 0.9706352927147024,
+                "ci_lo": 0.9477936882948512,
+                "ci_hi": 1.008642076043037,
+                "reason": "OverlappingCi"
+              },
+              "winner": "inconclusive"
+            }
+          ],
+          "winner": "inconclusive"
+        }
+      ],
+      "execution": {
+        "generated_at": "2026-12-21T09:46:43Z",
+        "exit_code": 0,
+        "pre_load_1m": 0.41,
+        "post_load_1m": 0.41,
+        "waited_s": 20,
+        "elapsed_s": 3
+      }
+    },
+    {
+      "tool": "bhash",
+      "blood": {
+        "name": "bhash",
+        "kind": "blood",
+        "path": "<bench-bin>/bhash",
+        "version": "bhash 0.1.0",
+        "sha256": "6c3323af90651ed79ca0552bb9fcf3ea0303da078e29bc0899de7faf66856131"
+      },
+      "rivals": [
+        {
+          "name": "sha256sum",
+          "kind": "rival",
+          "path": "<sys-bin>/sha256sum",
+          "version": "sha256sum (GNU coreutils) 9.4",
+          "sha256": "4d2db56c867e5324e0084c9e897f6360d37517de77ac96f2bd31494223d69a60"
+        }
+      ],
+      "workloads": [
+        {
+          "id": "sha256_batch",
+          "command": "'<bench-bin>/bhash' '--sha256' '<corpus>/log50m.txt' '<corpus>/events.ndjson' '<corpus>/array15m.json' '<corpus>/rows500k.tsv' '<corpus>/rows500k.csv' '<corpus>/old50k.txt' '<corpus>/new50k.txt'",
+          "corpus": [
+            "log50m",
+            "ndjson100k",
+            "json15m",
+            "tsv500k",
+            "csv500k",
+            "diff_old50k",
+            "diff_new50k"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "9e979de40c6589518af1d047ec8a0230b17eb13189cd905be5e5271270c9085e",
+            "candidates": [
+              {
+                "name": "bhash",
+                "sha256": "9e979de40c6589518af1d047ec8a0230b17eb13189cd905be5e5271270c9085e",
+                "exit": 0
+              },
+              {
+                "name": "sha256sum",
+                "sha256": "9e979de40c6589518af1d047ec8a0230b17eb13189cd905be5e5271270c9085e",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bhash",
+              "command": "'<bench-bin>/bhash' '--sha256' '<corpus>/log50m.txt' '<corpus>/events.ndjson' '<corpus>/array15m.json' '<corpus>/rows500k.tsv' '<corpus>/rows500k.csv' '<corpus>/old50k.txt' '<corpus>/new50k.txt'",
+              "role": "blood",
+              "median_ms": 82.498,
+              "mean_ms": 82.654,
+              "peak_rss_mib": 50.53,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sha256sum",
+              "command": "'<sys-bin>/sha256sum' '<corpus>/log50m.txt' '<corpus>/events.ndjson' '<corpus>/array15m.json' '<corpus>/rows500k.tsv' '<corpus>/rows500k.csv' '<corpus>/old50k.txt' '<corpus>/new50k.txt'",
+              "role": "rival",
+              "median_ms": 92.683,
+              "mean_ms": 92.957,
+              "peak_rss_mib": 3.31,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.8886847493080694,
+                "ci_lo": 0.88597957910808,
+                "ci_hi": 0.8916000105559329,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        },
+        {
+          "id": "sha256_log50m",
+          "command": "'<bench-bin>/bhash' '--sha256' '<corpus>/log50m.txt'",
+          "corpus": [
+            "log50m"
+          ],
+          "verify_sort": false,
+          "ignore_failure": false,
+          "status": "ok",
+          "parity": {
+            "ok": true,
+            "sha256_ok": true,
+            "bbench_ok": true,
+            "reason": null,
+            "baseline_sha256": "03415b79c961f944eaf3f0ea17ad2c7654fd7e66fec7d451ba53939721e77812",
+            "candidates": [
+              {
+                "name": "bhash",
+                "sha256": "03415b79c961f944eaf3f0ea17ad2c7654fd7e66fec7d451ba53939721e77812",
+                "exit": 0
+              },
+              {
+                "name": "sha256sum",
+                "sha256": "03415b79c961f944eaf3f0ea17ad2c7654fd7e66fec7d451ba53939721e77812",
+                "exit": 0
+              }
+            ]
+          },
+          "candidates": [
+            {
+              "name": "bhash",
+              "command": "'<bench-bin>/bhash' '--sha256' '<corpus>/log50m.txt'",
+              "role": "blood",
+              "median_ms": 39.527,
+              "mean_ms": 40.981,
+              "peak_rss_mib": 50.29,
+              "parity": "BASELINE",
+              "disqualified": false,
+              "speedup": null,
+              "winner": null
+            },
+            {
+              "name": "sha256sum",
+              "command": "'<sys-bin>/sha256sum' '<corpus>/log50m.txt'",
+              "role": "rival",
+              "median_ms": 44.512,
+              "mean_ms": 46.006,
+              "peak_rss_mib": 3.31,
+              "parity": "PASS",
+              "disqualified": false,
+              "speedup": {
+                "verdict": "Slower",
+                "ratio": 0.8883980651043122,
+                "ci_lo": 0.8622014860318328,
+                "ci_hi": 0.9350415165562418,
+                "reason": null
+              },
+              "winner": "blood"
+            }
+          ],
+          "winner": "blood"
+        }
+      ],
+      "execution": {
+        "generated_at": "2026-12-21T09:46:47Z",
+        "exit_code": 0,
+        "pre_load_1m": 0.41,
+        "post_load_1m": 0.46,
+        "waited_s": 0,
+        "elapsed_s": 4
+      }
+    }
+  ],
+  "skipped": [
+    {
+      "tool": "bfd",
+      "built": true,
+      "version": "bfd 0.1.5",
+      "reason": "fd not found (neither fd nor fdfind installed on host); bfd built cleanly and its binary size and 0 %zmm count are recorded."
+    },
+    {
+      "tool": "bwc",
+      "built": false,
+      "reason": "blood build failed: [expand] rejected derive_attr: VM byte cap spent (67108864) (bwc:bwc.WIDTH_DATA); error: 1 definition(s) refused.",
+      "detail": "apps/bwc/count/width.blood:661 (`const WIDTH_DATA: [u8; 20544] = build_width_data()`) exhausts the hardcoded 64 MiB BIR VM byte cap (`compiler/eval/api.blood:39`, `VM_MAX_BYTES = 67108864`, enforced in `compiler/comptime/pipeline.blood:597`)."
+    }
+  ],
+  "optional_rivals_missing": [
+    {
+      "rival": "jaq",
+      "affected_workload": "bjq/ndjson_levels_jaq"
+    },
+    {
+      "rival": "b3sum",
+      "affected_workload": "bhash/blake3_log50m"
+    }
+  ],
+  "parity": {
+    "comparisons": 23,
+    "mismatches": 0,
+    "ok": true
+  },
+  "summary": {
+    "tools": 8,
+    "tools_total": 10,
+    "tools_skipped": 2,
+    "workloads": 21,
+    "comparisons": 23,
+    "blood_wins": 18,
+    "rival_wins": 0,
+    "inconclusive": 3,
+    "mixed": 0,
+    "pairwise_blood_wins": 20,
+    "pairwise_rival_wins": 0,
+    "pairwise_inconclusive": 3,
+    "errors": 0
+  },
+  "errors": [],
+  "binary_sizes": {
+    "blood": [
+      {
+        "name": "bbench",
+        "entry": "bbench.main",
+        "version": "bbench 0.1.0",
+        "raw_bytes": 1987072,
+        "stripped_bytes": 1987064,
+        "zmm_instructions": 0,
+        "sha256": "a11ae48100f84e8f123194baf86647d51e347cfa9de7ac1aadf751b5b2f54a17",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bgrep",
+        "entry": "bgrep.main",
+        "version": "bgrep 0.1.9",
+        "raw_bytes": 3729408,
+        "stripped_bytes": 3729400,
+        "zmm_instructions": 0,
+        "sha256": "623bf79d342681173e8a995fb071fedf8a085a802ece6be8148960292f4a93da",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bfd",
+        "entry": "bfd.main",
+        "version": "bfd 0.1.5",
+        "raw_bytes": 2283192,
+        "stripped_bytes": 2283184,
+        "zmm_instructions": 0,
+        "sha256": "53be71015d339521416a758a7836b5483e4bd96a6516801de15fe73f50bf705c",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bjq",
+        "entry": "bjq.main",
+        "version": "bjq 0.1.2",
+        "raw_bytes": 3444096,
+        "stripped_bytes": 3444088,
+        "zmm_instructions": 0,
+        "sha256": "6782f1d000214360d3875276cef09217ad74bc6ef6cd4d4d98cd5d9e30dc61f8",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bawk",
+        "entry": "bawk2.main",
+        "version": "bawk 0.2.0",
+        "raw_bytes": 2792384,
+        "stripped_bytes": 2792376,
+        "zmm_instructions": 0,
+        "sha256": "6eb1484f713044f0528119f83371ca39df8e899edd3c4d0de0f7206081971dcd",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bdiff",
+        "entry": "bdiff.main",
+        "version": "bdiff 0.2.3",
+        "raw_bytes": 1174360,
+        "stripped_bytes": 1174352,
+        "zmm_instructions": 0,
+        "sha256": "0019b2a76afe758bf5cc45209476c39508c9d0318f8f77259156a895e35f5976",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bsed",
+        "entry": "bsed.main",
+        "version": "bsed 0.1.0",
+        "raw_bytes": 1361480,
+        "stripped_bytes": 1361472,
+        "zmm_instructions": 0,
+        "sha256": "9598b74a3f555229c2829d0b29b4e4844503f5cd0033d86bf7d9a08ea10d1c5e",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bsort",
+        "entry": "bsort.main",
+        "version": "bsort 0.1.1",
+        "raw_bytes": 870392,
+        "stripped_bytes": 870384,
+        "zmm_instructions": 0,
+        "sha256": "b8a701fa30c9216840fab1fd86b318f483b32a2155dad41cc1fb4e75c64d2895",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bdu",
+        "entry": "bdu.main",
+        "version": "bdu 0.1.3",
+        "raw_bytes": 1984088,
+        "stripped_bytes": 1984088,
+        "zmm_instructions": 0,
+        "sha256": "53385b78ed15d3036b8ab0c00a987fb7c3c6d4537e39df6a511a97cca31d81a9",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "bhash",
+        "entry": "bhash.main",
+        "version": "bhash 0.1.0",
+        "raw_bytes": 978944,
+        "stripped_bytes": 978936,
+        "zmm_instructions": 0,
+        "sha256": "6c3323af90651ed79ca0552bb9fcf3ea0303da078e29bc0899de7faf66856131",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      }
+    ],
+    "rivals": [
+      {
+        "name": "rg",
+        "installed": true,
+        "version": "ripgrep 14.1.0",
+        "raw_bytes": 5257872,
+        "stripped_bytes": 5257872,
+        "zmm_instructions": 0,
+        "sha256": "be2fbcdd985161603bfa268c7647eec670b9e94374f0e972da708d7de670a8fb",
+        "shared_libs": [
+          "libpcre2-8.so.0",
+          "libgcc_s.so.1",
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "fd",
+        "installed": false
+      },
+      {
+        "name": "fdfind",
+        "installed": false
+      },
+      {
+        "name": "jq",
+        "installed": true,
+        "version": "jq-1.7",
+        "raw_bytes": 30872,
+        "stripped_bytes": 30872,
+        "zmm_instructions": 0,
+        "sha256": "59cfd58d7e470b103aede0e7589cfea929e45ee27f5471f08aa9676ac7bfc566",
+        "shared_libs": [
+          "libjq.so.1",
+          "libc.so.6",
+          "libm.so.6",
+          "libonig.so.5"
+        ],
+        "note": "Thin dynamically linked driver; also links libjq.so.1 (325,800 B) and libonig.so.5 (614,208 B)."
+      },
+      {
+        "name": "jaq",
+        "installed": false
+      },
+      {
+        "name": "mawk",
+        "installed": true,
+        "version": "mawk 1.3.4 20240123",
+        "raw_bytes": 170768,
+        "stripped_bytes": 170768,
+        "zmm_instructions": 0,
+        "sha256": "3850bf893d3f4f8ec462c8b59d6d66fdbbe8ddc0715b3d404d9cc574526b781c",
+        "shared_libs": [
+          "libm.so.6",
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "gawk",
+        "installed": true,
+        "version": "GNU Awk 5.2.1, API 3.2, PMA Avon 8-g1, (GNU MPFR 4.2.1, GNU MP 6.3.0)",
+        "raw_bytes": 739840,
+        "stripped_bytes": 739840,
+        "zmm_instructions": 0,
+        "sha256": "9150b42e78b22231bd83131e1db2530a7a7fa0677e189ac7c5cc1520c42c9e88",
+        "shared_libs": [
+          "libsigsegv.so.2",
+          "libreadline.so.8",
+          "libmpfr.so.6",
+          "libgmp.so.10",
+          "libm.so.6",
+          "libc.so.6",
+          "libtinfo.so.6"
+        ]
+      },
+      {
+        "name": "diff",
+        "installed": true,
+        "version": "diff (GNU diffutils) 3.10",
+        "raw_bytes": 137776,
+        "stripped_bytes": 137776,
+        "zmm_instructions": 0,
+        "sha256": "0c153b6b0a4270d47b0282651202c2fe34d6d8895f478aa383c34a8867c26b04",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "wc",
+        "installed": true,
+        "version": "wc (GNU coreutils) 9.4",
+        "raw_bytes": 55824,
+        "stripped_bytes": 55824,
+        "zmm_instructions": 0,
+        "sha256": "9005273a966c875547a4317288bdd92e7b2aa49ad86bc9978121242106405e6b",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "sed",
+        "installed": true,
+        "version": "/bin/sed (GNU sed) 4.9",
+        "raw_bytes": 113224,
+        "stripped_bytes": 113224,
+        "zmm_instructions": 0,
+        "sha256": "23f70dd6496d75419823039e1cebf95a2fd0508c6dfec72ac2352f7e08391dd5",
+        "shared_libs": [
+          "libacl.so.1",
+          "libselinux.so.1",
+          "libc.so.6",
+          "libpcre2-8.so.0"
+        ]
+      },
+      {
+        "name": "sort",
+        "installed": true,
+        "version": "sort (GNU coreutils) 9.4",
+        "raw_bytes": 105272,
+        "stripped_bytes": 105272,
+        "zmm_instructions": 0,
+        "sha256": "0052ad741146f4c344e61a9606b37209df7113ae9d569c620d1640e176d982d3",
+        "shared_libs": [
+          "libcrypto.so.3",
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "du",
+        "installed": true,
+        "version": "du (GNU coreutils) 9.4",
+        "raw_bytes": 100872,
+        "stripped_bytes": 100872,
+        "zmm_instructions": 0,
+        "sha256": "872ef616defa9ecfc93c50a8da5d6144b4dfc93378882ad82198369433bd16c1",
+        "shared_libs": [
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "sha256sum",
+        "installed": true,
+        "version": "sha256sum (GNU coreutils) 9.4",
+        "raw_bytes": 39336,
+        "stripped_bytes": 39336,
+        "zmm_instructions": 0,
+        "sha256": "4d2db56c867e5324e0084c9e897f6360d37517de77ac96f2bd31494223d69a60",
+        "shared_libs": [
+          "libcrypto.so.3",
+          "libc.so.6"
+        ]
+      },
+      {
+        "name": "b3sum",
+        "installed": false
+      },
+      {
+        "name": "grep",
+        "installed": true,
+        "version": "grep (GNU grep) 3.11",
+        "raw_bytes": 186824,
+        "stripped_bytes": 186824,
+        "zmm_instructions": 0,
+        "sha256": "20a35a4c18f2fe9e6305c1cbf866b9c0fcc3f957132ae66028c99ec353bb0a80",
+        "shared_libs": [
+          "libpcre2-8.so.0",
+          "libc.so.6"
+        ]
+      }
+    ]
+  },
+  "supplemental_bgrep": {
+    "engine": "bbench 0.1.0 (v0.0.16 build)",
+    "flags": "--hw --lock --order abba --runs 10 --warmup 3 --max-load 0.5",
+    "compiler_tree": {
+      "path": "compiler",
+      "files": 1900,
+      "bytes": 64494590
+    },
+    "compiler_sorted_sha256": {
+      "pub fn": {
+        "lines": 10576,
+        "sha256": "ce0f06114326da701b0eeb7a5a6ab367a337551313c9fc56900f96f15f5191fa"
+      },
+      "Lineage": {
+        "lines": 1061,
+        "sha256": "d4b899018a92a5d958ca5a6ae0f72defd1ed5b080d2ccc401f3e72932f497a26"
+      },
+      "VM_MAX_BYTES": {
+        "lines": 12,
+        "sha256": "f8f2b2c0452f69a0ba1152687d834c2899e35060f20e6ffc9dbf339efa7e1c00"
+      }
+    },
+    "workloads": [
+      {
+        "id": "compiler_pub_fn_mt",
+        "target": "compiler",
+        "pattern": "pub fn",
+        "threads": "mt",
+        "pin_core": null,
+        "output_mode": "null",
+        "verify_sort": true,
+        "category": "primary_mt",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -n 'pub fn' compiler",
+            "median_ms": 16.733,
+            "mad_ms": 3.122,
+            "mean_ms": 18.413,
+            "min_ms": 11.824,
+            "max_ms": 28.67,
+            "peak_rss_mib": 9.4,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 1529447,
+              "stdout_blake3": "0c6a2ebbd7c57dd360095c26092b864dd6c73f42438994fa76aebd23f9c1e7e5",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 36537135,
+              "cycles_median": 26587644,
+              "branch_misses_median": 201027,
+              "ipc": 1.3742
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -n 'pub fn' compiler",
+            "median_ms": 17.509,
+            "mad_ms": 4.193,
+            "mean_ms": 22.84,
+            "min_ms": 13.188,
+            "max_ms": 59.12,
+            "peak_rss_mib": 8.64,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1529447,
+              "stdout_blake3": "0c6a2ebbd7c57dd360095c26092b864dd6c73f42438994fa76aebd23f9c1e7e5",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 93819910,
+              "cycles_median": 60429013,
+              "branch_misses_median": 431578,
+              "ipc": 1.5526
+            },
+            "speedup": {
+              "verdict": "Inconclusive",
+              "ratio": 0.9111846702944143,
+              "ci_lo": 0.793613365831817,
+              "ci_hi": 1.0228906217519678,
+              "reason": "Noisy"
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Default multi-threaded on 8 cores; bgrep vs rg."
+      },
+      {
+        "id": "compiler_lineage_mt",
+        "target": "compiler",
+        "pattern": "Lineage",
+        "threads": "mt",
+        "pin_core": null,
+        "output_mode": "null",
+        "verify_sort": true,
+        "category": "primary_mt",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -n Lineage compiler",
+            "median_ms": 17.354,
+            "mad_ms": 2.648,
+            "mean_ms": 19.807,
+            "min_ms": 12.396,
+            "max_ms": 33.832,
+            "peak_rss_mib": 9.01,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 133009,
+              "stdout_blake3": "536f4b4b563cc0eef18dd8ffd95cbd4d6898e5fbe652fb9d4ac24ee73cc172fc",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 28770260,
+              "cycles_median": 20565876,
+              "branch_misses_median": 112871,
+              "ipc": 1.3989
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -n Lineage compiler",
+            "median_ms": 19.951,
+            "mad_ms": 2.213,
+            "mean_ms": 19.59,
+            "min_ms": 12.386,
+            "max_ms": 24.909,
+            "peak_rss_mib": 8.32,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 133009,
+              "stdout_blake3": "536f4b4b563cc0eef18dd8ffd95cbd4d6898e5fbe652fb9d4ac24ee73cc172fc",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 75989204,
+              "cycles_median": 48958552,
+              "branch_misses_median": 271818,
+              "ipc": 1.5521
+            },
+            "speedup": {
+              "verdict": "Inconclusive",
+              "ratio": 0.9121996026044497,
+              "ci_lo": 0.7806124183775617,
+              "ci_hi": 1.2154111107304593,
+              "reason": "Noisy"
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Default multi-threaded on 8 cores; bgrep vs rg."
+      },
+      {
+        "id": "compiler_rare_mt",
+        "target": "compiler",
+        "pattern": "VM_MAX_BYTES",
+        "threads": "mt",
+        "pin_core": null,
+        "output_mode": "null",
+        "verify_sort": true,
+        "category": "primary_mt",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -n VM_MAX_BYTES compiler",
+            "median_ms": 27.929,
+            "mad_ms": 11.823,
+            "mean_ms": 28.542,
+            "min_ms": 12.012,
+            "max_ms": 52.562,
+            "peak_rss_mib": 8.7,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 1475,
+              "stdout_blake3": "0400e7be565670d3b3151723d7952ed9ae26631965bdec07933a40578dfef61d",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 21978884,
+              "cycles_median": 19951372,
+              "branch_misses_median": 110714,
+              "ipc": 1.1016
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -n VM_MAX_BYTES compiler",
+            "median_ms": 25.447,
+            "mad_ms": 8.983,
+            "mean_ms": 27.672,
+            "min_ms": 14.048,
+            "max_ms": 58.873,
+            "peak_rss_mib": 8.22,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1475,
+              "stdout_blake3": "0400e7be565670d3b3151723d7952ed9ae26631965bdec07933a40578dfef61d",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 73941528,
+              "cycles_median": 50005888,
+              "branch_misses_median": 250256,
+              "ipc": 1.4787
+            },
+            "speedup": {
+              "verdict": "Inconclusive",
+              "ratio": 0.8085111504416459,
+              "ci_lo": 0.6998530050979408,
+              "ci_hi": 1.7020881844254412,
+              "reason": "Bimodal"
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Default multi-threaded on 8 cores; bgrep vs rg. First attempt exited 2 after round 8 because 8-thread burst raised 1m load to 0.96 (> 0.50); re-run after load <= 0.30 succeeded cleanly (bimodal/noisy)."
+      },
+      {
+        "id": "compiler_pub_fn_1t_pipe",
+        "target": "compiler",
+        "pattern": "pub fn",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "pipe",
+        "verify_sort": true,
+        "category": "primary_1t",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -n 'pub fn' compiler",
+            "median_ms": 43.335,
+            "mad_ms": 1.625,
+            "mean_ms": 45.523,
+            "min_ms": 39.213,
+            "max_ms": 57.402,
+            "peak_rss_mib": 5.55,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 1529447,
+              "stdout_blake3": "0c6a2ebbd7c57dd360095c26092b864dd6c73f42438994fa76aebd23f9c1e7e5",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 34692207,
+              "cycles_median": 22786964,
+              "branch_misses_median": 177874,
+              "ipc": 1.5225
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -n 'pub fn' compiler",
+            "median_ms": 90.508,
+            "mad_ms": 2.264,
+            "mean_ms": 90.292,
+            "min_ms": 81.627,
+            "max_ms": 100.923,
+            "peak_rss_mib": 6.63,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1529447,
+              "stdout_blake3": "0c6a2ebbd7c57dd360095c26092b864dd6c73f42438994fa76aebd23f9c1e7e5",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 91970733,
+              "cycles_median": 59149903,
+              "branch_misses_median": 409344,
+              "ipc": 1.5549
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.4907142796769984,
+              "ci_lo": 0.4686668607080226,
+              "ci_hi": 0.5158482730103953,
+              "reason": null
+            },
+            "disqualified": false
+          },
+          {
+            "name": "grep",
+            "command": "grep -rn 'pub fn' compiler",
+            "median_ms": 131.824,
+            "mad_ms": 4.497,
+            "mean_ms": 131.26,
+            "min_ms": 116.779,
+            "max_ms": 137.221,
+            "peak_rss_mib": 2.15,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1529447,
+              "stdout_blake3": "0c6a2ebbd7c57dd360095c26092b864dd6c73f42438994fa76aebd23f9c1e7e5",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 187064059,
+              "cycles_median": 208073978,
+              "branch_misses_median": 2687555,
+              "ipc": 0.899
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.33411075553430014,
+              "ci_lo": 0.3200408486681251,
+              "ci_hi": 0.3652667729387543,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "1T pinned to core 2 with drained stdout pipe (defeats GNU grep /dev/null short-circuit)."
+      },
+      {
+        "id": "compiler_lineage_1t_pipe",
+        "target": "compiler",
+        "pattern": "Lineage",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "pipe",
+        "verify_sort": true,
+        "category": "primary_1t",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -n Lineage compiler",
+            "median_ms": 35.384,
+            "mad_ms": 1.117,
+            "mean_ms": 35.417,
+            "min_ms": 33.268,
+            "max_ms": 38.361,
+            "peak_rss_mib": 5.39,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 133009,
+              "stdout_blake3": "536f4b4b563cc0eef18dd8ffd95cbd4d6898e5fbe652fb9d4ac24ee73cc172fc",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 26719430,
+              "cycles_median": 16584772,
+              "branch_misses_median": 98838,
+              "ipc": 1.6111
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -n Lineage compiler",
+            "median_ms": 50.606,
+            "mad_ms": 2.556,
+            "mean_ms": 50.8,
+            "min_ms": 46.078,
+            "max_ms": 56.217,
+            "peak_rss_mib": 6.3,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 133009,
+              "stdout_blake3": "536f4b4b563cc0eef18dd8ffd95cbd4d6898e5fbe652fb9d4ac24ee73cc172fc",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 72903401,
+              "cycles_median": 41802609,
+              "branch_misses_median": 206506,
+              "ipc": 1.744
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.7028808798721722,
+              "ci_lo": 0.6855641023918275,
+              "ci_hi": 0.7174088240640949,
+              "reason": null
+            },
+            "disqualified": false
+          },
+          {
+            "name": "grep",
+            "command": "grep -rn Lineage compiler",
+            "median_ms": 96.354,
+            "mad_ms": 1.924,
+            "mean_ms": 96.605,
+            "min_ms": 92.016,
+            "max_ms": 105.252,
+            "peak_rss_mib": 2.21,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 133009,
+              "stdout_blake3": "536f4b4b563cc0eef18dd8ffd95cbd4d6898e5fbe652fb9d4ac24ee73cc172fc",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 163151474,
+              "cycles_median": 207099464,
+              "branch_misses_median": 2616213,
+              "ipc": 0.7878
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.3711474849385572,
+              "ci_lo": 0.3471239460376566,
+              "ci_hi": 0.38166352658633906,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "1T pinned to core 2 with drained stdout pipe (defeats GNU grep /dev/null short-circuit)."
+      },
+      {
+        "id": "compiler_rare_1t_pipe",
+        "target": "compiler",
+        "pattern": "VM_MAX_BYTES",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "pipe",
+        "verify_sort": true,
+        "category": "primary_1t",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -n VM_MAX_BYTES compiler",
+            "median_ms": 30.35,
+            "mad_ms": 0.658,
+            "mean_ms": 31.302,
+            "min_ms": 29.198,
+            "max_ms": 35.176,
+            "peak_rss_mib": 5.34,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 1475,
+              "stdout_blake3": "0400e7be565670d3b3151723d7952ed9ae26631965bdec07933a40578dfef61d",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 20015714,
+              "cycles_median": 12739233,
+              "branch_misses_median": 96449,
+              "ipc": 1.5712
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -n VM_MAX_BYTES compiler",
+            "median_ms": 41.854,
+            "mad_ms": 1.416,
+            "mean_ms": 42.917,
+            "min_ms": 39.738,
+            "max_ms": 48.64,
+            "peak_rss_mib": 6.58,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1475,
+              "stdout_blake3": "0400e7be565670d3b3151723d7952ed9ae26631965bdec07933a40578dfef61d",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 70798781,
+              "cycles_median": 34134341,
+              "branch_misses_median": 202093,
+              "ipc": 2.0741
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.7295060741670975,
+              "ci_lo": 0.7118246075547836,
+              "ci_hi": 0.7412120158620059,
+              "reason": null
+            },
+            "disqualified": false
+          },
+          {
+            "name": "grep",
+            "command": "grep -rn VM_MAX_BYTES compiler",
+            "median_ms": 55.583,
+            "mad_ms": 2.374,
+            "mean_ms": 55.836,
+            "min_ms": 51.516,
+            "max_ms": 59.965,
+            "peak_rss_mib": 2.21,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1475,
+              "stdout_blake3": "0400e7be565670d3b3151723d7952ed9ae26631965bdec07933a40578dfef61d",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 84443509,
+              "cycles_median": 88331800,
+              "branch_misses_median": 1467252,
+              "ipc": 0.956
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.5642610602982432,
+              "ci_lo": 0.5270005768144113,
+              "ci_hi": 0.586981848626257,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "1T pinned to core 2 with drained stdout pipe (defeats GNU grep /dev/null short-circuit)."
+      },
+      {
+        "id": "corpus_tree_count_mt_nosort",
+        "target": "tree10k",
+        "pattern": "NEEDLE_A",
+        "threads": "mt",
+        "pin_core": null,
+        "output_mode": "null",
+        "verify_sort": true,
+        "category": "primary_mt",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -c NEEDLE_A <corpus>/tree",
+            "median_ms": 13.781,
+            "mad_ms": 0.995,
+            "mean_ms": 15.23,
+            "min_ms": 12.279,
+            "max_ms": 23.099,
+            "peak_rss_mib": 6.77,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 13414,
+              "stdout_blake3": "bd11648b535cbcb803a77f6122c324006ae98b4001ab536c00a5d3dcf58ec11c",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 34552386,
+              "cycles_median": 28497811,
+              "branch_misses_median": 243948,
+              "ipc": 1.2125
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -c NEEDLE_A <corpus>/tree",
+            "median_ms": 22.576,
+            "mad_ms": 1.432,
+            "mean_ms": 24.066,
+            "min_ms": 17.684,
+            "max_ms": 33.34,
+            "peak_rss_mib": 8.28,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 13414,
+              "stdout_blake3": "bd11648b535cbcb803a77f6122c324006ae98b4001ab536c00a5d3dcf58ec11c",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 75315842,
+              "cycles_median": 69462769,
+              "branch_misses_median": 474717,
+              "ipc": 1.0843
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.6140729982151136,
+              "ci_lo": 0.5724787479543819,
+              "ci_hi": 0.7102743086215413,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Fair MT-vs-MT without --sort path (rg keeps multi-threading)."
+      },
+      {
+        "id": "corpus_tree_count_sorted_mt",
+        "target": "tree10k",
+        "pattern": "NEEDLE_A",
+        "threads": "mt",
+        "pin_core": null,
+        "output_mode": "null",
+        "verify_sort": false,
+        "category": "asymmetric_mt",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -c --sort path NEEDLE_A <corpus>/tree",
+            "median_ms": 14.711,
+            "mad_ms": 1.45,
+            "mean_ms": 15.324,
+            "min_ms": 12.47,
+            "max_ms": 19.681,
+            "peak_rss_mib": 7.76,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 13414,
+              "stdout_blake3": "bd11648b535cbcb803a77f6122c324006ae98b4001ab536c00a5d3dcf58ec11c",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 38005968,
+              "cycles_median": 34633956,
+              "branch_misses_median": 313566,
+              "ipc": 1.0974
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -c --sort path NEEDLE_A <corpus>/tree",
+            "median_ms": 82.357,
+            "mad_ms": 4.597,
+            "mean_ms": 81.522,
+            "min_ms": 73.009,
+            "max_ms": 89.145,
+            "peak_rss_mib": 6.47,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 13414,
+              "stdout_blake3": "bd11648b535cbcb803a77f6122c324006ae98b4001ab536c00a5d3dcf58ec11c",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 115936688,
+              "cycles_median": 67384332,
+              "branch_misses_median": 460059,
+              "ipc": 1.7205
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.18407504660957807,
+              "ci_lo": 0.16725037277192722,
+              "ci_hi": 0.20966410405827202,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Canonical `bgrep -c --sort path` vs `rg -c --sort path` unpinned on 8 cores; rg drops to 1T under --sort path while bgrep stays parallel."
+      },
+      {
+        "id": "corpus_tree_count_1t",
+        "target": "tree10k",
+        "pattern": "NEEDLE_A",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "null",
+        "verify_sort": true,
+        "category": "primary_1t",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -c NEEDLE_A <corpus>/tree",
+            "median_ms": 62.793,
+            "mad_ms": 2.721,
+            "mean_ms": 68.502,
+            "min_ms": 56.473,
+            "max_ms": 99.371,
+            "peak_rss_mib": 5.03,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 13414,
+              "stdout_blake3": "bd11648b535cbcb803a77f6122c324006ae98b4001ab536c00a5d3dcf58ec11c",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 28387981,
+              "cycles_median": 27596503,
+              "branch_misses_median": 201029,
+              "ipc": 1.0287
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -c NEEDLE_A <corpus>/tree",
+            "median_ms": 92.362,
+            "mad_ms": 2.356,
+            "mean_ms": 94.117,
+            "min_ms": 81.584,
+            "max_ms": 129.664,
+            "peak_rss_mib": 6.43,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 13414,
+              "stdout_blake3": "bd11648b535cbcb803a77f6122c324006ae98b4001ab536c00a5d3dcf58ec11c",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 67390463,
+              "cycles_median": 61605382,
+              "branch_misses_median": 360983,
+              "ipc": 1.0939
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.6859240481317161,
+              "ci_lo": 0.6487996749322849,
+              "ci_hi": 0.7276860731310286,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "1T-vs-1T pinned to core 2 (-j1, no --sort path)."
+      },
+      {
+        "id": "corpus_log_count_mt",
+        "target": "log50m",
+        "pattern": "ERROR",
+        "threads": "mt",
+        "pin_core": null,
+        "output_mode": "null",
+        "verify_sort": false,
+        "category": "asymmetric_mt",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -c ERROR <corpus>/log50m.txt",
+            "median_ms": 13.787,
+            "mad_ms": 1.14,
+            "mean_ms": 15.1,
+            "min_ms": 8.607,
+            "max_ms": 32.17,
+            "peak_rss_mib": 6.15,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 6,
+              "stdout_blake3": "8efe06013af4f8cdcb1f86dded2a5bae2dc3fd549fee39d7e93c79564655e86d",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 14836066,
+              "cycles_median": 9171067,
+              "branch_misses_median": 62816,
+              "ipc": 1.6177
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -c ERROR <corpus>/log50m.txt",
+            "median_ms": 19.08,
+            "mad_ms": 2.2,
+            "mean_ms": 27.317,
+            "min_ms": 16.515,
+            "max_ms": 61.286,
+            "peak_rss_mib": 54.15,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 6,
+              "stdout_blake3": "8efe06013af4f8cdcb1f86dded2a5bae2dc3fd549fee39d7e93c79564655e86d",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 37311740,
+              "cycles_median": 22506209,
+              "branch_misses_median": 66246,
+              "ipc": 1.6578
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.6162087459061846,
+              "ci_lo": 0.3558907659497777,
+              "ci_hi": 0.8815940494862473,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Unpinned default flags on single 49 MiB file; bgrep stripes up to 4 pread workers while rg runs 1T."
+      },
+      {
+        "id": "corpus_log_count_1t_pipe",
+        "target": "log50m",
+        "pattern": "ERROR",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "pipe",
+        "verify_sort": false,
+        "category": "primary_1t",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -c ERROR <corpus>/log50m.txt",
+            "median_ms": 16.244,
+            "mad_ms": 1.432,
+            "mean_ms": 16.325,
+            "min_ms": 14.488,
+            "max_ms": 19.834,
+            "peak_rss_mib": 52.6,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 6,
+              "stdout_blake3": "8efe06013af4f8cdcb1f86dded2a5bae2dc3fd549fee39d7e93c79564655e86d",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 14202639,
+              "cycles_median": 19489409,
+              "branch_misses_median": 48220,
+              "ipc": 0.7287
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -c ERROR <corpus>/log50m.txt",
+            "median_ms": 20.778,
+            "mad_ms": 2.101,
+            "mean_ms": 23.825,
+            "min_ms": 17.836,
+            "max_ms": 52.22,
+            "peak_rss_mib": 54.17,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 6,
+              "stdout_blake3": "8efe06013af4f8cdcb1f86dded2a5bae2dc3fd549fee39d7e93c79564655e86d",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 37312277,
+              "cycles_median": 26142647,
+              "branch_misses_median": 64186,
+              "ipc": 1.4273
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.8251574231404748,
+              "ci_lo": 0.6975127852528465,
+              "ci_hi": 0.844652227886846,
+              "reason": null
+            },
+            "disqualified": false
+          },
+          {
+            "name": "grep",
+            "command": "grep -c ERROR <corpus>/log50m.txt",
+            "median_ms": 20.671,
+            "mad_ms": 0.616,
+            "mean_ms": 21.489,
+            "min_ms": 19.575,
+            "max_ms": 30.117,
+            "peak_rss_mib": 2.13,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 6,
+              "stdout_blake3": "8efe06013af4f8cdcb1f86dded2a5bae2dc3fd549fee39d7e93c79564655e86d",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 26918559,
+              "cycles_median": 20295212,
+              "branch_misses_median": 180805,
+              "ipc": 1.3264
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.7740744864381423,
+              "ci_lo": 0.7291985096776982,
+              "ci_hi": 0.8540404869034808,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "1T pinned to core 2 with drained stdout pipe (defeats GNU grep /dev/null short-circuit)."
+      },
+      {
+        "id": "compiler_pub_fn_1t",
+        "target": "compiler",
+        "pattern": "pub fn",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "null",
+        "verify_sort": true,
+        "category": "diagnostic_null_stdout",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -n 'pub fn' compiler",
+            "median_ms": 36.085,
+            "mad_ms": 0.661,
+            "mean_ms": 35.831,
+            "min_ms": 29.47,
+            "max_ms": 43.444,
+            "peak_rss_mib": 5.43,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 1529447,
+              "stdout_blake3": "0c6a2ebbd7c57dd360095c26092b864dd6c73f42438994fa76aebd23f9c1e7e5",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 34688893,
+              "cycles_median": 21184100,
+              "branch_misses_median": 166954,
+              "ipc": 1.6375
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -n 'pub fn' compiler",
+            "median_ms": 52.665,
+            "mad_ms": 2.281,
+            "mean_ms": 53.168,
+            "min_ms": 50.04,
+            "max_ms": 58.462,
+            "peak_rss_mib": 6.56,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1529447,
+              "stdout_blake3": "0c6a2ebbd7c57dd360095c26092b864dd6c73f42438994fa76aebd23f9c1e7e5",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 91920642,
+              "cycles_median": 50938316,
+              "branch_misses_median": 375559,
+              "ipc": 1.8045
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.6754290999114814,
+              "ci_lo": 0.6252410176476623,
+              "ci_hi": 0.703571927883116,
+              "reason": null
+            },
+            "disqualified": false
+          },
+          {
+            "name": "grep",
+            "command": "grep -rn 'pub fn' compiler",
+            "median_ms": 57.939,
+            "mad_ms": 2.315,
+            "mean_ms": 57.503,
+            "min_ms": 53.291,
+            "max_ms": 64.043,
+            "peak_rss_mib": 2.2,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1529447,
+              "stdout_blake3": "0c6a2ebbd7c57dd360095c26092b864dd6c73f42438994fa76aebd23f9c1e7e5",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 87133237,
+              "cycles_median": 98158918,
+              "branch_misses_median": 1255298,
+              "ipc": 0.8877
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.613941077569329,
+              "ci_lo": 0.5926458062923585,
+              "ci_hi": 0.6461183295012924,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Diagnostic --output null run; bgrep/rg instruction counts match --output pipe, but GNU grep skips output formatting (87.1M vs 187.1M insns). Do not cite grep timing from this row."
+      },
+      {
+        "id": "compiler_lineage_1t",
+        "target": "compiler",
+        "pattern": "Lineage",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "null",
+        "verify_sort": true,
+        "category": "diagnostic_null_stdout",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -n Lineage compiler",
+            "median_ms": 34.334,
+            "mad_ms": 0.921,
+            "mean_ms": 33.645,
+            "min_ms": 28.452,
+            "max_ms": 36.089,
+            "peak_rss_mib": 5.5,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 133009,
+              "stdout_blake3": "536f4b4b563cc0eef18dd8ffd95cbd4d6898e5fbe652fb9d4ac24ee73cc172fc",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 26718890,
+              "cycles_median": 16459926,
+              "branch_misses_median": 95164,
+              "ipc": 1.6233
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -n Lineage compiler",
+            "median_ms": 46.068,
+            "mad_ms": 2.403,
+            "mean_ms": 50.074,
+            "min_ms": 41.54,
+            "max_ms": 89.385,
+            "peak_rss_mib": 6.55,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 133009,
+              "stdout_blake3": "536f4b4b563cc0eef18dd8ffd95cbd4d6898e5fbe652fb9d4ac24ee73cc172fc",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 72892374,
+              "cycles_median": 39348042,
+              "branch_misses_median": 205900,
+              "ipc": 1.8525
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.7233470150219017,
+              "ci_lo": 0.6588134612902001,
+              "ci_hi": 0.773268981714125,
+              "reason": null
+            },
+            "disqualified": false
+          },
+          {
+            "name": "grep",
+            "command": "grep -rn Lineage compiler",
+            "median_ms": 81.787,
+            "mad_ms": 2.19,
+            "mean_ms": 82.378,
+            "min_ms": 73.721,
+            "max_ms": 94.669,
+            "peak_rss_mib": 2.18,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 133009,
+              "stdout_blake3": "536f4b4b563cc0eef18dd8ffd95cbd4d6898e5fbe652fb9d4ac24ee73cc172fc",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 142643777,
+              "cycles_median": 179480184,
+              "branch_misses_median": 2256426,
+              "ipc": 0.7948
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.4164013384898398,
+              "ci_lo": 0.38747180645074075,
+              "ci_hi": 0.42494320437151495,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Diagnostic --output null run; GNU grep instruction count drops (142.6M vs 163.2M insns). Do not cite grep timing from this row."
+      },
+      {
+        "id": "compiler_rare_1t",
+        "target": "compiler",
+        "pattern": "VM_MAX_BYTES",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "null",
+        "verify_sort": true,
+        "category": "diagnostic_null_stdout",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -n VM_MAX_BYTES compiler",
+            "median_ms": 34.288,
+            "mad_ms": 0.572,
+            "mean_ms": 34.532,
+            "min_ms": 33.123,
+            "max_ms": 38.476,
+            "peak_rss_mib": 5.33,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 1475,
+              "stdout_blake3": "0400e7be565670d3b3151723d7952ed9ae26631965bdec07933a40578dfef61d",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 20015311,
+              "cycles_median": 14945342,
+              "branch_misses_median": 87640,
+              "ipc": 1.3392
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -n VM_MAX_BYTES compiler",
+            "median_ms": 46.534,
+            "mad_ms": 0.836,
+            "mean_ms": 54.353,
+            "min_ms": 45.453,
+            "max_ms": 101.192,
+            "peak_rss_mib": 6.55,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1475,
+              "stdout_blake3": "0400e7be565670d3b3151723d7952ed9ae26631965bdec07933a40578dfef61d",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 70751989,
+              "cycles_median": 40326890,
+              "branch_misses_median": 168564,
+              "ipc": 1.7545
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.7334938931147781,
+              "ci_lo": 0.6015813595448021,
+              "ci_hi": 0.7565805366471674,
+              "reason": null
+            },
+            "disqualified": false
+          },
+          {
+            "name": "grep",
+            "command": "grep -rn VM_MAX_BYTES compiler",
+            "median_ms": 59.193,
+            "mad_ms": 0.97,
+            "mean_ms": 61.396,
+            "min_ms": 58.108,
+            "max_ms": 73.155,
+            "peak_rss_mib": 2.2,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 1475,
+              "stdout_blake3": "0400e7be565670d3b3151723d7952ed9ae26631965bdec07933a40578dfef61d",
+              "sorted": true
+            },
+            "hw": {
+              "instructions_median": 83949527,
+              "cycles_median": 92788399,
+              "branch_misses_median": 1439000,
+              "ipc": 0.9047
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.5769534695838703,
+              "ci_lo": 0.5254765766804538,
+              "ci_hi": 0.5926516189228765,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Diagnostic --output null run; only 12 lines (1,475 B) matched."
+      },
+      {
+        "id": "corpus_log_count_1t",
+        "target": "log50m",
+        "pattern": "ERROR",
+        "threads": "1t",
+        "pin_core": "2",
+        "output_mode": "null",
+        "verify_sort": false,
+        "category": "diagnostic_null_stdout",
+        "parity_ok": true,
+        "parity_checked": true,
+        "runs": 10,
+        "warmup": 3,
+        "order": "abba",
+        "max_load": 0.5,
+        "candidates": [
+          {
+            "name": "bgrep",
+            "command": "<bench-bin>/bgrep -j1 -c ERROR <corpus>/log50m.txt",
+            "median_ms": 15.049,
+            "mad_ms": 0.608,
+            "mean_ms": 14.893,
+            "min_ms": 12.962,
+            "max_ms": 16.441,
+            "peak_rss_mib": 52.58,
+            "parity": {
+              "status": "BASELINE",
+              "exit_code": 0,
+              "stdout_bytes": 6,
+              "stdout_blake3": "8efe06013af4f8cdcb1f86dded2a5bae2dc3fd549fee39d7e93c79564655e86d",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 14202217,
+              "cycles_median": 18956867,
+              "branch_misses_median": 48514,
+              "ipc": 0.7492
+            },
+            "speedup": null,
+            "disqualified": false
+          },
+          {
+            "name": "rg",
+            "command": "rg -j1 -c ERROR <corpus>/log50m.txt",
+            "median_ms": 17.459,
+            "mad_ms": 0.322,
+            "mean_ms": 17.922,
+            "min_ms": 17.122,
+            "max_ms": 20.874,
+            "peak_rss_mib": 54.07,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 6,
+              "stdout_blake3": "8efe06013af4f8cdcb1f86dded2a5bae2dc3fd549fee39d7e93c79564655e86d",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 37310457,
+              "cycles_median": 25510693,
+              "branch_misses_median": 64089,
+              "ipc": 1.4625
+            },
+            "speedup": {
+              "verdict": "Slower",
+              "ratio": 0.849593135388564,
+              "ci_lo": 0.757042267916362,
+              "ci_hi": 0.883005807300516,
+              "reason": null
+            },
+            "disqualified": false
+          },
+          {
+            "name": "grep",
+            "command": "grep -c ERROR <corpus>/log50m.txt",
+            "median_ms": 1.598,
+            "mad_ms": 0.107,
+            "mean_ms": 1.532,
+            "min_ms": 1.248,
+            "max_ms": 1.795,
+            "peak_rss_mib": 2.13,
+            "parity": {
+              "status": "PASS",
+              "exit_code": 0,
+              "stdout_bytes": 6,
+              "stdout_blake3": "8efe06013af4f8cdcb1f86dded2a5bae2dc3fd549fee39d7e93c79564655e86d",
+              "sorted": false
+            },
+            "hw": {
+              "instructions_median": 401593,
+              "cycles_median": 896733,
+              "branch_misses_median": 5264,
+              "ipc": 0.4478
+            },
+            "speedup": {
+              "verdict": "Faster",
+              "ratio": 9.393478388806006,
+              "ci_lo": 9.11527345440583,
+              "ci_hi": 11.082892508550788,
+              "reason": null
+            },
+            "disqualified": false
+          }
+        ],
+        "note": "Diagnostic --output null run; GNU grep 3.11 short-circuits `-c` when stdout is /dev/null and exits after the first match (401,593 insns vs 26,918,559 insns with --output pipe). Invalid for timing comparison; use corpus_log_count_1t_pipe."
+      }
+    ]
+  },
+  "caveats": [
+    "Canonical cli-suite wrapper defaults to PIN_CPU=2 (taskset -c 2), which pins both Blood and rival processes to a single core even on tools whose default flags spawn worker threads (bgrep).",
+    "speedup.ratio follows bbench convention: median(baseline / candidate) = median(blood / rival). Values < 1.0 mean the rival is slower (Blood is faster by roughly 1 / ratio).",
+    "bdiff/unified50k is sub-5 ms (3.737 ms vs 10.309 ms); process spawn/wait4 overhead contributes to wall time. Both tools exit 1 (verified).",
+    "bfd was skipped from timing because neither fd nor fdfind is installed; its binary still compiled cleanly (2,283,184 B stripped, 0 %zmm).",
+    "bwc failed to build on v0.0.16 because const WIDTH_DATA: [u8; 20544] = build_width_data() exceeds the hardcoded 64 MiB BIR VM byte cap (67108864).",
+    "Optional rivals jaq and b3sum are not installed, so bjq/ndjson_levels_jaq and bhash/blake3_log50m did not run.",
+    "jq 1.7's 30,872 B executable is a thin dynamically linked driver; libjq.so.1 (325,800 B) and libonig.so.5 (614,208 B) are loaded at runtime.",
+    "In supplemental_bgrep, GNU grep 3.11 short-circuits when stdout is /dev/null (401,593 insns vs 26,918,559 insns on log50m -c; 87.1M vs 187.1M on compiler pub fn). Use the --output pipe rows (*_pipe) for any comparison involving grep.",
+    "All three bdu workloads were Inconclusive (two OverlappingCi, one Bimodal) near parity with GNU du 9.4."
+  ]
+}

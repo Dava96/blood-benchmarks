@@ -1,0 +1,675 @@
+/// Sans-I/O WireGuard `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s` handshake and
+/// transport session state machine.
+namespace wireguard
+
+@derive(Copy, Eq, Show)
+pub enum TimerAction {
+    Nothing
+    SendInitiation
+    SendKeepalive
+    HandshakeExpired
+}
+
+pub struct PeerConfig {
+    pub local_static_priv: [u8; 32]
+    pub local_static_pub: [u8; 32]
+    pub remote_static_pub: [u8; 32]
+    pub preshared_key: [u8; 32]
+    pub static_shared: [u8; 32]
+}
+
+pub fn PeerConfig.new(
+    local_static_priv: [u8; 32],
+    remote_static_pub: [u8; 32],
+    preshared_key: [u8; 32],
+) -> PeerConfig fails { WgError } {
+    let local_static_pub: [u8; 32] = std.crypto.x25519_public(local_static_priv)
+    let static_shared: [u8; 32] = try {
+        std.crypto.x25519_shared(local_static_priv, remote_static_pub)?
+    } catch {
+        std.crypto.X25519Error.LowOrderPoint => fail .LowOrderKey
+    }
+    PeerConfig {
+        local_static_priv,
+        local_static_pub,
+        remote_static_pub,
+        preshared_key,
+        static_shared,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum HandshakePhase {
+    Empty
+    InitiationCreated
+    InitiationConsumed
+}
+
+/// Non-`Copy` handshake state kept as a flat struct so `wipe_handshake` can
+/// `std.mem.volatile_zero` `chaining_key`, `hash`, and `local_ephemeral_priv`
+/// directly in place without leaving residual enum payload bytes behind.
+pub struct HandshakeState {
+    pub phase: HandshakePhase
+    pub chaining_key: [u8; 32]
+    pub hash: [u8; 32]
+    pub local_ephemeral_priv: [u8; 32]
+    pub remote_ephemeral_pub: [u8; 32]
+    pub local_index: u32
+    pub remote_index: u32
+}
+
+pub fn HandshakeState.empty() -> HandshakeState {
+    HandshakeState {
+        phase: .Empty,
+        chaining_key: [0u8; 32],
+        hash: [0u8; 32],
+        local_ephemeral_priv: [0u8; 32],
+        remote_ephemeral_pub: [0u8; 32],
+        local_index: 0,
+        remote_index: 0,
+    }
+}
+
+fn wipe_handshake(mut hs: HandshakeState) {
+    std.mem.volatile_zero(mut hs.chaining_key)
+    std.mem.volatile_zero(mut hs.hash)
+    std.mem.volatile_zero(mut hs.local_ephemeral_priv)
+    std.mem.volatile_zero(mut hs.remote_ephemeral_pub)
+    hs.local_index = 0
+    hs.remote_index = 0
+    hs.phase = .Empty
+}
+
+pub struct Session {
+    pub active: bool
+    pub is_initiator: bool
+    pub local_index: u32
+    pub remote_index: u32
+    pub send_key: [u8; 32]
+    pub recv_key: [u8; 32]
+    pub send_nonce: u64
+    pub replay: ReplayFilter
+    pub created_ns: u64
+    pub last_sent_ns: u64
+    pub last_recv_ns: u64
+}
+
+pub fn Session.empty() -> Session {
+    Session {
+        active: false,
+        is_initiator: false,
+        local_index: 0,
+        remote_index: 0,
+        send_key: [0u8; 32],
+        recv_key: [0u8; 32],
+        send_nonce: 0,
+        replay: ReplayFilter.new(),
+        created_ns: 0,
+        last_sent_ns: 0,
+        last_recv_ns: 0,
+    }
+}
+
+pub fn Session.wipe(mut s: Session) {
+    s.active = false
+    s.is_initiator = false
+    s.local_index = 0
+    s.remote_index = 0
+    std.mem.volatile_zero(mut s.send_key)
+    std.mem.volatile_zero(mut s.recv_key)
+    s.send_nonce = 0
+    s.replay.reset()
+    s.created_ns = 0
+    s.last_sent_ns = 0
+    s.last_recv_ns = 0
+}
+
+pub struct Tunnel {
+    pub config: PeerConfig
+    pub handshake: HandshakeState
+    pub current: Session
+    pub previous: Session
+    pub next_unconfirmed: Session
+    pub last_initiation_ts: [u8; 12]
+    pub has_initiation_ts: bool
+    pub handshake_in_flight: bool
+    pub handshake_started_ns: u64
+    pub last_handshake_sent_ns: u64
+    pub keepalive_pending: bool
+    pub last_data_sent_ns: u64
+    pub last_data_recv_ns: u64
+    pub local_mac1_key: [u8; 32]
+    pub remote_mac1_key: [u8; 32]
+}
+
+pub fn initial_chaining_key() -> [u8; 32] {
+    blake2s_256(CONSTRUCTION)
+}
+
+pub fn initial_hash(ck: [u8; 32]) -> [u8; 32] {
+    blake2s_256_pair(ck, IDENTIFIER)
+}
+
+pub fn Tunnel.new(move config: PeerConfig) -> Tunnel {
+    let local_mac1_key: [u8; 32] = blake2s_256_pair(LABEL_MAC1, config.local_static_pub)
+    let remote_mac1_key: [u8; 32] = blake2s_256_pair(LABEL_MAC1, config.remote_static_pub)
+    Tunnel {
+        config,
+        handshake: HandshakeState.empty(),
+        current: Session.empty(),
+        previous: Session.empty(),
+        next_unconfirmed: Session.empty(),
+        last_initiation_ts: [0u8; 12],
+        has_initiation_ts: false,
+        handshake_in_flight: false,
+        handshake_started_ns: 0,
+        last_handshake_sent_ns: 0,
+        keepalive_pending: false,
+        last_data_sent_ns: 0,
+        last_data_recv_ns: 0,
+        local_mac1_key,
+        remote_mac1_key,
+    }
+}
+
+pub fn Tunnel.wipe(mut t: Tunnel) {
+    wipe_handshake(mut t.handshake)
+    t.current.wipe()
+    t.previous.wipe()
+    t.next_unconfirmed.wipe()
+    std.mem.volatile_zero(mut t.config.local_static_priv)
+    std.mem.volatile_zero(mut t.config.preshared_key)
+    std.mem.volatile_zero(mut t.config.static_shared)
+}
+
+fn dh(priv_key: [u8; 32], pub_key: [u8; 32]) -> [u8; 32] fails { WgError } {
+    try {
+        std.crypto.x25519_shared(priv_key, pub_key)?
+    } catch {
+        std.crypto.X25519Error.LowOrderPoint => fail .LowOrderKey
+    }
+}
+
+fn aead_seal_bytes(key: [u8; 32], counter: u64, aad: [u8], plain: [u8], mut out: std.bytes.Bytes) fails { WgError } {
+    try {
+        std.crypto.chacha20_poly1305_seal(key, wg_nonce(counter), aad, plain, mut out)?
+    } catch {
+        std.crypto.AeadSealError.InputTooLong => fail .InputTooLong
+    }
+}
+
+fn aead_open_bytes(key: [u8; 32], counter: u64, aad: [u8], sealed: [u8], mut out: std.bytes.Bytes) fails { WgError } {
+    try {
+        std.crypto.chacha20_poly1305_open(key, wg_nonce(counter), aad, sealed, mut out)?
+    } catch {
+        std.crypto.AeadOpenError.BadTag => {
+            out.zeroize()
+            fail .BadTag
+        }
+        std.crypto.AeadOpenError.InputTooLong => {
+            out.zeroize()
+            fail .InputTooLong
+        }
+    }
+}
+
+/// Formats a 148-byte Type 1 Handshake Initiation into `out` (clears `out` first).
+pub fn Tunnel.format_handshake_initiation(
+    mut t: Tunnel,
+    mut out: std.bytes.Bytes,
+) needs { Clock, Rng } fails { WgError } {
+    let now: u64 = Clock.now_ns()
+    let ts: [u8; 12] = encode_tai64n(Clock.wall_unix_sec(), Clock.wall_unix_ns())
+    defer std.mem.volatile_zero(mut ts)
+    let e_priv: [u8; 32] = Rng.key_32()?
+    defer std.mem.volatile_zero(mut e_priv)
+    let e_pub: [u8; 32] = std.crypto.x25519_public(e_priv)
+    let sender_idx: u32 = Rng.index_u32()?
+
+    let ck: [u8; 32] = initial_chaining_key()
+    defer std.mem.volatile_zero(mut ck)
+    let h: [u8; 32] = blake2s_256_pair(initial_hash(ck), t.config.remote_static_pub)
+    defer std.mem.volatile_zero(mut h)
+
+    // e
+    ck = kdf1(ck, e_pub)
+    h = blake2s_256_pair(h, e_pub)
+
+    // es
+    let es: [u8; 32] = dh(e_priv, t.config.remote_static_pub)?
+    defer std.mem.volatile_zero(mut es)
+    let (ck2, k1) = kdf2(ck, es)
+    defer std.mem.volatile_zero(mut ck2)
+    defer std.mem.volatile_zero(mut k1)
+    ck = ck2
+    let enc_static_buf = std.bytes.Bytes.with_capacity(48)
+    aead_seal_bytes(k1, 0, h, t.config.local_static_pub, mut enc_static_buf)?
+    h = blake2s_256_pair(h, enc_static_buf)
+
+    // ss (precomputed)
+    let (ck3, k2) = kdf2(ck, t.config.static_shared)
+    defer std.mem.volatile_zero(mut ck3)
+    defer std.mem.volatile_zero(mut k2)
+    ck = ck3
+    let enc_ts_buf = std.bytes.Bytes.with_capacity(28)
+    aead_seal_bytes(k2, 0, h, ts, mut enc_ts_buf)?
+    h = blake2s_256_pair(h, enc_ts_buf)
+
+    out.clear()
+    out.push_byte(MSG_HANDSHAKE_INIT)
+    out.push_byte(0)
+    out.push_byte(0)
+    out.push_byte(0)
+    out.push_u32_le(sender_idx)
+    out.push_bytes(e_pub)
+    out.push_bytes(enc_static_buf)
+    out.push_bytes(enc_ts_buf)
+
+    let mac1: [u8; 16] = blake2s_128_mac(t.remote_mac1_key, out.view_range(0, 116))
+    out.push_bytes(mac1)
+    let mac2: [u8; 16] = [0u8; 16]
+    out.push_bytes(mac2)
+
+    wipe_handshake(mut t.handshake)
+    let _ = std.slice.copy_bytes(mut t.handshake.chaining_key, ck)
+    let _ = std.slice.copy_bytes(mut t.handshake.hash, h)
+    let _ = std.slice.copy_bytes(mut t.handshake.local_ephemeral_priv, e_priv)
+    t.handshake.local_index = sender_idx
+    t.handshake.phase = .InitiationCreated
+    if !t.handshake_in_flight {
+        t.handshake_in_flight = true
+        t.handshake_started_ns = now
+    }
+    t.last_handshake_sent_ns = now
+}
+
+/// Validates and consumes a 148-byte Type 1 Handshake Initiation.
+pub fn Tunnel.consume_handshake_initiation(
+    mut t: Tunnel,
+    msg: [u8],
+) fails { WgError } {
+    if msg.len() != HANDSHAKE_INIT_LEN { fail .BadPacket }
+    if msg[0] != MSG_HANDSHAKE_INIT || msg[1] != 0 || msg[2] != 0 || msg[3] != 0 { fail .BadPacket }
+
+    let expected_mac1: [u8; 16] = blake2s_128_mac(t.local_mac1_key, msg[0..116])
+    if !std.crypto.ct_eq(expected_mac1, msg[116..132]) { fail .BadMac }
+
+    let sender_idx: u32 = std.bytes.load_u32_le(msg, 4)
+    let e_pub: [u8; 32] = copy_key(msg[8..40])
+    let enc_static: [u8] = msg[40..88]
+    let enc_ts: [u8] = msg[88..116]
+
+    let ck: [u8; 32] = initial_chaining_key()
+    defer std.mem.volatile_zero(mut ck)
+    let h: [u8; 32] = blake2s_256_pair(initial_hash(ck), t.config.local_static_pub)
+    defer std.mem.volatile_zero(mut h)
+
+    // e
+    ck = kdf1(ck, e_pub)
+    h = blake2s_256_pair(h, e_pub)
+
+    // es
+    let es: [u8; 32] = dh(t.config.local_static_priv, e_pub)?
+    defer std.mem.volatile_zero(mut es)
+    let (ck2, k1) = kdf2(ck, es)
+    defer std.mem.volatile_zero(mut ck2)
+    defer std.mem.volatile_zero(mut k1)
+    ck = ck2
+    let static_buf = std.bytes.Bytes.with_capacity(32)
+    defer static_buf.zeroize()
+    aead_open_bytes(k1, 0, h, enc_static, mut static_buf)?
+    if static_buf.len() != 32 { fail .BadPacket }
+    if !std.crypto.ct_eq(static_buf, t.config.remote_static_pub) { fail .UnknownPeer }
+    h = blake2s_256_pair(h, enc_static)
+
+    // ss
+    let (ck3, k2) = kdf2(ck, t.config.static_shared)
+    defer std.mem.volatile_zero(mut ck3)
+    defer std.mem.volatile_zero(mut k2)
+    ck = ck3
+    let ts_buf = std.bytes.Bytes.with_capacity(12)
+    defer ts_buf.zeroize()
+    aead_open_bytes(k2, 0, h, enc_ts, mut ts_buf)?
+    if ts_buf.len() != 12 { fail .BadPacket }
+    let ts: [u8; 12] = [0u8; 12]
+    defer std.mem.volatile_zero(mut ts)
+    let _ = std.slice.copy_bytes(mut ts, ts_buf)
+    if t.has_initiation_ts && !tai64n_after(ts, t.last_initiation_ts) {
+        fail .ReplayedTimestamp
+    }
+    h = blake2s_256_pair(h, enc_ts)
+
+    t.last_initiation_ts = ts
+    t.has_initiation_ts = true
+    wipe_handshake(mut t.handshake)
+    let _ = std.slice.copy_bytes(mut t.handshake.chaining_key, ck)
+    let _ = std.slice.copy_bytes(mut t.handshake.hash, h)
+    let _ = std.slice.copy_bytes(mut t.handshake.remote_ephemeral_pub, e_pub)
+    t.handshake.remote_index = sender_idx
+    t.handshake.phase = .InitiationConsumed
+}
+
+/// Formats a 92-byte Type 2 Handshake Response and installs an unconfirmed responder session.
+pub fn Tunnel.format_handshake_response(
+    mut t: Tunnel,
+    mut out: std.bytes.Bytes,
+) needs { Clock, Rng } fails { WgError } {
+    if t.handshake.phase != .InitiationConsumed { fail .BadHandshakeState }
+    let ck: [u8; 32] = [0u8; 32]
+    defer std.mem.volatile_zero(mut ck)
+    let h: [u8; 32] = [0u8; 32]
+    defer std.mem.volatile_zero(mut h)
+    let re_pub: [u8; 32] = [0u8; 32]
+    let _ = std.slice.copy_bytes(mut ck, t.handshake.chaining_key)
+    let _ = std.slice.copy_bytes(mut h, t.handshake.hash)
+    let _ = std.slice.copy_bytes(mut re_pub, t.handshake.remote_ephemeral_pub)
+    let remote_idx: u32 = t.handshake.remote_index
+
+    let now: u64 = Clock.now_ns()
+    let e_priv: [u8; 32] = Rng.key_32()?
+    defer std.mem.volatile_zero(mut e_priv)
+    let e_pub: [u8; 32] = std.crypto.x25519_public(e_priv)
+    let sender_idx: u32 = Rng.index_u32()?
+
+    // e
+    ck = kdf1(ck, e_pub)
+    h = blake2s_256_pair(h, e_pub)
+
+    // ee
+    let ee: [u8; 32] = dh(e_priv, re_pub)?
+    defer std.mem.volatile_zero(mut ee)
+    ck = kdf1(ck, ee)
+
+    // se
+    let se: [u8; 32] = dh(e_priv, t.config.remote_static_pub)?
+    defer std.mem.volatile_zero(mut se)
+    ck = kdf1(ck, se)
+
+    // psk2
+    let (ck2, tau, k) = kdf3(ck, t.config.preshared_key)
+    defer std.mem.volatile_zero(mut ck2)
+    defer std.mem.volatile_zero(mut tau)
+    defer std.mem.volatile_zero(mut k)
+    ck = ck2
+    h = blake2s_256_pair(h, tau)
+
+    let enc_nothing = std.bytes.Bytes.with_capacity(16)
+    aead_seal_bytes(k, 0, h, b"", mut enc_nothing)?
+
+    out.clear()
+    out.push_byte(MSG_HANDSHAKE_RESP)
+    out.push_byte(0)
+    out.push_byte(0)
+    out.push_byte(0)
+    out.push_u32_le(sender_idx)
+    out.push_u32_le(remote_idx)
+    out.push_bytes(e_pub)
+    out.push_bytes(enc_nothing)
+
+    let mac1: [u8; 16] = blake2s_128_mac(t.remote_mac1_key, out.view_range(0, 60))
+    out.push_bytes(mac1)
+    let mac2: [u8; 16] = [0u8; 16]
+    out.push_bytes(mac2)
+
+    // Derive transport keys: responder gets (recv, send) = KDF2(ck, "").
+    let (recv_key, send_key) = kdf2(ck, b"")
+    defer std.mem.volatile_zero(mut recv_key)
+    defer std.mem.volatile_zero(mut send_key)
+    wipe_handshake(mut t.handshake)
+    t.next_unconfirmed.wipe()
+    t.next_unconfirmed = Session {
+        active: true,
+        is_initiator: false,
+        local_index: sender_idx,
+        remote_index: remote_idx,
+        send_key,
+        recv_key,
+        send_nonce: 0,
+        replay: ReplayFilter.new(),
+        created_ns: now,
+        last_sent_ns: now,
+        last_recv_ns: now,
+    }
+}
+
+/// Validates a 92-byte Type 2 Handshake Response and promotes the new initiator session.
+pub fn Tunnel.consume_handshake_response(
+    mut t: Tunnel,
+    msg: [u8],
+) needs { Clock } fails { WgError } {
+    if msg.len() != HANDSHAKE_RESP_LEN { fail .BadPacket }
+    if msg[0] != MSG_HANDSHAKE_RESP || msg[1] != 0 || msg[2] != 0 || msg[3] != 0 { fail .BadPacket }
+
+    let expected_mac1: [u8; 16] = blake2s_128_mac(t.local_mac1_key, msg[0..60])
+    if !std.crypto.ct_eq(expected_mac1, msg[60..76]) { fail .BadMac }
+
+    if t.handshake.phase != .InitiationCreated { fail .BadHandshakeState }
+    let local_idx: u32 = t.handshake.local_index
+    let sender_idx: u32 = std.bytes.load_u32_le(msg, 4)
+    let receiver_idx: u32 = std.bytes.load_u32_le(msg, 8)
+    if receiver_idx != local_idx {
+        fail .WrongReceiverIndex
+    }
+    let ck: [u8; 32] = [0u8; 32]
+    defer std.mem.volatile_zero(mut ck)
+    let h: [u8; 32] = [0u8; 32]
+    defer std.mem.volatile_zero(mut h)
+    let e_priv: [u8; 32] = [0u8; 32]
+    defer std.mem.volatile_zero(mut e_priv)
+    let _ = std.slice.copy_bytes(mut ck, t.handshake.chaining_key)
+    let _ = std.slice.copy_bytes(mut h, t.handshake.hash)
+    let _ = std.slice.copy_bytes(mut e_priv, t.handshake.local_ephemeral_priv)
+    let re_pub: [u8; 32] = copy_key(msg[12..44])
+    let enc_nothing: [u8] = msg[44..60]
+
+    // e
+    ck = kdf1(ck, re_pub)
+    h = blake2s_256_pair(h, re_pub)
+
+    // ee
+    let ee: [u8; 32] = dh(e_priv, re_pub)?
+    defer std.mem.volatile_zero(mut ee)
+    ck = kdf1(ck, ee)
+
+    // se
+    let se: [u8; 32] = dh(t.config.local_static_priv, re_pub)?
+    defer std.mem.volatile_zero(mut se)
+    ck = kdf1(ck, se)
+
+    // psk2
+    let (ck2, tau, k) = kdf3(ck, t.config.preshared_key)
+    defer std.mem.volatile_zero(mut ck2)
+    defer std.mem.volatile_zero(mut tau)
+    defer std.mem.volatile_zero(mut k)
+    ck = ck2
+    h = blake2s_256_pair(h, tau)
+
+    let nothing_buf = std.bytes.Bytes.new()
+    defer nothing_buf.zeroize()
+    aead_open_bytes(k, 0, h, enc_nothing, mut nothing_buf)?
+
+    // Initiator gets (send, recv) = KDF2(ck, "").
+    let (send_key, recv_key) = kdf2(ck, b"")
+    defer std.mem.volatile_zero(mut send_key)
+    defer std.mem.volatile_zero(mut recv_key)
+    let now: u64 = Clock.now_ns()
+    wipe_handshake(mut t.handshake)
+    t.handshake_in_flight = false
+    t.previous.wipe()
+    let prev = std.mem.replace<Session>(mut t.current, Session {
+        active: true,
+        is_initiator: true,
+        local_index: local_idx,
+        remote_index: sender_idx,
+        send_key,
+        recv_key,
+        send_nonce: 0,
+        replay: ReplayFilter.new(),
+        created_ns: now,
+        last_sent_ns: now,
+        last_recv_ns: now,
+    })
+    t.previous = prev
+}
+
+/// Encrypts `plain` into a Type 4 transport packet inside `out` (clears `out` first).
+/// Returns `true` when the caller should initiate a rekey.
+pub fn Tunnel.encapsulate_at(
+    mut t: Tunnel,
+    now_ns: u64,
+    plain: [u8],
+    mut out: std.bytes.Bytes,
+) -> bool fails { WgError } {
+    if !t.current.active { fail .NoSession }
+    if now_ns.saturating_sub(t.current.created_ns) >= REJECT_AFTER_TIME_NS { fail .SessionExpired }
+    if t.current.send_nonce >= REJECT_AFTER_MESSAGES { fail .SessionExpired }
+
+    let nonce: u64 = t.current.send_nonce
+    out.clear()
+    out.push_byte(MSG_TRANSPORT)
+    out.push_byte(0)
+    out.push_byte(0)
+    out.push_byte(0)
+    out.push_u32_le(t.current.remote_index)
+    out.push_u64_le(nonce)
+    aead_seal_bytes(t.current.send_key, nonce, b"", plain, mut out)?
+
+    t.current.send_nonce = nonce + 1
+    t.current.last_sent_ns = now_ns
+    t.last_data_sent_ns = now_ns
+    t.keepalive_pending = false
+
+    let by_msgs: bool = t.current.send_nonce >= REKEY_AFTER_MESSAGES
+    let by_time: bool = t.current.is_initiator && now_ns.saturating_sub(t.current.created_ns) >= REKEY_AFTER_TIME_NS
+    by_msgs || by_time
+}
+
+pub fn Tunnel.encapsulate(
+    mut t: Tunnel,
+    plain: [u8],
+    mut out: std.bytes.Bytes,
+) -> bool needs { Clock } fails { WgError } {
+    t.encapsulate_at(Clock.now_ns(), plain, mut out)?
+}
+
+fn open_session(
+    mut s: Session,
+    now_ns: u64,
+    counter: u64,
+    sealed: [u8],
+    mut out: std.bytes.Bytes,
+) -> u64 fails { WgError } {
+    if now_ns.saturating_sub(s.created_ns) >= REJECT_AFTER_TIME_NS { fail .SessionExpired }
+    if !s.replay.check(counter, REJECT_AFTER_MESSAGES) { fail .ReplayedPacket }
+    out.clear()
+    errdefer out.zeroize()
+    aead_open_bytes(s.recv_key, counter, b"", sealed, mut out)?
+    s.replay.update(counter)
+    s.last_recv_ns = now_ns
+    out.len()
+}
+
+/// Decrypts a Type 4 transport packet into `out` (clears `out` first).
+/// Returns plaintext byte length (`0` indicates a keepalive).
+pub fn Tunnel.decapsulate_at(
+    mut t: Tunnel,
+    now_ns: u64,
+    packet: [u8],
+    mut out: std.bytes.Bytes,
+) -> u64 fails { WgError } {
+    if packet.len() < TRANSPORT_OVERHEAD { fail .BadPacket }
+    if packet[0] != MSG_TRANSPORT || packet[1] != 0 || packet[2] != 0 || packet[3] != 0 { fail .BadPacket }
+    let recv_idx: u32 = std.bytes.load_u32_le(packet, 4)
+    let counter: u64 = std.bytes.load_u64_le(packet, 8)
+    let sealed: [u8] = packet[TRANSPORT_HEADER_LEN..packet.len()]
+
+    let n: u64 = if t.current.active && t.current.local_index == recv_idx {
+        open_session(mut t.current, now_ns, counter, sealed, mut out)?
+    } else if t.next_unconfirmed.active && t.next_unconfirmed.local_index == recv_idx {
+        let len: u64 = open_session(mut t.next_unconfirmed, now_ns, counter, sealed, mut out)?
+        t.previous.wipe()
+        let promoted = std.mem.replace<Session>(mut t.next_unconfirmed, Session.empty())
+        let prev = std.mem.replace<Session>(mut t.current, move promoted)
+        t.previous = prev
+        len
+    } else if t.previous.active && t.previous.local_index == recv_idx {
+        open_session(mut t.previous, now_ns, counter, sealed, mut out)?
+    } else {
+        fail .WrongReceiverIndex
+    }
+
+    t.last_data_recv_ns = now_ns
+    if n > 0 { t.keepalive_pending = true }
+    n
+}
+
+pub fn Tunnel.decapsulate(
+    mut t: Tunnel,
+    packet: [u8],
+    mut out: std.bytes.Bytes,
+) -> u64 needs { Clock } fails { WgError } {
+    t.decapsulate_at(Clock.now_ns(), packet, mut out)?
+}
+
+/// Evaluates WireGuard session-expiry, rekey, and passive-keepalive timers.
+pub fn Tunnel.tick(mut t: Tunnel) -> TimerAction needs { Clock } {
+    let now: u64 = Clock.now_ns()
+    if t.previous.active && now.saturating_sub(t.previous.created_ns) >= REJECT_AFTER_TIME_NS {
+        t.previous.wipe()
+    }
+    if t.next_unconfirmed.active && now.saturating_sub(t.next_unconfirmed.created_ns) >= REJECT_AFTER_TIME_NS {
+        t.next_unconfirmed.wipe()
+    }
+    if t.current.active && now.saturating_sub(t.current.created_ns) >= REJECT_AFTER_TIME_NS {
+        t.current.wipe()
+        t.keepalive_pending = false
+    }
+    if t.handshake_in_flight {
+        if now.saturating_sub(t.handshake_started_ns) >= REKEY_ATTEMPT_TIME_NS {
+            t.handshake_in_flight = false
+            wipe_handshake(mut t.handshake)
+            return .HandshakeExpired
+        }
+        if now.saturating_sub(t.last_handshake_sent_ns) >= REKEY_TIMEOUT_NS {
+            return .SendInitiation
+        }
+    }
+    if t.current.active && t.current.is_initiator {
+        if now.saturating_sub(t.current.created_ns) >= REKEY_AFTER_TIME_NS && !t.handshake_in_flight {
+            return .SendInitiation
+        }
+    }
+    if t.current.active && t.keepalive_pending {
+        if now.saturating_sub(t.last_data_recv_ns) >= KEEPALIVE_TIMEOUT_NS {
+            t.keepalive_pending = false
+            return .SendKeepalive
+        }
+    }
+    .Nothing
+}
+
+/// Convenience wrapper wiring `PacketIo` for outbound transport packets.
+pub fn Tunnel.send_via_io(
+    mut t: Tunnel,
+    peer_id: u32,
+    plain: [u8],
+    mut scratch: std.bytes.Bytes,
+) -> bool needs { Clock, PacketIo } fails { WgError } {
+    let rekey: bool = t.encapsulate(plain, mut scratch)?
+    PacketIo.send(peer_id, scratch)?
+    rekey
+}
+
+/// Convenience wrapper wiring `PacketIo` for inbound transport packets.
+pub fn Tunnel.recv_via_io(
+    mut t: Tunnel,
+    mut scratch: std.bytes.Bytes,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> needs { Clock, PacketIo } fails { WgError } {
+    if PacketIo.recv(mut scratch)? is .Some(_) {
+        let n: u64 = t.decapsulate(scratch, mut out)?
+        .Some(n)
+    } else {
+        .None
+    }
+}

@@ -1,0 +1,22 @@
+[benchmark]
+name = "csv"
+title = "RFC 4180 CSV parsers and streaming CLI (Rust rivals + Blood drivers)"
+category = "parsing"
+tier = "safe-tuned"
+unsafe_allowed_blood = false
+unchecked_rivals = ["rust_maxopt_avx2", "rust_same_algo_avx2"]
+blood_repo_dep = true
+blood_repo_ref = "435357d485509b1b1041d2b73ba8272d1f6be987"
+blood_version = "0.0.12"
+cpu_target = "x86-64-v3"
+build_notes = "benches/csv/BUILD.md"
+description = "Six Rust CSV parser variants (rust_naive, rust_csv, rust_csv_core, rust_maxopt_safe, rust_maxopt_avx2, rust_same_algo_avx2) plus streaming rust_csv_cli, paired with Blood's in-tree pkg/csv drivers (csvbench_cur, csvbench_parse, csvbench_fold). Note: rust_maxopt_avx2 and rust_same_algo_avx2 use unsafe AVX2 + get_unchecked + mimalloc and belong to the unchecked tier (do not mix into safe-tier geomeans). Note: csv/run.sh now defaults to target-cpu=x86-64-v3; refresh bbench.v1 JSON receipts before publishing."
+
+[provenance]
+imported_from = "standalone-rivals/csv"
+commits = ["83dbedb4d86f310b1c0a18cfc3370495b76b9564", "1ece307a74c566332fa50e6655170f833588d585"]
+notes = "Requires a checkout of the main blood repository for pkg/csv; skipped by standalone blood-benchmarks CI check until a self-contained driver or cross-repo fetch is wired."
+
+[data]
+checksums = "benches/csv/sums.tsv"
+runner = "benches/csv/run.sh"

@@ -1,0 +1,124 @@
+{
+  "theme": "dark",
+  "preset": "instrument",
+  "width": 1280,
+  "kicker": "std.json · blood 0.0.17 config-ok (shared VM, expl.) receipts",
+  "title": "JSON (std.json) in Blood 0.0.17: up to 1.43× qualified vs C/C++",
+  "subtitle": "--lto=thin (LLVM -O3); > **1.0×** faster. Includes 1 loss.",
+  "source": "Source: results/v0.0.17/json.json · shared-VM exploratory; simdjson icelake disabled · losses: JSON typed twitter",
+  "panels": [
+    {
+      "type": "hbar",
+      "title": "JSON parsing (std.json)",
+      "subtitle": "JSON vs yyjson (C) / simdjson OD (C++).",
+      "legend": [
+        {
+          "label": "Qualified faster",
+          "tone": "good"
+        },
+        {
+          "label": "Dir-consistent",
+          "tone": "accent"
+        },
+        {
+          "label": "Dir-consistent, scope*",
+          "tone": "violet"
+        },
+        {
+          "label": "Inconclusive / prov.",
+          "tone": "neutral"
+        },
+        {
+          "label": "Slower / <0.95×",
+          "tone": "warn"
+        }
+      ],
+      "data": [
+        {
+          "label": "JSON stream gsoc",
+          "value": 1.4306,
+          "valueLabel": "1.43×",
+          "tone": "good",
+          "note": "vs simdjson OD · 17.57 ms vs 25.14 ms · qual."
+        },
+        {
+          "label": "JSON typed canada",
+          "value": 1.3484,
+          "valueLabel": "1.35×",
+          "tone": "neutral",
+          "note": "vs yyjson · 37.04 ms vs 49.95 ms · incl."
+        },
+        {
+          "label": "JSON typed citm",
+          "value": 1.2802,
+          "valueLabel": "1.28×",
+          "tone": "good",
+          "note": "vs yyjson · 22.30 ms vs 28.55 ms · qual."
+        },
+        {
+          "label": "JSON stream canada",
+          "value": 1.2768,
+          "valueLabel": "1.28×",
+          "tone": "good",
+          "note": "vs simdjson OD · 62.02 ms vs 79.19 ms · qual."
+        },
+        {
+          "label": "JSON DOM gsoc",
+          "value": 1.2679,
+          "valueLabel": "1.27×",
+          "tone": "neutral",
+          "note": "vs yyjson · 23.32 ms vs 29.57 ms · incl."
+        },
+        {
+          "label": "JSON stream citm",
+          "value": 1.2062,
+          "valueLabel": "1.21×",
+          "tone": "good",
+          "note": "vs simdjson OD · 29.48 ms vs 35.56 ms · qual."
+        },
+        {
+          "label": "JSON DOM citm",
+          "value": 1.1826,
+          "valueLabel": "1.18×",
+          "tone": "neutral",
+          "note": "vs yyjson · 30.17 ms vs 35.68 ms · incl."
+        },
+        {
+          "label": "JSON DOM canada",
+          "value": 1.1343,
+          "valueLabel": "1.13×",
+          "tone": "neutral",
+          "note": "vs yyjson · 50.51 ms vs 57.30 ms · incl."
+        },
+        {
+          "label": "JSON stream twitter",
+          "value": 1.0711,
+          "valueLabel": "1.07×",
+          "tone": "neutral",
+          "note": "vs simdjson OD · 28.95 ms vs 31.01 ms · incl."
+        },
+        {
+          "label": "JSON DOM twitter",
+          "value": 1.0322,
+          "valueLabel": "1.03×",
+          "tone": "neutral",
+          "note": "vs yyjson · 30.55 ms vs 31.54 ms · incl."
+        },
+        {
+          "label": "JSON typed twitter",
+          "value": 0.7207,
+          "valueLabel": "0.72×",
+          "tone": "warn",
+          "note": "vs yyjson · 48.35 ms vs 34.84 ms · incl."
+        }
+      ],
+      "thresholds": [
+        {
+          "value": 1,
+          "label": "1.0×",
+          "tone": "neutral"
+        }
+      ]
+    }
+  ]
+}

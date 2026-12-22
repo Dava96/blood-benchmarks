@@ -1,0 +1,172 @@
+[benchmark]
+name = "blood-test"
+title = "Blood Test Runner — End-to-end `blood test` latency & rival suite"
+category = "tooling"
+tier = "idiomatic-safe"
+unsafe_allowed = false
+custom_c_ffi_allowed = false
+external_wrapper = true
+blood_repo_dep = true
+blood_repo_ref = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+blood_commit = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+blood_version = "0.0.16"
+cpu_target = "x86-64-v3"
+status = "pending"
+description = "Pinned thin wrapper for `bench/blood-test/` from anomalyco/blood@bcacd7b04e26af0800db9f49193a6f3a68c6b8b5 (v0.0.16). Measures end-to-end `blood test` latency, peak RSS, and per-phase breakdown (check, emit, link, test_run, select, dispatch) across cold, warm, 1-line edit, and whitespace/comment edit cases, plus an optional matched 51-test head-to-head rival suite against cargo, go, zig, and bun."
+
+[source]
+repo = "https://github.com/anomalyco/blood"
+subpath = "bench/blood-test"
+commit = "bcacd7b04e26af0800db9f49193a6f3a68c6b8b5"
+visibility = "private"
+notes = "Source, std, packages, and bench/blood-test/run.sh are not vendored into blood-benchmarks. Pass BLOOD_SRC=/path/to/blood to run.sh if running without GitHub clone access."
+
+[source.file_sha256]
+"bench/blood-test/README.md" = "0c8abfd6960359c923ffcf49bedf12d8c86a86d969e30c19a9b096313edee5f2"
+"bench/blood-test/run.sh" = "b292ee18f27b5e346038bbbcb0a84d0169653ccb37ca6b5e917c2f8f780fae23"
+
+[runner]
+command = "sh bench/blood-test/run.sh"
+default_profile = "default"
+profiles = ["quick", "default", "full"]
+default_runs = 3
+default_timeout_sec = 300
+schema = 1
+dependencies = ["sh", "awk", "jq", "git"]
+timing_clock = "perl Time::HiRes CLOCK_MONOTONIC or date +%s%N"
+parity_mode = "parsed-summary-line-and-cache-contract"
+
+[rivals]
+flag = "--rivals"
+fixture = "matched 51-test pure LCG suite asserting precomputed integer constants"
+tools = ["cargo", "go", "zig", "bun"]
+missing_behavior = "auto-skip"
+
+[[case]]
+name = "toml-cold-noload"
+package = "pkg/toml"
+kind = "pure"
+prime = "none"
+description = "Cold compile and run from a fresh DB without prior blood load."
+
+[[case]]
+name = "toml-cold-load"
+package = "pkg/toml"
+kind = "pure"
+prime = "blood load ."
+description = "Cold compile and run after blood load."
+
+[[case]]
+name = "toml-warm"
+package = "pkg/toml"
+kind = "pure"
+prime = "load + test"
+description = "Full-run verdict replay (requires executed == 0)."
+
+[[case]]
+name = "toml-edit-1"
+package = "pkg/toml"
+kind = "pure"
+prime = "load + test -k"
+description = "Single-line filtered test-source edit (requires executed == 1)."
+
+[[case]]
+name = "toml-edit-ws"
+package = "pkg/toml"
+kind = "pure"
+prime = "load + test -k"
+description = "Top-of-file comment edit after namespace shifting spans (requires executed == 0)."
+
+[[case]]
+name = "bwc-cold-noload"
+package = "apps/bwc"
+kind = "mixed"
+prime = "none"
+description = "Cold mixed pure and host-effectful run without prior load."
+
+[[case]]
+name = "bwc-warm-noload"
+package = "apps/bwc"
+kind = "mixed"
+prime = "blood test"
+description = "Repeat mixed run without prior load (tracks read-only cache cliff)."
+
+[[case]]
+name = "bwc-cold-load"
+package = "apps/bwc"
+kind = "mixed"
+prime = "blood load ."
+description = "Cold mixed run after blood load."
+
+[[case]]
+name = "bwc-warm-load"
+package = "apps/bwc"
+kind = "mixed"
+prime = "load + test"
+description = "Repeat mixed run after blood load."
+
+[[case]]
+name = "bwc-edit-1"
+package = "apps/bwc"
+kind = "mixed"
+prime = "load + test -k"
+description = "Single-line filtered test-source edit in a mixed app."
+
+[[case]]
+name = "bsed-cold"
+package = "apps/bsed + pkg/regex"
+kind = "multi-package"
+prime = "blood load ."
+description = "Multi-package cold run (catches cohort shattering)."
+
+[[case]]
+name = "bsed-warm"
+package = "apps/bsed + pkg/regex"
+kind = "multi-package"
+prime = "load + test"
+description = "Multi-package unchanged repeat."
+
+[[case]]
+name = "bsed-edit-1"
+package = "apps/bsed + pkg/regex"
+kind = "multi-package"
+prime = "load + test -k"
+description = "Multi-package single-line filtered test-source edit."
+
+[[case]]
+name = "bjq-cold"
+package = "apps/bjq + pkg/regex"
+kind = "multi-package"
+prime = "blood load ."
+description = "Larger multi-package cold run (--profile full)."
+
+[[case]]
+name = "bjq-warm"
+package = "apps/bjq + pkg/regex"
+kind = "multi-package"
+prime = "load + test"
+description = "Larger multi-package unchanged repeat (--profile full)."
+
+[[case]]
+name = "bjq-edit-1"
+package = "apps/bjq + pkg/regex"
+kind = "multi-package"
+prime = "load + test -k"
+description = "Larger multi-package single-line filtered test-source edit (--profile full)."
+
+[[case]]
+name = "rivals"
+package = "synthetic 51-test LCG"
+kind = "cross-language"
+prime = "per-row"
+description = "Cold, warm, and filtered 1-line test-source edit vs cargo, go, zig, and bun."
+
+[caveats]
+items = [
+  "Pending first locked receipt under results/; no numbers are published yet.",
+  "edit-1 modifies a single test line calling a stable helper with a new input and precomputed expected constant; it measures filtered test-source edit latency, not production-code invalidation.",
+  "Timed runs execute without --self-profile; peak RSS and per-phase durations come from a separate untimed run.",
+  "In --rivals mode, Go's cold GOCACHE is pre-warmed with `go build std` to match prebuilt std in Blood, Rust, and Zig; Go warm hits are parsed from `go test -json` (`Cached: true`).",
+  "UTF-8 LC_CTYPE is preserved for UTF-8 tests such as apps/bwc -m; LC_ALL=C is scoped strictly inside upstream awk/sort calls.",
+  "Sanitize any host-specific paths from raw JSON reports before committing a receipt under results/.",
+]

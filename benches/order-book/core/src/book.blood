@@ -1,0 +1,1062 @@
+/// Core FIFO limit-order-book matching engine (zero `unsafe`).
+///
+/// Layout:
+/// - Compact 16-byte `Order` entries packed in an intrusive LIFO free-list slab
+///   pool (4 orders per 64-byte cache line), paired with a parallel
+///   `slot_ids: Vec<u64>` read only on fills.
+/// - Direct-indexed `id_to_slot: Vec<u32>` for order IDs in `[0, DIRECT_ID_CAP)`
+///   (`1 << 21`), with a cold `Map<u64, u32>` fallback for arbitrary 64-bit IDs.
+/// - Direct-indexed price levels for ticks in `[0, PRICE_CAP)` (`1 << 18 = 262,144`)
+///   accelerated by a 3-level 64-bit hierarchical bitmap (`64^3 = 262,144` ticks),
+///   with a cold sorted `Vec` fallback for out-of-range (negative or `>= 262,144`)
+///   prices.
+/// - Intrusive doubly-linked FIFO queues per price level (index-based, zero heap
+///   allocation on the hot path).
+/// - Each price level tracks `total_qty: u64` so `depth_at` is O(1).
+/// - Reports are emitted through the `ReportSink` service, allowing buffered and
+///   immediate adapters to share this single engine without dead buffer plumbing.
+namespace order_book_core
+
+pub const SIDE_BUY: u8 = 0u8
+pub const SIDE_SELL: u8 = 1u8
+
+pub const MSG_NEW: u8 = 0u8
+pub const MSG_CANCEL: u8 = 1u8
+pub const MSG_MODIFY: u8 = 2u8
+
+pub const REP_ORDER_ACK: u8 = 0u8
+pub const REP_TRADE: u8 = 1u8
+pub const REP_CANCEL_ACK: u8 = 2u8
+pub const REP_MODIFY_ACK: u8 = 3u8
+pub const REP_CANCEL_REJECT: u8 = 4u8
+pub const REP_MODIFY_REJECT: u8 = 5u8
+
+pub const DIRECT_ID_CAP: u64 = 2097152u64
+pub const INIT_SLAB_CAP: u64 = 65536u64
+pub const PRICE_CAP: u64 = 262144u64
+pub const PRICE_CAP_I64: i64 = 262144i64
+const BM1_LEN: u64 = 64u64
+const BM2_LEN: u64 = 4096u64
+const NONE_IDX: u32 = 4294967295u32
+
+// Bit packing for `Order.meta` (0 = inactive/free):
+//   bit 0:      active (always 1 while resting)
+//   bit 1:      side (0 = buy, 1 = sell)
+//   bit 2:      ov_price (1 if price lives in `Book.ov_prices`)
+//   bits 3..20: direct price tick in [0, 262143] when ov_price == 0
+const META_ACTIVE: u32 = 1u32
+const META_SELL: u32 = 2u32
+const META_OV_PRICE: u32 = 4u32
+
+/// ABI-compatible with `me_msg_t` (40 bytes, align 8).
+/// All three union arms (`new_order_t`, `cancel_t`, `modify_t`) share
+/// identical field offsets in `api/matching_engine_api.h`.
+@derive(Copy)
+@repr(C)
+pub struct Msg {
+    pub kind: u8,
+    pub _pad0: u8,
+    pub _pad1: u16,
+    pub _pad2: u32,
+    pub order_id: u64,
+    pub seq: u64,
+    pub price: i64,
+    pub qty: u32,
+    pub side: u8,
+    pub ioc: u8,
+    pub _pad3: u16,
+}
+
+/// ABI-compatible with `me_report_t` (64 bytes, align 8).
+@derive(Copy)
+@repr(C)
+pub struct Report {
+    pub kind: u8,
+    pub side: u8,
+    pub _pad0: u16,
+    pub _pad1: u32,
+    pub seq: u64,
+    pub order_id: u64,
+    pub price: i64,
+    pub qty: u32,
+    pub _pad2: u32,
+    pub maker_id: u64,
+    pub taker_id: u64,
+    pub _pad3: u64,
+}
+
+/// Outbound execution report consumer provided by the embedding adapter.
+pub service ReportSink {
+    fn push(r: Report);
+}
+
+@derive(Copy, Eq)
+enum Side {
+    Buy,
+    Sell,
+}
+
+@derive(Copy, Eq)
+enum MsgKind {
+    New,
+    Cancel,
+    Modify,
+}
+
+/// Typed handle into `Book.orders` / `Book.slot_ids`.
+@derive(Copy, Eq)
+struct SlotId {
+    raw: u32,
+}
+
+const NONE_SLOT: SlotId = SlotId { raw: NONE_IDX }
+
+/// 16-byte resting order node (4 per 64-byte cache line).
+@derive(Copy)
+struct Order {
+    qty: u32,
+    prev: SlotId,
+    next: SlotId,
+    meta: u32,
+}
+
+/// 16-byte price level header (4 per 64-byte cache line).
+@derive(Copy)
+struct Level {
+    head: SlotId,
+    tail: SlotId,
+    total_qty: u64,
+}
+
+@derive(Copy)
+struct OverflowLevel {
+    price: i64,
+    head: SlotId,
+    tail: SlotId,
+    total_qty: u64,
+}
+
+@inline(always)
+fn slot_of(raw: u32) -> SlotId {
+    SlotId { raw }
+}
+
+@inline(always)
+fn slot_is_none(s: SlotId) -> bool {
+    s.raw == NONE_IDX
+}
+
+@inline(always)
+fn slot_idx(s: SlotId) -> u64 {
+    s.raw.to_u64()
+}
+
+@inline(always)
+fn decode_side(raw: u8) -> Option<Side> {
+    if raw == SIDE_BUY {
+        .Some(.Buy)
+    } else if raw == SIDE_SELL {
+        .Some(.Sell)
+    } else {
+        .None
+    }
+}
+
+@inline(always)
+fn side_to_u8(side: Side) -> u8 {
+    match side {
+        .Buy => SIDE_BUY,
+        .Sell => SIDE_SELL,
+    }
+}
+
+@inline(always)
+fn opposite_side(side: Side) -> Side {
+    match side {
+        .Buy => .Sell,
+        .Sell => .Buy,
+    }
+}
+
+@inline(always)
+fn empty_best(side: Side) -> i64 {
+    match side {
+        .Buy => std.i64.MIN,
+        .Sell => std.i64.MAX,
+    }
+}
+
+@inline(always)
+fn is_better_price(side: Side, candidate: i64, current: i64) -> bool {
+    match side {
+        .Buy => candidate > current,
+        .Sell => candidate < current,
+    }
+}
+
+@inline(always)
+fn price_crosses(taker: Side, limit_price: i64, best_price: i64) -> bool {
+    match taker {
+        .Buy => limit_price >= best_price,
+        .Sell => limit_price <= best_price,
+    }
+}
+
+@inline(always)
+fn decode_msg_kind(raw: u8) -> Option<MsgKind> {
+    if raw == MSG_NEW {
+        .Some(.New)
+    } else if raw == MSG_CANCEL {
+        .Some(.Cancel)
+    } else if raw == MSG_MODIFY {
+        .Some(.Modify)
+    } else {
+        .None
+    }
+}
+
+@inline(always)
+fn is_direct_price(price: i64) -> bool {
+    price >= 0i64 && price < PRICE_CAP_I64
+}
+
+@inline(always)
+fn empty_order() -> Order {
+    Order { qty: 0u32, prev: NONE_SLOT, next: NONE_SLOT, meta: 0u32 }
+}
+
+@inline(always)
+fn empty_level() -> Level {
+    Level { head: NONE_SLOT, tail: NONE_SLOT, total_qty: 0u64 }
+}
+
+@inline(always)
+fn empty_ov() -> OverflowLevel {
+    OverflowLevel { price: 0i64, head: NONE_SLOT, tail: NONE_SLOT, total_qty: 0u64 }
+}
+
+@inline(always)
+fn pack_meta_direct(side: Side, price_u: u64) -> u32 {
+    META_ACTIVE | (side_to_u8(side).to_u32() << 1u32) | (price_u.to_u32() << 3u32)
+}
+
+@inline(always)
+fn pack_meta_ov(side: Side) -> u32 {
+    META_ACTIVE | (side_to_u8(side).to_u32() << 1u32) | META_OV_PRICE
+}
+
+@inline(always)
+fn meta_side(meta: u32) -> Side {
+    if (meta & META_SELL) == 0u32 { .Buy } else { .Sell }
+}
+
+@inline(always)
+fn make_report(
+    kind: u8,
+    side: u8,
+    seq: u64,
+    order_id: u64,
+    price: i64,
+    qty: u32,
+    maker_id: u64,
+    taker_id: u64,
+) -> Report {
+    Report {
+        kind, side, _pad0: 0u16, _pad1: 0u32,
+        seq, order_id, price, qty, _pad2: 0u32,
+        maker_id, taker_id, _pad3: 0u64,
+    }
+}
+
+struct SideBook {
+    levels: Vec<Level>,
+    bm2: Vec<u64>,
+    bm1: Vec<u64>,
+    bm0: u64,
+    overflow: Vec<OverflowLevel>,
+    best: i64,
+    active_levels: u32,
+}
+
+fn side_new(side: Side) -> SideBook {
+    SideBook {
+        levels: Vec.filled<Level>(PRICE_CAP, empty_level()),
+        bm2: Vec.filled<u64>(BM2_LEN, 0u64),
+        bm1: Vec.filled<u64>(BM1_LEN, 0u64),
+        bm0: 0u64,
+        overflow: Vec.new<OverflowLevel>(),
+        best: empty_best(side),
+        active_levels: 0u32,
+    }
+}
+
+@inline(always)
+fn bm_set(mut s: SideBook, p: u64) {
+    let w: u64 = p >> 6u64
+    let b: u64 = p & 63u64
+    let old2: u64 = s.bm2[w]
+    s.bm2[w] = old2 | (1u64 << b)
+    if old2 == 0u64 {
+        let w1: u64 = w >> 6u64
+        let b1: u64 = w & 63u64
+        s.bm1[w1] = s.bm1[w1] | (1u64 << b1)
+        s.bm0 = s.bm0 | (1u64 << w1)
+    }
+}
+
+@inline(always)
+fn bm_clear(mut s: SideBook, p: u64) {
+    let w: u64 = p >> 6u64
+    let b: u64 = p & 63u64
+    let nw2: u64 = s.bm2[w] & ~(1u64 << b)
+    s.bm2[w] = nw2
+    if nw2 == 0u64 {
+        let w1: u64 = w >> 6u64
+        let b1: u64 = w & 63u64
+        let nw1: u64 = s.bm1[w1] & ~(1u64 << b1)
+        s.bm1[w1] = nw1
+        if nw1 == 0u64 {
+            s.bm0 = s.bm0 & ~(1u64 << w1)
+        }
+    }
+}
+
+@inline(always)
+fn bm_best(s: SideBook, side: Side) -> i64 {
+    match side {
+        .Buy => {
+            let i0: u64 = 63u64 - s.bm0.leading_zeros()
+            let i1: u64 = 63u64 - s.bm1[i0].leading_zeros()
+            let idx2: u64 = (i0 << 6u64) | i1
+            let i2: u64 = 63u64 - s.bm2[idx2].leading_zeros()
+            ((idx2 << 6u64) | i2).to_i64()
+        }
+        .Sell => {
+            let i0: u64 = s.bm0.trailing_zeros()
+            let i1: u64 = s.bm1[i0].trailing_zeros()
+            let idx2: u64 = (i0 << 6u64) | i1
+            let i2: u64 = s.bm2[idx2].trailing_zeros()
+            ((idx2 << 6u64) | i2).to_i64()
+        }
+    }
+}
+
+@inline(always)
+fn refresh_best(mut s: SideBook, side: Side) {
+    if s.active_levels == 0u32 {
+        s.best = empty_best(side)
+        return
+    }
+    if s.overflow.len() == 0u64 {
+        s.best = bm_best(s, side)
+        return
+    }
+    refresh_best_ov(mut s, side)
+}
+
+@cold
+fn refresh_best_ov(mut s: SideBook, side: Side) {
+    let ov_px: i64 = match side {
+        .Buy => s.overflow[s.overflow.len() - 1u64].price,
+        .Sell => s.overflow[0u64].price,
+    }
+    let beats_direct: bool = match side {
+        .Buy => ov_px >= PRICE_CAP_I64,
+        .Sell => ov_px < 0i64,
+    }
+    if beats_direct || s.bm0 == 0u64 {
+        s.best = ov_px
+    } else {
+        s.best = bm_best(s, side)
+    }
+}
+
+@cold
+fn ov_lower_bound(ov: Vec<OverflowLevel>, price: i64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = ov.len()
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1u64)
+        if ov[mid].price < price {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+@inline(always)
+fn link_direct(
+    mut s: SideBook,
+    mut orders: Vec<Order>,
+    side: Side,
+    slot: SlotId,
+    p: u64,
+    price: i64,
+    qty: u32,
+) {
+    let lvl: Level = s.levels[p]
+    if slot_is_none(lvl.head) {
+        s.levels[p] = Level { head: slot, tail: slot, total_qty: qty.to_u64() }
+        bm_set(mut s, p)
+        s.active_levels += 1u32
+        if is_better_price(side, price, s.best) {
+            s.best = price
+        }
+    } else {
+        let tail: SlotId = lvl.tail
+        orders[slot_idx(tail)].next = slot
+        orders[slot_idx(slot)].prev = tail
+        s.levels[p] = Level {
+            head: lvl.head,
+            tail: slot,
+            total_qty: lvl.total_qty + qty.to_u64(),
+        }
+    }
+}
+
+@inline(always)
+fn unlink_direct(
+    mut s: SideBook,
+    side: Side,
+    p: u64,
+    price: i64,
+    prev: SlotId,
+    next: SlotId,
+    qty: u32,
+) {
+    let lvl: Level = s.levels[p]
+    let nhead: SlotId = if slot_is_none(prev) { next } else { lvl.head }
+    let ntail: SlotId = if slot_is_none(next) { prev } else { lvl.tail }
+    s.levels[p] = Level {
+        head: nhead,
+        tail: ntail,
+        total_qty: lvl.total_qty - qty.to_u64(),
+    }
+    if slot_is_none(nhead) {
+        bm_clear(mut s, p)
+        s.active_levels -= 1u32
+        if price == s.best {
+            refresh_best(mut s, side)
+        }
+    }
+}
+
+@cold
+fn rest_overflow(
+    mut s: SideBook,
+    mut orders: Vec<Order>,
+    side: Side,
+    slot: SlotId,
+    price: i64,
+    qty: u32,
+) {
+    let idx: u64 = ov_lower_bound(s.overflow, price)
+    if idx < s.overflow.len() && s.overflow[idx].price == price {
+        let lvl: OverflowLevel = s.overflow[idx]
+        orders[slot_idx(lvl.tail)].next = slot
+        orders[slot_idx(slot)].prev = lvl.tail
+        s.overflow[idx] = OverflowLevel {
+            price,
+            head: lvl.head,
+            tail: slot,
+            total_qty: lvl.total_qty + qty.to_u64(),
+        }
+    } else {
+        let nl = OverflowLevel { price, head: slot, tail: slot, total_qty: qty.to_u64() }
+        let old_len: u64 = s.overflow.len()
+        s.overflow.push(nl)
+        let k: u64 = old_len
+        while k > idx {
+            s.overflow[k] = s.overflow[k - 1u64]
+            k -= 1u64
+        }
+        s.overflow[idx] = nl
+        s.active_levels += 1u32
+        if is_better_price(side, price, s.best) {
+            s.best = price
+        }
+    }
+}
+
+@cold
+fn unlink_overflow(
+    mut s: SideBook,
+    side: Side,
+    price: i64,
+    prev: SlotId,
+    next: SlotId,
+    qty: u32,
+) {
+    let idx: u64 = ov_lower_bound(s.overflow, price)
+    let lvl: OverflowLevel = s.overflow[idx]
+    let nhead: SlotId = if slot_is_none(prev) { next } else { lvl.head }
+    let ntail: SlotId = if slot_is_none(next) { prev } else { lvl.tail }
+    if slot_is_none(nhead) {
+        let _ = s.overflow.remove_copy(idx) ?? empty_ov()
+        s.active_levels -= 1u32
+        if price == s.best {
+            refresh_best(mut s, side)
+        }
+    } else {
+        s.overflow[idx] = OverflowLevel {
+            price,
+            head: nhead,
+            tail: ntail,
+            total_qty: lvl.total_qty - qty.to_u64(),
+        }
+    }
+}
+
+@inline(always)
+fn finish_direct_level(
+    mut s: SideBook,
+    resting: Side,
+    p: u64,
+    head: SlotId,
+    tail: SlotId,
+    total: u64,
+) {
+    if slot_is_none(head) {
+        s.levels[p] = empty_level()
+        bm_clear(mut s, p)
+        s.active_levels -= 1u32
+        refresh_best(mut s, resting)
+    } else {
+        s.levels[p] = Level { head, tail, total_qty: total }
+    }
+}
+
+@cold
+fn finish_overflow_level(
+    mut s: SideBook,
+    resting: Side,
+    idx: u64,
+    best_px: i64,
+    head: SlotId,
+    tail: SlotId,
+    total: u64,
+) {
+    if slot_is_none(head) {
+        let _ = s.overflow.remove_copy(idx) ?? empty_ov()
+        s.active_levels -= 1u32
+        refresh_best(mut s, resting)
+    } else {
+        s.overflow[idx] = OverflowLevel { price: best_px, head, tail, total_qty: total }
+    }
+}
+
+@inline(always)
+fn depth_side(s: SideBook, price: i64) -> u64 {
+    if is_direct_price(price) {
+        s.levels[price.to_u64()].total_qty
+    } else {
+        depth_overflow(s, price)
+    }
+}
+
+@cold
+fn depth_overflow(s: SideBook, price: i64) -> u64 {
+    let idx: u64 = ov_lower_bound(s.overflow, price)
+    if idx < s.overflow.len() && s.overflow[idx].price == price {
+        s.overflow[idx].total_qty
+    } else {
+        0u64
+    }
+}
+
+pub struct Book {
+    bids: SideBook,
+    asks: SideBook,
+    orders: Vec<Order>,
+    slot_ids: Vec<u64>,
+    slab_used: u32,
+    free_head: SlotId,
+    id_to_slot: Vec<u32>,
+    id_map: Map<u64, u32>,
+    ov_prices: Map<u32, i64>,
+}
+
+pub fn book_new() -> Book {
+    Book {
+        bids: side_new(.Buy),
+        asks: side_new(.Sell),
+        orders: Vec.filled<Order>(INIT_SLAB_CAP, empty_order()),
+        slot_ids: Vec.filled<u64>(INIT_SLAB_CAP, 0u64),
+        slab_used: 0u32,
+        free_head: NONE_SLOT,
+        id_to_slot: Vec.filled<u32>(DIRECT_ID_CAP, NONE_IDX),
+        id_map: Map.new<u64, u32>(),
+        ov_prices: Map.new<u32, i64>(),
+    }
+}
+
+@inline(always)
+fn lookup_slot(b: Book, order_id: u64) -> SlotId {
+    if order_id < DIRECT_ID_CAP {
+        slot_of(b.id_to_slot[order_id])
+    } else {
+        lookup_slot_slow(b, order_id)
+    }
+}
+
+@cold
+fn lookup_slot_slow(b: Book, order_id: u64) -> SlotId {
+    match b.id_map.get_cloned(order_id) {
+        .Some(raw) => slot_of(raw),
+        .None => NONE_SLOT,
+    }
+}
+
+@inline(always)
+fn alloc_slot(mut b: Book) -> SlotId {
+    let fh: SlotId = b.free_head
+    if !slot_is_none(fh) {
+        b.free_head = b.orders[slot_idx(fh)].next
+        fh
+    } else {
+        let su: u32 = b.slab_used
+        if su.to_u64() < b.orders.len() {
+            b.slab_used = su + 1u32
+            slot_of(su)
+        } else {
+            grow_slab(mut b)
+        }
+    }
+}
+
+@cold
+fn grow_slab(mut b: Book) -> SlotId {
+    let old_len: u64 = b.orders.len()
+    b.orders.reserve(old_len)
+    b.slot_ids.reserve(old_len)
+    for _ in 0..old_len {
+        b.orders.push(empty_order())
+        b.slot_ids.push(0u64)
+    }
+    let su: u32 = b.slab_used
+    b.slab_used = su + 1u32
+    slot_of(su)
+}
+
+@inline(always)
+fn free_slot(mut b: Book, slot: SlotId, order_id: u64) {
+    if order_id < DIRECT_ID_CAP {
+        b.id_to_slot[order_id] = NONE_IDX
+    } else {
+        free_id_slow(mut b, order_id)
+    }
+    let su: u64 = slot_idx(slot)
+    b.orders[su].next = b.free_head
+    b.orders[su].meta = 0u32
+    b.free_head = slot
+}
+
+@cold
+fn free_id_slow(mut b: Book, order_id: u64) {
+    let _ = b.id_map.remove(order_id)
+}
+
+@cold
+fn insert_id_slow(mut b: Book, order_id: u64, slot: SlotId) {
+    b.id_map.insert(order_id, slot.raw)
+}
+
+@inline(always)
+fn rest_slot(mut b: Book, slot: SlotId, side: Side, price: i64, qty: u32) {
+    if is_direct_price(price) {
+        let p: u64 = price.to_u64()
+        b.orders[slot_idx(slot)] = Order {
+            qty,
+            prev: NONE_SLOT,
+            next: NONE_SLOT,
+            meta: pack_meta_direct(side, p),
+        }
+        match side {
+            .Buy => link_direct(mut b.bids, mut b.orders, .Buy, slot, p, price, qty),
+            .Sell => link_direct(mut b.asks, mut b.orders, .Sell, slot, p, price, qty),
+        }
+    } else {
+        rest_slot_ov(mut b, slot, side, price, qty)
+    }
+}
+
+@cold
+fn rest_slot_ov(mut b: Book, slot: SlotId, side: Side, price: i64, qty: u32) {
+    b.orders[slot_idx(slot)] = Order {
+        qty,
+        prev: NONE_SLOT,
+        next: NONE_SLOT,
+        meta: pack_meta_ov(side),
+    }
+    b.ov_prices.insert(slot.raw, price)
+    match side {
+        .Buy => rest_overflow(mut b.bids, mut b.orders, .Buy, slot, price, qty),
+        .Sell => rest_overflow(mut b.asks, mut b.orders, .Sell, slot, price, qty),
+    }
+}
+
+@inline(always)
+fn rest_new_order(mut b: Book, side: Side, order_id: u64, price: i64, qty: u32) {
+    if !slot_is_none(lookup_slot(b, order_id)) {
+        return
+    }
+    let slot: SlotId = alloc_slot(mut b)
+    b.slot_ids[slot_idx(slot)] = order_id
+    if order_id < DIRECT_ID_CAP {
+        b.id_to_slot[order_id] = slot.raw
+    } else {
+        insert_id_slow(mut b, order_id, slot)
+    }
+    rest_slot(mut b, slot, side, price, qty)
+}
+
+@inline(always)
+fn unlink_slot(mut b: Book, slot: SlotId, ord: Order) -> i64 {
+    let prev: SlotId = ord.prev
+    let next: SlotId = ord.next
+    if !slot_is_none(prev) { b.orders[slot_idx(prev)].next = next }
+    if !slot_is_none(next) { b.orders[slot_idx(next)].prev = prev }
+
+    let meta: u32 = ord.meta
+    let side: Side = meta_side(meta)
+    if (meta & META_OV_PRICE) != 0u32 {
+        return unlink_slot_ov(mut b, slot, side, prev, next, ord.qty)
+    }
+    let p: u64 = (meta >> 3u32).to_u64()
+    let price: i64 = p.to_i64()
+    match side {
+        .Buy => unlink_direct(mut b.bids, .Buy, p, price, prev, next, ord.qty),
+        .Sell => unlink_direct(mut b.asks, .Sell, p, price, prev, next, ord.qty),
+    }
+    price
+}
+
+@cold
+fn unlink_slot_ov(
+    mut b: Book,
+    slot: SlotId,
+    side: Side,
+    prev: SlotId,
+    next: SlotId,
+    qty: u32,
+) -> i64 {
+    let price: i64 = match b.ov_prices.remove(slot.raw) {
+        .Some(p) => p,
+        .None => 0i64,
+    }
+    match side {
+        .Buy => unlink_overflow(mut b.bids, .Buy, price, prev, next, qty),
+        .Sell => unlink_overflow(mut b.asks, .Sell, price, prev, next, qty),
+    }
+    price
+}
+
+/// Drains resting FIFO makers starting at `head` while `rem > 0`, emitting one
+/// `REP_TRADE` per fill and freeing exhausted maker slots.
+@inline(always)
+fn fill_level(
+    mut b: Book,
+    taker_id: u64,
+    seq: u64,
+    best_px: i64,
+    mut head: SlotId,
+    mut total: u64,
+    mut rem: u32,
+    is_overflow: bool,
+) needs { ReportSink } {
+    while rem > 0u32 && !slot_is_none(head) {
+        let hu: u64 = slot_idx(head)
+        let maker: Order = b.orders[hu]
+        let maker_id: u64 = b.slot_ids[hu]
+        let fill: u32 = if rem < maker.qty { rem } else { maker.qty }
+        // Trade report `side` is 0 per the upstream three-baseline consensus.
+        ReportSink.push(make_report(
+            REP_TRADE, 0u8, seq, maker_id, best_px, fill, maker_id, taker_id,
+        ))
+        rem -= fill
+        total -= fill.to_u64()
+        if maker.qty == fill {
+            let nxt: SlotId = maker.next
+            if is_overflow {
+                let _ = b.ov_prices.remove(head.raw)
+            }
+            free_slot(mut b, head, maker_id)
+            head = nxt
+            if !slot_is_none(nxt) {
+                b.orders[slot_idx(nxt)].prev = NONE_SLOT
+            }
+        } else {
+            b.orders[hu].qty = maker.qty - fill
+        }
+    }
+}
+
+@inline(always)
+fn match_side(
+    mut b: Book,
+    taker: Side,
+    taker_id: u64,
+    seq: u64,
+    limit_price: i64,
+    init_qty: u32,
+) -> u32 needs { ReportSink } {
+    let resting: Side = opposite_side(taker)
+    let rem: u32 = init_qty
+    while rem > 0u32 {
+        let best_px: i64 = match resting { .Buy => b.bids.best, .Sell => b.asks.best }
+        let active: u32 = match resting {
+            .Buy => b.bids.active_levels,
+            .Sell => b.asks.active_levels,
+        }
+        if active == 0u32 || !price_crosses(taker, limit_price, best_px) {
+            break
+        }
+        if is_direct_price(best_px) {
+            let p: u64 = best_px.to_u64()
+            let lvl: Level = match resting {
+                .Buy => b.bids.levels[p],
+                .Sell => b.asks.levels[p],
+            }
+            let head: SlotId = lvl.head
+            let total: u64 = lvl.total_qty
+            fill_level(mut b, taker_id, seq, best_px, mut head, mut total, mut rem, false)
+            match resting {
+                .Buy => finish_direct_level(mut b.bids, .Buy, p, head, lvl.tail, total),
+                .Sell => finish_direct_level(mut b.asks, .Sell, p, head, lvl.tail, total),
+            }
+        } else {
+            rem = match_side_overflow(mut b, resting, taker_id, seq, best_px, rem)
+        }
+    }
+    rem
+}
+
+@cold
+fn match_side_overflow(
+    mut b: Book,
+    resting: Side,
+    taker_id: u64,
+    seq: u64,
+    best_px: i64,
+    init_rem: u32,
+) -> u32 needs { ReportSink } {
+    let idx: u64 = match resting {
+        .Buy => b.bids.overflow.len() - 1u64,
+        .Sell => 0u64,
+    }
+    let lvl: OverflowLevel = match resting {
+        .Buy => b.bids.overflow[idx],
+        .Sell => b.asks.overflow[idx],
+    }
+    let head: SlotId = lvl.head
+    let total: u64 = lvl.total_qty
+    let rem: u32 = init_rem
+    fill_level(mut b, taker_id, seq, best_px, mut head, mut total, mut rem, true)
+    match resting {
+        .Buy => finish_overflow_level(mut b.bids, .Buy, idx, best_px, head, lvl.tail, total),
+        .Sell => finish_overflow_level(mut b.asks, .Sell, idx, best_px, head, lvl.tail, total),
+    }
+    rem
+}
+
+fn match_buy(
+    mut b: Book,
+    taker_id: u64,
+    seq: u64,
+    limit_price: i64,
+    init_qty: u32,
+) -> u32 needs { ReportSink } {
+    match_side(mut b, .Buy, taker_id, seq, limit_price, init_qty)
+}
+
+fn match_sell(
+    mut b: Book,
+    taker_id: u64,
+    seq: u64,
+    limit_price: i64,
+    init_qty: u32,
+) -> u32 needs { ReportSink } {
+    match_side(mut b, .Sell, taker_id, seq, limit_price, init_qty)
+}
+
+@inline(always)
+fn try_match(
+    mut b: Book,
+    taker: Side,
+    taker_id: u64,
+    seq: u64,
+    limit_price: i64,
+    qty: u32,
+) -> u32 needs { ReportSink } {
+    if qty == 0u32 {
+        return 0u32
+    }
+    match taker {
+        .Buy => {
+            if limit_price >= b.asks.best && b.asks.active_levels > 0u32 {
+                match_buy(mut b, taker_id, seq, limit_price, qty)
+            } else {
+                qty
+            }
+        }
+        .Sell => {
+            if limit_price <= b.bids.best && b.bids.active_levels > 0u32 {
+                match_sell(mut b, taker_id, seq, limit_price, qty)
+            } else {
+                qty
+            }
+        }
+    }
+}
+
+@inline(always)
+fn on_new_order(mut b: Book, m: Msg) needs { ReportSink } {
+    let .Some(side) = decode_side(m.side) else { return }
+    if !slot_is_none(lookup_slot(b, m.order_id)) {
+        return
+    }
+    let side_u8: u8 = side_to_u8(side)
+    ReportSink.push(make_report(
+        REP_ORDER_ACK, side_u8, m.seq, m.order_id, m.price, m.qty, 0u64, 0u64,
+    ))
+    let rem: u32 = try_match(mut b, side, m.order_id, m.seq, m.price, m.qty)
+    if rem > 0u32 {
+        if m.ioc != 0u8 {
+            ReportSink.push(make_report(
+                REP_CANCEL_ACK, side_u8, m.seq, m.order_id, m.price, rem, 0u64, 0u64,
+            ))
+        } else {
+            rest_new_order(mut b, side, m.order_id, m.price, rem)
+        }
+    }
+}
+
+@inline(always)
+fn on_cancel(mut b: Book, m: Msg) needs { ReportSink } {
+    let slot: SlotId = lookup_slot(b, m.order_id)
+    if slot_is_none(slot) {
+        ReportSink.push(make_report(
+            REP_CANCEL_REJECT, 0u8, m.seq, m.order_id, 0i64, 0u32, 0u64, 0u64,
+        ))
+        return
+    }
+    let ord: Order = b.orders[slot_idx(slot)]
+    let side_u8: u8 = side_to_u8(meta_side(ord.meta))
+    let qty: u32 = ord.qty
+    let price: i64 = unlink_slot(mut b, slot, ord)
+    free_slot(mut b, slot, m.order_id)
+    ReportSink.push(make_report(
+        REP_CANCEL_ACK, side_u8, m.seq, m.order_id, price, qty, 0u64, 0u64,
+    ))
+}
+
+@inline(always)
+fn on_modify(mut b: Book, m: Msg) needs { ReportSink } {
+    let slot: SlotId = lookup_slot(b, m.order_id)
+    if slot_is_none(slot) {
+        ReportSink.push(make_report(
+            REP_MODIFY_REJECT, 0u8, m.seq, m.order_id, 0i64, 0u32, 0u64, 0u64,
+        ))
+        return
+    }
+    let ord: Order = b.orders[slot_idx(slot)]
+    let side: Side = meta_side(ord.meta)
+    let side_u8: u8 = side_to_u8(side)
+    let _ = unlink_slot(mut b, slot, ord)
+    ReportSink.push(make_report(
+        REP_MODIFY_ACK, side_u8, m.seq, m.order_id, m.price, m.qty, 0u64, 0u64,
+    ))
+    let rem: u32 = try_match(mut b, side, m.order_id, m.seq, m.price, m.qty)
+    if rem > 0u32 {
+        // Reuse the existing slab slot and id lookup entry directly.
+        rest_slot(mut b, slot, side, m.price, rem)
+    } else {
+        free_slot(mut b, slot, m.order_id)
+    }
+}
+
+/// Processes a single message strictly in order. Unknown message kinds are
+/// ignored without emitting reports or modifying book state.
+@inline(always)
+pub fn process_msg(mut b: Book, m: Msg) needs { ReportSink } {
+    match decode_msg_kind(m.kind) {
+        .Some(.New) => on_new_order(mut b, m),
+        .Some(.Cancel) => on_cancel(mut b, m),
+        .Some(.Modify) => on_modify(mut b, m),
+        .None => return,
+    }
+}
+
+/// Processes messages strictly in array order with zero cross-message lookahead,
+/// forwarding each report to `ReportSink`.
+pub fn process_batch(mut b: Book, msgs: [Msg]) needs { ReportSink } {
+    let n: u64 = msgs.len()
+    let i: u64 = 0u64
+    while i < n {
+        process_msg(mut b, msgs[i])
+        i += 1u64
+    }
+}
+
+pub fn best_bid(b: Book) -> i64 {
+    b.bids.best
+}
+
+pub fn best_ask(b: Book) -> i64 {
+    b.asks.best
+}
+
+pub fn depth_at(b: Book, price: i64, side: u8) -> u64 {
+    match decode_side(side) {
+        .Some(.Buy) => depth_side(b.bids, price),
+        .Some(.Sell) => depth_side(b.asks, price),
+        .None => 0u64,
+    }
+}
+
+// Opaque `std.hot` handle helpers shared by both C-ABI adapter packages.
+
+pub fn handle_init() -> u64 {
+    let book: Book = book_new()
+    match std.hot.try_box_new_shared<Book>(move book) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+pub fn handle_shutdown(handle: u64) {
+    if handle == 0u64 { return }
+    let _ = std.hot.try_box_into_inner<Book>(handle)
+}
+
+pub fn handle_process_batch(handle: u64, msgs: [Msg]) needs { ReportSink } {
+    let .Some(b) = std.hot.try_box_take<Book>(handle) else { return }
+    defer std.hot.box_put<Book>(handle, move b)
+    process_batch(mut b, msgs)
+}
+
+pub fn handle_best_bid(handle: u64) -> i64 {
+    let .Some(b) = std.hot.try_box_take<Book>(handle) else {
+        return std.i64.MIN
+    }
+    defer std.hot.box_put<Book>(handle, move b)
+    best_bid(b)
+}
+
+pub fn handle_best_ask(handle: u64) -> i64 {
+    let .Some(b) = std.hot.try_box_take<Book>(handle) else {
+        return std.i64.MAX
+    }
+    defer std.hot.box_put<Book>(handle, move b)
+    best_ask(b)
+}
+
+pub fn handle_depth_at(handle: u64, price: i64, side: u8) -> u64 {
+    let .Some(b) = std.hot.try_box_take<Book>(handle) else {
+        return 0u64
+    }
+    defer std.hot.box_put<Book>(handle, move b)
+    depth_at(b, price, side)
+}

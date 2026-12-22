@@ -1,0 +1,39 @@
+namespace bench.sched;
+
+@derive(Copy)
+struct Counter { n: u64, acc: u64 }
+
+@overflow(wrap)
+fn s3_increment(mut c: Counter, steps: u64) {
+    c.n += 1
+    c.acc ^= spin(c.n, steps)
+}
+
+fn s3_update(lock: std.sync.Mutex<Counter>, steps: u64) {
+    for _ in 0..10_000 {
+        lock.with(|mut c: Counter| -> () { s3_increment(mut c, steps) })
+    }
+}
+
+fn s3_short_lock_cascade(n: u64, shards: u64, steps: u64) -> Metrics needs { std.tasks.Tasks, CpuClock } {
+    let locks: Vec<std.sync.Mutex<Counter>> = Vec.with_capacity(shards)
+    for _ in 0..shards {
+        locks.push_linear(std.sync.Mutex.new<Counter>(Counter { n: 0, acc: 0 }))
+    }
+    let mark = Mark.begin()
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.with_capacity(n)
+        for i in 0..n {
+            let shard = i % shards
+            let job: std.tasks.Task<(), std.tasks.NoError> = fork { s3_update(locks[shard], steps) }
+            jobs.push_linear(move job)
+        }
+        for job in move jobs { let _ = std.tasks.Task.join(move job) }
+    }
+    let m = mark.finish(n * 10_000, 0)
+    for lock in move locks {
+        let c = std.sync.Mutex.into_inner(move lock)
+        m.checksum = fold(m.checksum, mix(c.acc ^ c.n))
+    }
+    m
+}

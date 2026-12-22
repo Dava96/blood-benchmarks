@@ -1,0 +1,63 @@
+namespace bench.sched;
+
+// Fork callbacks enter recursion through a separate function.
+fn s2_child(d: u64, seed: u64, delta: u64) -> u64 needs { std.tasks.Tasks } {
+    s2_binary(d, seed, delta)
+}
+
+fn s2_binary(d: u64, seed: u64, delta: u64) -> u64 needs { std.tasks.Tasks } {
+    if d < delta { return spin(seed, if delta == 2 { 8 } else { 16 }) }
+    let salt: u64 = if delta == 2 { 1 } else { 3 }
+    scope {
+        let left: std.tasks.Task<u64, std.tasks.NoError> = fork { s2_child(d - 1, mix(seed), delta) }
+        let right = s2_binary(d - delta, mix(seed ^ salt), delta)
+        mix(left.join_ok() ^ mix(right ^ d))
+    }
+}
+
+fn s2_fan_child(d: u64, seed: u64) -> u64 needs { std.tasks.Tasks } {
+    s2_fan4(d, seed)
+}
+
+fn s2_fan4(d: u64, seed: u64) -> u64 needs { std.tasks.Tasks } {
+    if d == 0 { return spin(seed, 8) }
+    scope {
+        let a: std.tasks.Task<u64, std.tasks.NoError> = fork { s2_fan_child(d - 1, mix(seed)) }
+        let b: std.tasks.Task<u64, std.tasks.NoError> = fork { s2_fan_child(d - 1, mix(seed ^ 1)) }
+        let c: std.tasks.Task<u64, std.tasks.NoError> = fork { s2_fan_child(d - 1, mix(seed ^ 2)) }
+        let last = s2_fan4(d - 1, mix(seed ^ 3))
+        let x = fold(d, a.join_ok())
+        let y = fold(x, b.join_ok())
+        fold(fold(y, c.join_ok()), last)
+    }
+}
+
+// Count forks outside the timed tree, without a counter on each node.
+fn s2_forks(mode: str, depth: u64) -> u64 {
+    let n: u64 = 0
+    if mode == "fan4" {
+        for _ in 0..depth { n = 4 * n + 3 }
+        return n
+    }
+    let delta: u64 = if mode == "bal" { 2 } else { 3 }
+    let prev: u64 = 0
+    let older: u64 = 0
+    for d in 0..depth {
+        if d + 1 >= delta {
+            let next = n + (if delta == 2 { prev } else { older }) + 1
+            older = prev
+            prev = n
+            n = next
+        }
+    }
+    n
+}
+
+fn s2_deep_join_tree(mode: str, depth: u64) -> Metrics needs { std.tasks.Tasks, CpuClock } {
+    let ops = s2_forks(mode, depth)
+    let mark = Mark.begin()
+    let checksum = if mode == "fan4" { s2_fan4(depth, 3) }
+        else if mode == "unbal" { s2_binary(depth, 7, 3) }
+        else { s2_binary(depth, 1, 2) }
+    mark.finish(ops, checksum)
+}

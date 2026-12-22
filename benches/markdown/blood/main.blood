@@ -1,0 +1,64 @@
+namespace md_bench
+
+priv fn render_file(mode: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let raw: std.bytes.Bytes = std.bytes.Bytes.new()
+    try {
+        std.sys.Fs.read_into(path, mut raw)?
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            std.sys.Stdio.eprintln("md_bench: $p: $kind")
+            return 1
+        }
+    }
+    let bs: [u8] = raw.view_of()
+    if !std.bytes.is_valid_utf8(bs) {
+        std.sys.Stdio.eprintln("md_bench: invalid utf-8 in $path")
+        return 1
+    }
+    let out: md.Out = md.Out.new(bs.len + (bs.len >> 1) + 64)
+    if mode == "commonmark" {
+        let opts = md.Options { flavor: .CommonMark, unsafe_html: true, heading_ids: false }
+        let r = md.Renderer.html(opts)
+        r.feed(bs, mut out)
+        r.finish_into(mut out)
+    } else if mode == "gfm" {
+        let opts = md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: false }
+        let r = md.Renderer.html(opts)
+        r.feed(bs, mut out)
+        r.finish_into(mut out)
+    } else if mode == "plain" {
+        let r = md.Renderer.html(md.Options.plain())
+        r.feed(bs, mut out)
+        r.finish_into(mut out)
+    } else if mode == "ansi" {
+        let r = md.Renderer.ansi(80, .Document)
+        r.feed(bs, mut out)
+        r.finish_into(mut out)
+    } else {
+        std.sys.Stdio.eprintln("usage: md_bench <commonmark|gfm|plain|ansi> <file>")
+        return 2
+    }
+    try {
+        std.sys.Stdio.write_out(out.view_of())?
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            std.sys.Stdio.eprintln("md_bench: $p: $kind")
+            return 1
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let .Some(mode) = std.sys.Env.arg(0) else {
+            std.sys.Stdio.eprintln("usage: md_bench <commonmark|gfm|plain|ansi> <file>")
+            return 2
+        }
+        let .Some(path) = std.sys.Env.arg(1) else {
+            std.sys.Stdio.eprintln("usage: md_bench <commonmark|gfm|plain|ansi> <file>")
+            return 2
+        }
+        render_file(mode, path)
+    }
+}
